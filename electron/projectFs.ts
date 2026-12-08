@@ -1,0 +1,324 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { generateAllProjectFiles } from '../src/shared/generators';
+import type {
+  OpenProjectResult,
+  PageNodeData,
+  RecentProject,
+  RenameImagePair,
+  VcmNode,
+  VcmProject,
+} from '../src/shared/types';
+
+const CARBON_DIR = '.carbon';
+const LEGACY_VCM_DIR = '.vcm';
+const PROJECT_FILE = 'project.json';
+const DESIGNS_DIR = path.join('docs', 'designs');
+const MAX_RECENT_PROJECTS = 12;
+
+async function resolveExistingProjectJson(folderPath: string): Promise<string | null> {
+  const carbonPath = path.join(folderPath, CARBON_DIR, PROJECT_FILE);
+  if (await pathExists(carbonPath)) return carbonPath;
+  const legacyPath = path.join(folderPath, LEGACY_VCM_DIR, PROJECT_FILE);
+  if (await pathExists(legacyPath)) return legacyPath;
+  return null;
+}
+
+async function resolveMetadataDir(folderPath: string): Promise<string> {
+  const carbonPath = path.join(folderPath, CARBON_DIR, PROJECT_FILE);
+  if (await pathExists(carbonPath)) return CARBON_DIR;
+  const legacyPath = path.join(folderPath, LEGACY_VCM_DIR, PROJECT_FILE);
+  if (await pathExists(legacyPath)) return LEGACY_VCM_DIR;
+  return CARBON_DIR;
+}
+
+function assertSafeFilename(filename: string): void {
+  if (
+    !filename ||
+    filename.includes('/') ||
+    filename.includes('\\') ||
+    filename.includes('..') ||
+    !filename.toLowerCase().endsWith('.png')
+  ) {
+    throw new Error(`Invalid design image filename: ${filename}`);
+  }
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createInitialProject(folderPath: string): VcmProject {
+  const now = new Date().toISOString();
+  const folderName = path.basename(path.resolve(folderPath)) || 'Proyek Baru';
+  return {
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    prd: {
+      projectName: folderName,
+      description: '',
+      language: 'id',
+      techStackPreset: 'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
+      techStackCustom: '',
+      visualTheme: {
+        primaryColor: '#2563eb',
+        style: 'Modern Minimalist',
+        mode: 'light',
+        notes: '',
+      },
+      roles: [],
+    },
+    nodes: [],
+    edges: [],
+  };
+}
+
+export async function loadRecentProjects(recentStorePath: string): Promise<RecentProject[]> {
+  try {
+    const raw = await fs.readFile(recentStorePath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is RecentProject =>
+        Boolean(item && typeof item.folderPath === 'string' && typeof item.projectName === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function saveRecentProjects(
+  recentStorePath: string,
+  items: RecentProject[],
+): Promise<RecentProject[]> {
+  await fs.mkdir(path.dirname(recentStorePath), { recursive: true });
+  await fs.writeFile(recentStorePath, JSON.stringify(items, null, 2), 'utf-8');
+  return items;
+}
+
+export async function upsertRecentProject(
+  recentStorePath: string,
+  folderPath: string,
+  projectName: string,
+): Promise<RecentProject[]> {
+  const resolved = path.resolve(folderPath);
+  const existing = await loadRecentProjects(recentStorePath);
+  const filtered = existing.filter((item) => path.resolve(item.folderPath) !== resolved);
+  const updated: RecentProject[] = [
+    {
+      folderPath: resolved,
+      projectName: projectName || path.basename(resolved),
+      lastOpenedAt: new Date().toISOString(),
+    },
+    ...filtered,
+  ].slice(0, MAX_RECENT_PROJECTS);
+  return saveRecentProjects(recentStorePath, updated);
+}
+
+export async function removeRecentProject(
+  recentStorePath: string,
+  folderPath: string,
+): Promise<RecentProject[]> {
+  const resolved = path.resolve(folderPath);
+  const existing = await loadRecentProjects(recentStorePath);
+  const filtered = existing.filter((item) => path.resolve(item.folderPath) !== resolved);
+  return saveRecentProjects(recentStorePath, filtered);
+}
+
+export async function syncProjectFiles(
+  folderPath: string,
+  project: VcmProject,
+  recentStorePath?: string,
+): Promise<void> {
+  const metaDirName = await resolveMetadataDir(folderPath);
+  const metaDir = path.join(folderPath, metaDirName);
+  const designsDir = path.join(folderPath, DESIGNS_DIR);
+  await fs.mkdir(metaDir, { recursive: true });
+  await fs.mkdir(designsDir, { recursive: true });
+
+  const normalizedProject: VcmProject = {
+    ...project,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await fs.writeFile(
+    path.join(metaDir, PROJECT_FILE),
+    JSON.stringify(normalizedProject, null, 2),
+    'utf-8',
+  );
+
+  const docs = generateAllProjectFiles(normalizedProject);
+  await Promise.all(
+    Object.entries(docs).map(([filename, content]) =>
+      fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
+    ),
+  );
+
+  // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode
+  const referenced = new Set<string>();
+  for (const node of normalizedProject.nodes) {
+    if (node.type === 'page') {
+      const pageNode = node as VcmNode<PageNodeData>;
+      for (const img of pageNode.data.images) {
+        referenced.add(img.filename);
+      }
+    }
+  }
+
+  try {
+    const existingFiles = await fs.readdir(designsDir);
+    await Promise.all(
+      existingFiles
+        .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
+        .map((orphan) => fs.unlink(path.join(designsDir, orphan)).catch(() => undefined)),
+    );
+  } catch {
+    // Ignore if designs directory cannot be listed
+  }
+
+  if (recentStorePath) {
+    await upsertRecentProject(recentStorePath, folderPath, normalizedProject.prd.projectName);
+  }
+}
+
+export async function openOrInitProject(
+  folderPath: string,
+  recentStorePath?: string,
+): Promise<OpenProjectResult> {
+  try {
+    const resolved = path.resolve(folderPath);
+    const stat = await fs.stat(resolved).catch(() => null);
+    if (!stat || !stat.isDirectory()) {
+      return {
+        ok: false,
+        code: 'IO_ERROR',
+        message: 'Folder yang dipilih tidak ditemukan atau bukan direktori yang valid.',
+      };
+    }
+
+    const projectJsonPath = await resolveExistingProjectJson(resolved);
+    if (projectJsonPath) {
+      try {
+        const raw = await fs.readFile(projectJsonPath, 'utf-8');
+        const parsed = JSON.parse(raw) as VcmProject;
+        if (!parsed || parsed.version !== 1 || !parsed.prd || !Array.isArray(parsed.nodes)) {
+          return {
+            ok: false,
+            code: 'INVALID_PROJECT',
+            message: 'File project.json proyek Carbon rusak atau formatnya tidak dikenali.',
+          };
+        }
+        await syncProjectFiles(resolved, parsed, recentStorePath);
+        return {
+          ok: true,
+          folderPath: resolved,
+          project: parsed,
+          isNew: false,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'INVALID_PROJECT',
+          message: `Gagal membaca project.json: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
+    const entries = await fs.readdir(resolved);
+    if (entries.length > 0) {
+      return {
+        ok: false,
+        code: 'FOLDER_NOT_EMPTY',
+        message:
+          'Folder target tidak kosong dan bukan proyek Carbon (.carbon/project.json tidak ditemukan). Pilih folder yang benar-benar kosong untuk proyek baru.',
+      };
+    }
+
+    const initialProject = createInitialProject(resolved);
+    await syncProjectFiles(resolved, initialProject, recentStorePath);
+    return {
+      ok: true,
+      folderPath: resolved,
+      project: initialProject,
+      isNew: true,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'IO_ERROR',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function saveDesignImage(
+  folderPath: string,
+  filename: string,
+  pngBase64: string,
+): Promise<void> {
+  assertSafeFilename(filename);
+  const designsDir = path.join(folderPath, DESIGNS_DIR);
+  await fs.mkdir(designsDir, { recursive: true });
+  const stripped = pngBase64.replace(/^data:image\/\w+;base64,/, '');
+  const buffer = Buffer.from(stripped, 'base64');
+  await fs.writeFile(path.join(designsDir, filename), buffer);
+}
+
+export async function renameDesignImages(
+  folderPath: string,
+  pairs: RenameImagePair[],
+): Promise<void> {
+  const designsDir = path.join(folderPath, DESIGNS_DIR);
+  await fs.mkdir(designsDir, { recursive: true });
+
+  const staged: Array<{ tmpPath: string; finalPath: string }> = [];
+
+  for (const pair of pairs) {
+    if (pair.from === pair.to) continue;
+    assertSafeFilename(pair.from);
+    assertSafeFilename(pair.to);
+    const fromPath = path.join(designsDir, pair.from);
+    if (await pathExists(fromPath)) {
+      const tmpPath = path.join(designsDir, `__vcm_tmp_${randomUUID()}.png`);
+      await fs.rename(fromPath, tmpPath);
+      staged.push({ tmpPath, finalPath: path.join(designsDir, pair.to) });
+    }
+  }
+
+  for (const item of staged) {
+    await fs.rename(item.tmpPath, item.finalPath);
+  }
+}
+
+export async function deleteDesignImage(folderPath: string, filename: string): Promise<void> {
+  assertSafeFilename(filename);
+  const target = path.join(folderPath, DESIGNS_DIR, filename);
+  try {
+    await fs.unlink(target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw err;
+    }
+  }
+}
+
+export async function readDesignImageDataUrl(
+  folderPath: string,
+  filename: string,
+): Promise<string | null> {
+  assertSafeFilename(filename);
+  const target = path.join(folderPath, DESIGNS_DIR, filename);
+  try {
+    const buffer = await fs.readFile(target);
+    return `data:image/png;base64,${buffer.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}

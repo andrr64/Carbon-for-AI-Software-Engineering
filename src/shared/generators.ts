@@ -1,0 +1,546 @@
+import type {
+  BoundedContextNodeData,
+  ColumnType,
+  CrudOperation,
+  DatabaseNodeData,
+  DatabaseRelationEdge,
+  EndpointNodeData,
+  PageNodeData,
+  PageToContextEdge,
+  PageToEndpointEdge,
+  SliceStatus,
+  VcmNode,
+  VcmProject,
+} from './types';
+import {
+  checkContextRoleMismatch,
+  checkRoleMismatch,
+  formatAccessSummary,
+  formatDbRelationSentence,
+} from './validation';
+
+const COLUMN_TYPE_LABELS: Record<ColumnType, { id: string; en: string; technical: string }> = {
+  text: { id: 'Teks', en: 'Text', technical: 'string / VARCHAR' },
+  number: { id: 'Angka Bulat', en: 'Integer', technical: 'integer' },
+  decimal: { id: 'Desimal / Harga', en: 'Decimal / Currency', technical: 'decimal / numeric' },
+  datetime: { id: 'Tanggal & Waktu', en: 'Date & Time', technical: 'timestamp / datetime' },
+  boolean: { id: 'Ya / Tidak', en: 'Boolean', technical: 'boolean' },
+  enum: { id: 'Pilihan / Status', en: 'Choice / Status', technical: 'enum / string' },
+  file_url: { id: 'File / URL', en: 'File / URL', technical: 'string (URL / path)' },
+};
+
+const CRUD_LABELS: Record<CrudOperation, string> = {
+  create: 'Create',
+  read: 'Read',
+  update: 'Update',
+  delete: 'Delete',
+};
+
+function formatStatus(status: SliceStatus): string {
+  if (status === 'done') return 'Done';
+  if (status === 'in_progress') return 'In Progress';
+  return 'To Do';
+}
+
+function formatCrud(crud: CrudOperation[]): string {
+  if (crud.length === 0) return '-';
+  return crud.map((c) => CRUD_LABELS[c]).join(', ');
+}
+
+function formatTechStack(project: VcmProject): string {
+  const parts = [project.prd.techStackPreset.trim(), project.prd.techStackCustom.trim()].filter(
+    Boolean,
+  );
+  if (parts.length === 0) {
+    return project.prd.language === 'id'
+      ? 'Belum ditentukan (pilih stack terbaik yang sesuai konteks)'
+      : 'Not specified (choose the best-fit stack for this project)';
+  }
+  return parts.join(' — ');
+}
+
+function formatThemeMode(mode: 'light' | 'dark' | 'both' | undefined, lang: 'id' | 'en'): string {
+  const m = mode ?? 'light';
+  if (lang === 'id') {
+    if (m === 'dark') return 'Gelap (Dark Mode)';
+    if (m === 'both') return 'Terang & Gelap (Light + Dark Toggle)';
+    return 'Terang (Light Mode)';
+  }
+  if (m === 'dark') return 'Dark Mode';
+  if (m === 'both') return 'Light & Dark Mode (Toggle)';
+  return 'Light Mode';
+}
+
+export function generatePrdMarkdown(project: VcmProject): string {
+  const lang = project.prd.language;
+  const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+  const endpoints = project.nodes.filter(
+    (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
+  );
+  const roles = project.prd.roles;
+
+  if (lang === 'id') {
+    const lines: string[] = [
+      `# PRD: ${project.prd.projectName || 'Proyek Tanpa Nama'}`,
+      '',
+      '> File ini digenerate otomatis oleh **Carbon** (Sinkronisasi 1 Arah).',
+      '',
+      '## 1. Ringkasan Proyek',
+      project.prd.description.trim() || '_Belum ada deskripsi proyek._',
+      '',
+      '## 2. Tema & Gaya Visual Global',
+      `- **Mode Tema:** ${formatThemeMode(project.prd.visualTheme.mode, lang)}`,
+      `- **Warna Utama:** ${project.prd.visualTheme.primaryColor || '-'}`,
+      `- **Gaya Visual:** ${project.prd.visualTheme.style || '-'}`,
+      `- **Catatan Desain:** ${project.prd.visualTheme.notes.trim() || '-'}`,
+      '',
+      '## 3. Daftar Role Proyek Target',
+    ];
+
+    if (roles.length === 0) {
+      lines.push('_Belum ada Role didefinisikan (seluruh fitur bersifat Public kecuali diatur Private)._');
+    } else {
+      for (const role of roles) {
+        lines.push(`- **${role.name}**${role.description ? `: ${role.description}` : ''}`);
+      }
+    }
+
+    lines.push('', '## 4. Daftar Halaman (Browser)');
+    if (pages.length === 0) {
+      lines.push('_Belum ada halaman dirancang._');
+    } else {
+      for (const page of pages) {
+        const access = formatAccessSummary(page.data.access, roles, lang);
+        lines.push(`### ${page.data.name}`);
+        lines.push(`- **Hak Akses:** ${access}`);
+        lines.push(`- **Alur & Interaksi:** ${page.data.description.trim() || '-'}`);
+        if (page.data.images.length > 0) {
+          const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+          lines.push(
+            `- **Referensi Desain:** ${sorted.map((img) => `\`docs/designs/${img.filename}\``).join(', ')}`,
+          );
+        }
+        lines.push('');
+      }
+    }
+
+    lines.push('## 5. Daftar Kemampuan / Endpoint (Server)');
+    if (endpoints.length === 0) {
+      lines.push('_Belum ada endpoint dirancang._');
+    } else {
+      for (const ep of endpoints) {
+        const access = formatAccessSummary(ep.data.access, roles, lang);
+        lines.push(
+          `- **${ep.data.name}** — CRUD: \`${formatCrud(ep.data.crud)}\` | Akses: ${access}`,
+        );
+      }
+    }
+
+    return lines.join('\n') + '\n';
+  }
+
+  const lines: string[] = [
+    `# PRD: ${project.prd.projectName || 'Untitled Project'}`,
+    '',
+    '> Auto-generated by **Carbon** (1-Way Sync).',
+    '',
+    '## 1. Project Summary',
+    project.prd.description.trim() || '_No project description provided yet._',
+    '',
+    '## 2. Global Visual Theme & Style',
+    `- **Theme Mode:** ${formatThemeMode(project.prd.visualTheme.mode, lang)}`,
+    `- **Primary Color:** ${project.prd.visualTheme.primaryColor || '-'}`,
+    `- **Visual Style:** ${project.prd.visualTheme.style || '-'}`,
+    `- **Design Notes:** ${project.prd.visualTheme.notes.trim() || '-'}`,
+    '',
+    '## 3. Target Project Roles',
+  ];
+
+  if (roles.length === 0) {
+    lines.push('_No roles defined yet (features default to Public unless set to Private)._');
+  } else {
+    for (const role of roles) {
+      lines.push(`- **${role.name}**${role.description ? `: ${role.description}` : ''}`);
+    }
+  }
+
+  lines.push('', '## 4. Pages (Browser)');
+  if (pages.length === 0) {
+    lines.push('_No pages designed yet._');
+  } else {
+    for (const page of pages) {
+      const access = formatAccessSummary(page.data.access, roles, lang);
+      lines.push(`### ${page.data.name}`);
+      lines.push(`- **Access:** ${access}`);
+      lines.push(`- **Flow & Interactions:** ${page.data.description.trim() || '-'}`);
+      if (page.data.images.length > 0) {
+        const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+        lines.push(
+          `- **Design References:** ${sorted.map((img) => `\`docs/designs/${img.filename}\``).join(', ')}`,
+        );
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push('## 5. Capabilities / Endpoints (Server)');
+  if (endpoints.length === 0) {
+    lines.push('_No endpoints designed yet._');
+  } else {
+    for (const ep of endpoints) {
+      const access = formatAccessSummary(ep.data.access, roles, lang);
+      lines.push(`- **${ep.data.name}** — CRUD: \`${formatCrud(ep.data.crud)}\` | Access: ${access}`);
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+export function generateAgentInstructionsMarkdown(
+  project: VcmProject,
+  fileTitle: 'GEMINI.md' | 'AGENTS.md',
+): string {
+  const lang = project.prd.language;
+  const techStack = formatTechStack(project);
+
+  if (lang === 'id') {
+    return [
+      `# ${fileTitle} — Panduan AI Coding Agent`,
+      '',
+      `Proyek: **${project.prd.projectName || 'Proyek Tanpa Nama'}**`,
+      '',
+      '> File ini digenerate otomatis oleh **Carbon**. Jangan mengedit manual karena perubahan di kanvas akan menimpa file ini.',
+      '',
+      '## 1. Dokumen Wajib Dibaca Sebelum Menulis Kode',
+      '1. `PRD.md` — Konteks aplikasi, tema visual, daftar Role, dan deskripsi halaman.',
+      '2. `ARCHITECTURE.md` — Pemetaan `Page -> Endpoint` dan `Page -> Bounded Context`, operasi CRUD, hak akses, dan jalur fitur.',
+      '3. `SCHEMA.md` — Skema entitas/tabel database, kolom (+ kolom sistem standar), dan relasi antar-tabel.',
+      '4. `docs/designs/*.png` — Referensi mockup UI (jika tersedia untuk halaman yang dikerjakan).',
+      '',
+      '## 2. Preferensi Tech Stack',
+      `- **Tech Stack:** ${techStack}`,
+      '',
+      '## 3. Aturan Implementasi',
+      '- **Struktur Domain (`Bounded Context`):** Kelompokkan modul backend berdasarkan `Bounded Context` yang tertulis di `ARCHITECTURE.md`. Jika sebuah `Page` terhubung langsung ke `Bounded Context`, rancang endpoint yang dibutuhkan di dalam domain tersebut secara idiomatik. Endpoint di luar Bounded Context ditempatkan pada modul umum/standalone.',
+      '- **Pemetaan Otomatis ke Database (`SCHEMA.md`):** Pemetaan Endpoint/Bounded Context ke tabel database tidak dikunci secara manual di kanvas; tentukan sendiri tabel dan relasi dari `SCHEMA.md` yang perlu dibaca atau dimodifikasi untuk tiap fitur.',
+      '- **Operasi CRUD & Kontrak API:** Gunakan tipe operasi CRUD (`Create`, `Read`, `Update`, `Delete`) sebagai acuan perilaku bisnis; tentukan HTTP method dan URL route secara idiomatik sesuai framework yang dipakai.',
+      '- **Konsistensi Hak Akses & Role:** Gunakan persis nama Role dari `PRD.md`. Hormati aturan `Public` vs `Private` (`All Roles` atau Role tertentu) baik di UI maupun middleware otorisasi backend.',
+      '- **Konvensi Database:** Setiap tabel otomatis memiliki `id`, `created_at`, dan `updated_at` sesuai `SCHEMA.md`.',
+      '- **Vertical Slice & Pengujian:** Kerjakan fitur secara end-to-end (UI + Backend + Database + Validasi Role + Automated Test) per permintaan.',
+      '',
+    ].join('\n');
+  }
+
+  return [
+    `# ${fileTitle} — AI Coding Agent Instructions`,
+    '',
+    `Project: **${project.prd.projectName || 'Untitled Project'}**`,
+    '',
+    '> Auto-generated by **Carbon**. Do not edit manually as canvas changes overwrite this file.',
+    '',
+    '## 1. Mandatory Context Files',
+    '1. `PRD.md` — App overview, visual theme, target Roles, and page descriptions.',
+    '2. `ARCHITECTURE.md` — `Page -> Endpoint` and `Page -> Bounded Context` mapping, CRUD operations, access control, and feature slices.',
+    '3. `SCHEMA.md` — Entity/table definitions, columns (+ automatic system columns), and relationships.',
+    '4. `docs/designs/*.png` — Visual UI mockups (when available for the target page).',
+    '',
+    '## 2. Tech Stack Preference',
+    `- **Tech Stack:** ${techStack}`,
+    '',
+    '## 3. Implementation Rules',
+    '- **Domain Structure (`Bounded Context`):** Organize backend modules by the `Bounded Context` groups defined in `ARCHITECTURE.md`. When a `Page` connects directly to a `Bounded Context`, design the necessary endpoints inside that domain cleanly. Standalone endpoints belong in a shared/common module.',
+    '- **Automatic Database Mapping (`SCHEMA.md`):** Endpoints are not manually wired to tables on the canvas; determine which tables and relationships in `SCHEMA.md` each endpoint/slice needs to query or mutate.',
+    '- **CRUD & API Design:** Use the specified CRUD operations (`Create`, `Read`, `Update`, `Delete`) to guide business logic; choose idiomatic HTTP methods and route paths for the target framework.',
+    '- **Access Control & Role Consistency:** Use the exact Role names from `PRD.md`. Enforce `Public` vs `Private` (`All Roles` or specific Roles) in both frontend guards and backend authorization middleware.',
+    '- **Database Conventions:** Assume standard `id`, `created_at`, and `updated_at` system columns exist on every table in `SCHEMA.md`.',
+    '- **Vertical Slice & Testing:** Implement each requested slice end-to-end (UI + Backend + Database + Role validation + Automated Test).',
+    '',
+  ].join('\n');
+}
+
+export function generateArchitectureMarkdown(project: VcmProject): string {
+  const lang = project.prd.language;
+  const roles = project.prd.roles;
+
+  const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+  const contexts = project.nodes.filter(
+    (n): n is VcmNode<BoundedContextNodeData> => n.type === 'bounded_context',
+  );
+  const endpoints = project.nodes.filter(
+    (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
+  );
+  const contextById = new Map(contexts.map((c) => [c.id, c]));
+  const pageById = new Map(pages.map((p) => [p.id, p]));
+  const endpointById = new Map(endpoints.map((e) => [e.id, e]));
+
+  const sliceEdges = project.edges.filter(
+    (e): e is PageToEndpointEdge | PageToContextEdge =>
+      e.kind === 'page_to_endpoint' || e.kind === 'page_to_context',
+  );
+
+  const lines: string[] =
+    lang === 'id'
+      ? [
+          `# ARCHITECTURE: ${project.prd.projectName || 'Proyek Tanpa Nama'}`,
+          '',
+          '> Pemetaan arsitektur 3 lapis (**Browser -> Server**, dengan pemetaan otomatis ke `SCHEMA.md` oleh AI) yang digenerate otomatis oleh Carbon.',
+          '',
+          '## Lapis 1: Browser (Pages)',
+        ]
+      : [
+          `# ARCHITECTURE: ${project.prd.projectName || 'Untitled Project'}`,
+          '',
+          '> 3-Layer Architecture Map (**Browser -> Server**, with automatic database mapping via `SCHEMA.md` by AI) auto-generated by Carbon.',
+          '',
+          '## Layer 1: Browser (Pages)',
+        ];
+
+  if (pages.length === 0) {
+    lines.push(lang === 'id' ? '_Belum ada Node Page._' : '_No Page nodes defined yet._');
+  } else {
+    for (const page of pages) {
+      const access = formatAccessSummary(page.data.access, roles, lang);
+      const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
+      lines.push(`### Page: ${page.data.name}`);
+      lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
+      lines.push(
+        `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${page.data.description.trim() || '-'}`,
+      );
+      lines.push(
+        `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
+          sortedImgs.length > 0
+            ? sortedImgs.map((img) => `\`docs/designs/${img.filename}\``).join(', ')
+            : '-'
+        }`,
+      );
+      lines.push('');
+    }
+  }
+
+  lines.push(
+    lang === 'id'
+      ? '## Lapis 2: Server (Bounded Context & Endpoints)'
+      : '## Layer 2: Server (Bounded Contexts & Endpoints)',
+  );
+
+  const renderEndpointBlock = (ep: VcmNode<EndpointNodeData>) => {
+    const access = formatAccessSummary(ep.data.access, roles, lang);
+    lines.push(`#### Endpoint: ${ep.data.name}`);
+    lines.push(`- **CRUD:** ${formatCrud(ep.data.crud)}`);
+    lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
+    lines.push(
+      `- **${lang === 'id' ? 'Proses Bisnis' : 'Business Logic'}:** ${ep.data.description.trim() || '-'}`,
+    );
+    lines.push(
+      `- **${lang === 'id' ? 'Validasi / Syarat' : 'Validation Rules'}:** ${ep.data.validationRules.trim() || '-'}`,
+    );
+    lines.push(
+      `- **${lang === 'id' ? 'Hasil Diharapkan' : 'Expected Result'}:** ${ep.data.expectedResult.trim() || '-'}`,
+    );
+    lines.push('');
+  };
+
+  for (const ctx of contexts) {
+    lines.push(`### Bounded Context: ${ctx.data.name}`);
+    if (ctx.data.description.trim()) {
+      lines.push(`_${ctx.data.description.trim()}_`);
+    }
+    lines.push('');
+    const ctxEndpoints = endpoints.filter((ep) => ep.data.boundedContextId === ctx.id);
+    if (ctxEndpoints.length === 0) {
+      lines.push(
+        lang === 'id'
+          ? '_Belum ada Endpoint eksplisit; AI coding agent menentukan endpoint yang sesuai di dalam Bounded Context ini._'
+          : '_No explicit Endpoints defined; AI coding agent determines appropriate endpoints for this Bounded Context._',
+        '',
+      );
+    } else {
+      for (const ep of ctxEndpoints) {
+        renderEndpointBlock(ep);
+      }
+    }
+  }
+
+  const standaloneEndpoints = endpoints.filter(
+    (ep) => !ep.data.boundedContextId || !contextById.has(ep.data.boundedContextId),
+  );
+  if (standaloneEndpoints.length > 0) {
+    lines.push(
+      lang === 'id'
+        ? '### Standalone / Di Luar Bounded Context'
+        : '### Standalone / Unbounded Endpoints',
+      '',
+    );
+    for (const ep of standaloneEndpoints) {
+      renderEndpointBlock(ep);
+    }
+  } else if (contexts.length === 0 && endpoints.length === 0) {
+    lines.push(lang === 'id' ? '_Belum ada Endpoint dirancang._' : '_No Endpoints defined yet._', '');
+  }
+
+  lines.push(
+    lang === 'id'
+      ? '## Pemetaan Jalur Fitur (Vertical Slices: Browser -> Server -> Auto SCHEMA.md)'
+      : '## Feature Flow Mapping (Vertical Slices: Browser -> Server -> Auto SCHEMA.md)',
+  );
+
+  if (sliceEdges.length === 0) {
+    lines.push(
+      lang === 'id'
+        ? '_Belum ada koneksi Page -> Endpoint atau Page -> Bounded Context._'
+        : '_No Page -> Endpoint or Page -> Bounded Context connections defined yet._',
+    );
+  } else {
+    for (const slice of sliceEdges) {
+      const page = pageById.get(slice.source);
+      if (!page) continue;
+
+      if (slice.kind === 'page_to_endpoint') {
+        const endpoint = endpointById.get(slice.target);
+        if (!endpoint) continue;
+        const ctxName = endpoint.data.boundedContextId
+          ? contextById.get(endpoint.data.boundedContextId)?.data.name
+          : null;
+        const mismatch = checkRoleMismatch(
+          page.data.access,
+          endpoint.data.access,
+          roles,
+          lang,
+        );
+        const domainTag = ctxName ? `[${ctxName}] ` : '';
+        lines.push(
+          `- **[${formatStatus(slice.status)}]** \`${page.data.name}\` -> ${domainTag}\`${endpoint.data.name}\` (${formatCrud(endpoint.data.crud)}) -> *Auto DB via SCHEMA.md*`,
+        );
+        if (mismatch.hasWarning && mismatch.reason) {
+          lines.push(
+            `  - **${lang === 'id' ? 'PERINGATAN AKSES' : 'ACCESS WARNING'}:** ${mismatch.reason}`,
+          );
+        }
+      } else {
+        const ctx = contextById.get(slice.target);
+        if (!ctx) continue;
+        const childEps = endpoints.filter((ep) => ep.data.boundedContextId === ctx.id);
+        const mismatch = checkContextRoleMismatch(page.data.access, childEps, roles, lang);
+        const epTag =
+          childEps.length > 0
+            ? childEps.map((e) => `\`${e.data.name}\``).join(', ')
+            : lang === 'id'
+              ? 'Endpoint dirancang oleh AI'
+              : 'Endpoints designed by AI';
+        lines.push(
+          `- **[${formatStatus(slice.status)}]** \`${page.data.name}\` -> **Bounded Context** \`${ctx.data.name}\` (${epTag}) -> *Auto DB via SCHEMA.md*`,
+        );
+        if (mismatch.hasWarning && mismatch.reason) {
+          lines.push(
+            `  - **${lang === 'id' ? 'PERINGATAN AKSES' : 'ACCESS WARNING'}:** ${mismatch.reason}`,
+          );
+        }
+      }
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+export function generateSchemaMarkdown(project: VcmProject): string {
+  const lang = project.prd.language;
+  const databases = project.nodes.filter(
+    (n): n is VcmNode<DatabaseNodeData> => n.type === 'database',
+  );
+  const dbById = new Map(databases.map((d) => [d.id, d]));
+  const relationEdges = project.edges.filter(
+    (e): e is DatabaseRelationEdge => e.kind === 'database_relation',
+  );
+
+  const lines: string[] =
+    lang === 'id'
+      ? [
+          `# SCHEMA: ${project.prd.projectName || 'Proyek Tanpa Nama'}`,
+          '',
+          '> Spesifikasi database digenerate otomatis oleh Carbon.',
+          '> **Kolom Sistem Otomatis:** Setiap entitas/tabel di bawah ini diasumsikan otomatis memiliki kolom `id` (Primary Key), `created_at` (Timestamp), dan `updated_at` (Timestamp) tanpa perlu diinput manual.',
+          '',
+          '## 1. Daftar Entitas / Tabel',
+        ]
+      : [
+          `# SCHEMA: ${project.prd.projectName || 'Untitled Project'}`,
+          '',
+          '> Database specification auto-generated by Carbon.',
+          '> **Automatic System Columns:** Every table below automatically includes `id` (Primary Key), `created_at` (Timestamp), and `updated_at` (Timestamp) without manual entry.',
+          '',
+          '## 1. Entities / Tables',
+        ];
+
+  if (databases.length === 0) {
+    lines.push(
+      lang === 'id' ? '_Belum ada Node Database dirancang._' : '_No Database tables defined yet._',
+    );
+  } else {
+    for (const db of databases) {
+      lines.push(`### Table: \`${db.data.name}\``);
+      if (db.data.description.trim()) {
+        lines.push(`${db.data.description.trim()}`);
+      }
+      lines.push('');
+      if (lang === 'id') {
+        lines.push('| Kolom | Tipe | Tipe Teknis | Wajib | Catatan |');
+        lines.push('| :--- | :--- | :--- | :---: | :--- |');
+        lines.push('| `id` *(auto)* | ID Unik | Primary Key (UUID/Auto Increment) | Ya | Kolom sistem otomatis |');
+      } else {
+        lines.push('| Column | Type | Technical Hint | Required | Notes |');
+        lines.push('| :--- | :--- | :--- | :---: | :--- |');
+        lines.push('| `id` *(auto)* | Unique ID | Primary Key (UUID/Auto Increment) | Yes | Automatic system column |');
+      }
+
+      for (const col of db.data.columns) {
+        const typeInfo = COLUMN_TYPE_LABELS[col.type] ?? COLUMN_TYPE_LABELS.text;
+        const reqLabel = lang === 'id' ? (col.required ? 'Ya' : 'Tidak') : col.required ? 'Yes' : 'No';
+        lines.push(
+          `| \`${col.name}\` | ${typeInfo[lang]} | ${typeInfo.technical} | ${reqLabel} | ${col.notes.trim() || '-'} |`,
+        );
+      }
+
+      if (lang === 'id') {
+        lines.push('| `created_at` *(auto)* | Tanggal & Waktu | timestamp | Ya | Kolom sistem otomatis |');
+        lines.push('| `updated_at` *(auto)* | Tanggal & Waktu | timestamp | Ya | Kolom sistem otomatis |');
+      } else {
+        lines.push('| `created_at` *(auto)* | Date & Time | timestamp | Yes | Automatic system column |');
+        lines.push('| `updated_at` *(auto)* | Date & Time | timestamp | Yes | Automatic system column |');
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push(lang === 'id' ? '## 2. Relasi Antar-Tabel' : '## 2. Table Relationships');
+  if (relationEdges.length === 0) {
+    lines.push(
+      lang === 'id'
+        ? '_Belum ada relasi antar-tabel didefinisikan._'
+        : '_No table relationships defined yet._',
+    );
+  } else {
+    for (const rel of relationEdges) {
+      const src = dbById.get(rel.source);
+      const tgt = dbById.get(rel.target);
+      if (!src || !tgt) continue;
+      const sentence =
+        rel.label?.trim() ||
+        formatDbRelationSentence(src.data.name, tgt.data.name, rel.cardinality, lang);
+      lines.push(
+        `- \`${src.data.name}\` <-> \`${tgt.data.name}\` (**${rel.cardinality}**): ${sentence}`,
+      );
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+export function generateAllProjectFiles(project: VcmProject): Record<string, string> {
+  return {
+    'PRD.md': generatePrdMarkdown(project),
+    'GEMINI.md': generateAgentInstructionsMarkdown(project, 'GEMINI.md'),
+    'AGENTS.md': generateAgentInstructionsMarkdown(project, 'AGENTS.md'),
+    'ARCHITECTURE.md': generateArchitectureMarkdown(project),
+    'SCHEMA.md': generateSchemaMarkdown(project),
+  };
+}

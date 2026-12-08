@@ -1,0 +1,222 @@
+export type ProjectLanguage = 'id' | 'en';
+
+export type CrudOperation = 'create' | 'read' | 'update' | 'delete';
+
+export type SliceStatus = 'todo' | 'in_progress' | 'done';
+
+export type DbCardinality = 'one_to_one' | 'one_to_many' | 'many_to_many';
+
+export type ColumnType =
+  | 'text'
+  | 'number'
+  | 'decimal'
+  | 'datetime'
+  | 'boolean'
+  | 'enum'
+  | 'file_url';
+
+export interface AccessControl {
+  visibility: 'public' | 'private';
+  allRoles: boolean;
+  roleIds: string[];
+}
+
+export interface ProjectRole {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export type VisualThemeMode = 'light' | 'dark' | 'both';
+
+export interface ProjectPrd {
+  projectName: string;
+  description: string;
+  language: ProjectLanguage;
+  techStackPreset: string;
+  techStackCustom: string;
+  visualTheme: {
+    primaryColor: string;
+    style: string;
+    mode?: VisualThemeMode;
+    notes: string;
+  };
+  roles: ProjectRole[];
+}
+
+export interface PageDesignImage {
+  id: string;
+  filename: string;
+  order: number;
+}
+
+export interface PageNodeData {
+  kind: 'page';
+  name: string;
+  slugCode: string;
+  description: string;
+  access: AccessControl;
+  images: PageDesignImage[];
+}
+
+export interface BoundedContextNodeData {
+  kind: 'bounded_context';
+  name: string;
+  description: string;
+  color: string;
+}
+
+export interface EndpointNodeData {
+  kind: 'endpoint';
+  name: string;
+  boundedContextId: string | null;
+  crud: CrudOperation[];
+  access: AccessControl;
+  description: string;
+  validationRules: string;
+  expectedResult: string;
+}
+
+export interface DatabaseColumn {
+  id: string;
+  name: string;
+  type: ColumnType;
+  required: boolean;
+  notes: string;
+}
+
+export interface DatabaseNodeData {
+  kind: 'database';
+  name: string;
+  description: string;
+  columns: DatabaseColumn[];
+}
+
+export type VcmNodeData =
+  | PageNodeData
+  | BoundedContextNodeData
+  | EndpointNodeData
+  | DatabaseNodeData;
+
+export type VcmNodeType = VcmNodeData['kind'];
+
+export interface BaseVcmNode<T extends VcmNodeData> {
+  id: string;
+  type: T['kind'];
+  position: { x: number; y: number };
+  size?: { width: number; height: number };
+  data: T;
+}
+
+export type VcmNode<T extends VcmNodeData = VcmNodeData> = T extends PageNodeData
+  ? BaseVcmNode<PageNodeData>
+  : T extends BoundedContextNodeData
+    ? BaseVcmNode<BoundedContextNodeData>
+    : T extends EndpointNodeData
+      ? BaseVcmNode<EndpointNodeData>
+      : T extends DatabaseNodeData
+        ? BaseVcmNode<DatabaseNodeData>
+        : never;
+
+export type VcmEdgeKind =
+  | 'page_to_endpoint'
+  | 'page_to_context'
+  | 'database_relation';
+
+export interface PageToEndpointEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'page_to_endpoint';
+  status: SliceStatus;
+}
+
+export interface PageToContextEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'page_to_context';
+  status: SliceStatus;
+}
+
+export interface DatabaseRelationEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'database_relation';
+  cardinality: DbCardinality;
+  label?: string;
+}
+
+export type VcmEdge =
+  | PageToEndpointEdge
+  | PageToContextEdge
+  | DatabaseRelationEdge;
+
+export interface ZoneWidths {
+  browser: number;
+  server: number;
+  database: number;
+}
+
+export interface VcmProject {
+  version: 1;
+  createdAt: string;
+  updatedAt: string;
+  layout?: {
+    zoneWidths: ZoneWidths;
+    manualZoneWidths?: Partial<ZoneWidths>;
+  };
+  prd: ProjectPrd;
+  nodes: VcmNode[];
+  edges: VcmEdge[];
+}
+
+export interface RecentProject {
+  folderPath: string;
+  projectName: string;
+  lastOpenedAt: string;
+}
+
+export type OpenProjectResult =
+  | {
+      ok: true;
+      folderPath: string;
+      project: VcmProject;
+      isNew: boolean;
+    }
+  | {
+      ok: false;
+      code: 'FOLDER_NOT_EMPTY' | 'INVALID_PROJECT' | 'CANCELLED' | 'IO_ERROR';
+      message: string;
+    };
+
+export interface RoleMismatchResult {
+  hasWarning: boolean;
+  reason?: string;
+}
+
+export interface RenameImagePair {
+  from: string;
+  to: string;
+}
+
+export interface VcmApi {
+  pickDirectory: () => Promise<string | null>;
+  openOrInitProject: (folderPath: string) => Promise<OpenProjectResult>;
+  syncProject: (folderPath: string, project: VcmProject) => Promise<{ ok: boolean; error?: string }>;
+  saveDesignImage: (
+    folderPath: string,
+    filename: string,
+    pngBase64: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  renameDesignImages: (
+    folderPath: string,
+    pairs: RenameImagePair[],
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteDesignImage: (folderPath: string, filename: string) => Promise<{ ok: boolean; error?: string }>;
+  readDesignImageDataUrl: (folderPath: string, filename: string) => Promise<string | null>;
+  listRecentProjects: () => Promise<RecentProject[]>;
+  removeRecentProject: (folderPath: string) => Promise<RecentProject[]>;
+  copyText: (text: string) => Promise<void>;
+}

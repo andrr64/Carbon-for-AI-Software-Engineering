@@ -1,0 +1,87 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { Globe, Lock, Server } from 'lucide-react';
+import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '../../shared/types';
+import { formatAccessSummary } from '../../shared/validation';
+
+export interface EndpointNodeRenderData extends Record<string, unknown> {
+  nodeData: EndpointNodeData;
+  boundedContextName: string | null;
+  roles: ProjectRole[];
+  language: ProjectLanguage;
+  dimmed?: boolean;
+  highlighted?: boolean;
+}
+
+const CRUD_BADGE_COLORS: Record<CrudOperation, string> = {
+  create: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  read: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+  update: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  delete: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+};
+
+export function EndpointNode({ data, selected }: NodeProps) {
+  const { nodeData, boundedContextName, roles, language, dimmed, highlighted } =
+    data as EndpointNodeRenderData;
+  const isPublic = nodeData.access.visibility === 'public';
+  const accessLabel = formatAccessSummary(nodeData.access, roles, language);
+
+  return (
+    <div
+      className={`w-60 rounded-xl border bg-card p-3 shadow-md transition ${
+        dimmed ? 'opacity-30' : 'opacity-100'
+      } ${
+        selected || highlighted
+          ? 'border-violet-500 ring-2 ring-violet-500/30'
+          : 'border-border hover:border-ring'
+      }`}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="endpoint-in"
+        className="!h-3 !w-3 !border-2 !border-card !bg-violet-500 dark:!bg-violet-400"
+      />
+
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">
+          <Server className="h-3 w-3" />
+          Endpoint
+        </span>
+        <span
+          className={`inline-flex max-w-[125px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
+            isPublic
+              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+          }`}
+          title={accessLabel}
+        >
+          {isPublic ? <Globe className="h-2.5 w-2.5 shrink-0" /> : <Lock className="h-2.5 w-2.5 shrink-0" />}
+          <span className="truncate">{isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '')}</span>
+        </span>
+      </div>
+
+      <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>
+
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {nodeData.crud.length === 0 ? (
+          <span className="text-[10px] italic text-muted-foreground">Belum pilih CRUD</span>
+        ) : (
+          nodeData.crud.map((op) => (
+            <span
+              key={op}
+              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${CRUD_BADGE_COLORS[op]}`}
+            >
+              {op}
+            </span>
+          ))
+        )}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between border-t border-border pt-2 text-[10px] text-muted-foreground">
+        <span className="truncate">
+          {boundedContextName ? `Context: ${boundedContextName}` : 'Standalone'}
+        </span>
+      </div>
+    </div>
+  );
+}

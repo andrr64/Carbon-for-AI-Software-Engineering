@@ -1,0 +1,1156 @@
+import { create } from 'zustand';
+import type {
+  BoundedContextNodeData,
+  DatabaseNodeData,
+  DbCardinality,
+  EndpointNodeData,
+  PageDesignImage,
+  PageNodeData,
+  ProjectPrd,
+  RecentProject,
+  RenameImagePair,
+  SliceStatus,
+  VcmEdge,
+  VcmNode,
+  VcmNodeType,
+  VcmProject,
+  ZoneWidths,
+} from '../shared/types';
+import {
+  buildDesignFilename,
+  createDefaultAccess,
+  generateUniqueSlugCode,
+  isValidCanvasConnection,
+} from '../shared/validation';
+
+export type ZoneKey = keyof ZoneWidths;
+
+export const DEFAULT_ZONE_WIDTHS: ZoneWidths = {
+  browser: 460,
+  server: 740,
+  database: 500,
+};
+
+export const MIN_ZONE_WIDTHS: ZoneWidths = {
+  browser: 420,
+  server: 600,
+  database: 440,
+};
+
+export const ZONE_GAP = 60;
+
+export interface ZoneMetric {
+  minX: number;
+  maxX: number;
+  width: number;
+  defaultX: number;
+  labelId: string;
+  labelEn: string;
+}
+
+export function computeZoneMetrics(widths?: ZoneWidths): Record<ZoneKey, ZoneMetric> {
+  const browserW = Math.max(MIN_ZONE_WIDTHS.browser, Math.round(widths?.browser ?? DEFAULT_ZONE_WIDTHS.browser));
+  const serverW = Math.max(MIN_ZONE_WIDTHS.server, Math.round(widths?.server ?? DEFAULT_ZONE_WIDTHS.server));
+  const databaseW = Math.max(MIN_ZONE_WIDTHS.database, Math.round(widths?.database ?? DEFAULT_ZONE_WIDTHS.database));
+
+  const browserMinX = 20;
+  const serverMinX = browserMinX + browserW + ZONE_GAP;
+  const databaseMinX = serverMinX + serverW + ZONE_GAP;
+
+  return {
+    browser: {
+      minX: browserMinX,
+      maxX: browserMinX - 10 + browserW,
+      width: browserW,
+      defaultX: browserMinX + 70,
+      labelId: 'Lapis 1: Browser (Pages)',
+      labelEn: 'Layer 1: Browser (Pages)',
+    },
+    server: {
+      minX: serverMinX,
+      maxX: serverMinX - 10 + serverW,
+      width: serverW,
+      defaultX: serverMinX + 60,
+      labelId: 'Lapis 2: Server (Bounded Context & Endpoints)',
+      labelEn: 'Layer 2: Server (Bounded Contexts & Endpoints)',
+    },
+    database: {
+      minX: databaseMinX,
+      maxX: databaseMinX - 10 + databaseW,
+      width: databaseW,
+      defaultX: databaseMinX + 60,
+      labelId: 'Lapis 3: Database (Tabel & Relasi)',
+      labelEn: 'Layer 3: Database (Tables & Relations)',
+    },
+  };
+}
+
+export function getZoneForNodeType(type: VcmNodeType): ZoneKey {
+  if (type === 'page') return 'browser';
+  if (type === 'bounded_context' || type === 'endpoint') return 'server';
+  return 'database';
+}
+
+const NODE_DEFAULT_WIDTH = 240;
+const ENDPOINT_WIDTH = 240;
+const ENDPOINT_HEIGHT = 120;
+const DEFAULT_CONTEXT_SIZE = { width: 460, height: 340 };
+
+function getNodeWidth(node: VcmNode): number {
+  return node.type === 'bounded_context'
+    ? (node.size?.width ?? DEFAULT_CONTEXT_SIZE.width)
+    : NODE_DEFAULT_WIDTH;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function clampPositionToLayer(
+  type: VcmNodeType,
+  pos: { x: number; y: number },
+  zones: Record<ZoneKey, ZoneMetric> = computeZoneMetrics(),
+): { x: number; y: number } {
+  const zoneKey = getZoneForNodeType(type);
+  return {
+    x: Math.max(zones[zoneKey].minX, Math.round(pos.x)),
+    y: Math.max(60, Math.round(pos.y)),
+  };
+}
+
+function applyZoneResize(
+  prev: VcmProject,
+  zone: ZoneKey,
+  requestedWidth: number,
+  isManual = false,
+): VcmProject {
+  const prevWidths: ZoneWidths = {
+    browser: Math.max(MIN_ZONE_WIDTHS.browser, prev.layout?.zoneWidths.browser ?? DEFAULT_ZONE_WIDTHS.browser),
+    server: Math.max(MIN_ZONE_WIDTHS.server, prev.layout?.zoneWidths.server ?? DEFAULT_ZONE_WIDTHS.server),
+    database: Math.max(MIN_ZONE_WIDTHS.database, prev.layout?.zoneWidths.database ?? DEFAULT_ZONE_WIDTHS.database),
+  };
+  const metrics = computeZoneMetrics(prevWidths);
+  const zoneLeft = metrics[zone].minX - 10;
+
+  let rightmostOffset = 0;
+  for (const node of prev.nodes) {
+    if (getZoneForNodeType(node.type) !== zone) continue;
+    const offset = node.position.x + getNodeWidth(node) - zoneLeft;
+    if (offset > rightmostOffset) rightmostOffset = offset;
+  }
+
+  const minSafeWidth = Math.max(MIN_ZONE_WIDTHS[zone], Math.ceil(rightmostOffset + 24));
+  const nextWidth = Math.max(minSafeWidth, Math.round(requestedWidth));
+  const deltaX = nextWidth - prevWidths[zone];
+
+  const prevManual = prev.layout?.manualZoneWidths;
+  const nextManual = isManual
+    ? { ...prevManual, [zone]: nextWidth }
+    : prevManual;
+
+  if (
+    deltaX === 0 &&
+    prev.layout?.zoneWidths[zone] === nextWidth &&
+    (!isManual || prevManual?.[zone] === nextWidth)
+  ) {
+    return prev;
+  }
+
+  const nextWidths: ZoneWidths = {
+    ...prevWidths,
+    [zone]: nextWidth,
+  };
+
+  const shiftedNodes =
+    deltaX === 0
+      ? prev.nodes
+      : prev.nodes.map((node) => {
+          const nodeZone = getZoneForNodeType(node.type);
+          const shouldShift =
+            (zone === 'browser' && (nodeZone === 'server' || nodeZone === 'database')) ||
+            (zone === 'server' && nodeZone === 'database');
+          if (!shouldShift) return node;
+          return {
+            ...node,
+            position: {
+              x: node.position.x + deltaX,
+              y: node.position.y,
+            },
+          };
+        });
+
+  return {
+    ...prev,
+    layout: {
+      zoneWidths: nextWidths,
+      ...(nextManual ? { manualZoneWidths: nextManual } : {}),
+    },
+    nodes: shiftedNodes,
+  };
+}
+
+function fitZoneToNodes(prev: VcmProject, zone: ZoneKey): VcmProject {
+  const metrics = computeZoneMetrics(prev.layout?.zoneWidths);
+  const zoneLeft = metrics[zone].minX - 10;
+
+  let rightmostOffset = 0;
+  for (const node of prev.nodes) {
+    if (getZoneForNodeType(node.type) !== zone) continue;
+    const offset = node.position.x + getNodeWidth(node) - zoneLeft;
+    if (offset > rightmostOffset) rightmostOffset = offset;
+  }
+
+  const baseWidth = Math.max(
+    MIN_ZONE_WIDTHS[zone],
+    prev.layout?.manualZoneWidths?.[zone] ?? DEFAULT_ZONE_WIDTHS[zone],
+  );
+  const targetWidth = Math.max(baseWidth, Math.ceil(rightmostOffset + 24));
+  return applyZoneResize(prev, zone, targetWidth, false);
+}
+
+function findContainingBoundedContext(
+  endpointPos: { x: number; y: number },
+  nodes: VcmNode[],
+): string | null {
+  const cx = endpointPos.x + ENDPOINT_WIDTH / 2;
+  const cy = endpointPos.y + ENDPOINT_HEIGHT / 2;
+
+  for (const node of nodes) {
+    if (node.type !== 'bounded_context') continue;
+    const width = node.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
+    const height = node.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
+    if (
+      cx >= node.position.x &&
+      cx <= node.position.x + width &&
+      cy >= node.position.y &&
+      cy <= node.position.y + height
+    ) {
+      return node.id;
+    }
+  }
+  return null;
+}
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface ProjectStoreState {
+  folderPath: string | null;
+  project: VcmProject | null;
+  recentProjects: RecentProject[];
+  activeTab: 'prd' | 'canvas';
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  syncStatus: 'idle' | 'saving' | 'saved' | 'error';
+  syncError: string | null;
+  openError: string | null;
+  toastMessage: string | null;
+
+  loadRecentProjects: () => Promise<void>;
+  pickAndOpenProject: () => Promise<void>;
+  openProject: (folderPath: string) => Promise<void>;
+  removeRecent: (folderPath: string) => Promise<void>;
+  closeProject: () => void;
+  clearOpenError: () => void;
+  setActiveTab: (tab: 'prd' | 'canvas') => void;
+  setSelection: (nodeId: string | null, edgeId: string | null) => void;
+  showToast: (message: string) => void;
+
+  updatePrd: (partial: Partial<ProjectPrd>) => void;
+  addRole: (name: string, description?: string) => void;
+  updateRole: (roleId: string, name: string, description: string) => void;
+  getRoleAffectedCount: (roleId: string) => number;
+  deleteRole: (roleId: string) => void;
+
+  addNode: (type: VcmNodeType) => void;
+  addEndpointToContext: (contextId: string) => void;
+  resizeZone: (zone: ZoneKey, nextWidth: number) => void;
+  updateNodePosition: (id: string, position: { x: number; y: number }) => void;
+  updateNodeSize: (id: string, size: { width: number; height: number }) => void;
+  updatePageData: (id: string, partial: Partial<PageNodeData>) => Promise<void>;
+  updateBoundedContextData: (id: string, partial: Partial<BoundedContextNodeData>) => void;
+  updateEndpointData: (id: string, partial: Partial<EndpointNodeData>) => void;
+  updateDatabaseData: (id: string, partial: Partial<DatabaseNodeData>) => void;
+  deleteNode: (id: string) => Promise<void>;
+
+  connectNodes: (sourceId: string, targetId: string) => { ok: boolean; reason?: string };
+  updateSliceStatus: (edgeId: string, status: SliceStatus) => void;
+  updateDbRelation: (
+    edgeId: string,
+    partial: { cardinality?: DbCardinality; label?: string; swapDirection?: boolean },
+  ) => void;
+  deleteEdge: (edgeId: string) => void;
+
+  addPageImage: (pageId: string, pngBase64: string) => Promise<void>;
+  reorderPageImage: (pageId: string, fromIndex: number, toIndex: number) => Promise<void>;
+  removePageImage: (pageId: string, imageId: string) => Promise<void>;
+}
+
+export const useProjectStore = create<ProjectStoreState>((set, get) => {
+  const scheduleSync = (immediate = false) => {
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+    }
+
+    const executeSync = async () => {
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return;
+      set({ syncStatus: 'saving', syncError: null });
+      const res = await window.vcmApi.syncProject(folderPath, project);
+      if (res.ok) {
+        const recent = await window.vcmApi.listRecentProjects();
+        set({ syncStatus: 'saved', recentProjects: recent });
+      } else {
+        set({ syncStatus: 'error', syncError: res.error ?? 'Failed to sync files.' });
+      }
+    };
+
+    if (immediate) {
+      void executeSync();
+    } else {
+      set({ syncStatus: 'saving' });
+      syncTimer = setTimeout(() => {
+        void executeSync();
+      }, 400);
+    }
+  };
+
+  const commitProject = (updater: (prev: VcmProject) => VcmProject, immediate = false) => {
+    const current = get().project;
+    if (!current) return;
+    const next = {
+      ...updater(current),
+      updatedAt: new Date().toISOString(),
+    };
+    set({ project: next });
+    scheduleSync(immediate);
+  };
+
+  return {
+    folderPath: null,
+    project: null,
+    recentProjects: [],
+    activeTab: 'canvas',
+    selectedNodeId: null,
+    selectedEdgeId: null,
+    syncStatus: 'idle',
+    syncError: null,
+    openError: null,
+    toastMessage: null,
+
+    loadRecentProjects: async () => {
+      if (!window.vcmApi) return;
+      const list = await window.vcmApi.listRecentProjects();
+      set({ recentProjects: list });
+    },
+
+    pickAndOpenProject: async () => {
+      if (!window.vcmApi) return;
+      const picked = await window.vcmApi.pickDirectory();
+      if (!picked) return;
+      await get().openProject(picked);
+    },
+
+    openProject: async (folderPath: string) => {
+      if (!window.vcmApi) return;
+      set({ openError: null });
+      const res = await window.vcmApi.openOrInitProject(folderPath);
+      if (!res.ok) {
+        set({ openError: res.message });
+        return;
+      }
+      const recent = await window.vcmApi.listRecentProjects();
+      set({
+        folderPath: res.folderPath,
+        project: res.project,
+        recentProjects: recent,
+        activeTab: res.isNew ? 'prd' : 'canvas',
+        selectedNodeId: null,
+        selectedEdgeId: null,
+        syncStatus: 'saved',
+        openError: null,
+      });
+    },
+
+    removeRecent: async (folderPath: string) => {
+      if (!window.vcmApi) return;
+      const updated = await window.vcmApi.removeRecentProject(folderPath);
+      set({ recentProjects: updated });
+    },
+
+    closeProject: () => {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      set({
+        folderPath: null,
+        project: null,
+        selectedNodeId: null,
+        selectedEdgeId: null,
+        syncStatus: 'idle',
+        openError: null,
+      });
+    },
+
+    clearOpenError: () => set({ openError: null }),
+
+    setActiveTab: (activeTab) => set({ activeTab }),
+
+    setSelection: (selectedNodeId, selectedEdgeId) =>
+      set({ selectedNodeId, selectedEdgeId }),
+
+    showToast: (message) => {
+      if (toastTimer) clearTimeout(toastTimer);
+      set({ toastMessage: message });
+      toastTimer = setTimeout(() => {
+        set({ toastMessage: null });
+      }, 2400);
+    },
+
+    updatePrd: (partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        prd: {
+          ...prev.prd,
+          ...partial,
+          visualTheme: partial.visualTheme
+            ? { ...prev.prd.visualTheme, ...partial.visualTheme }
+            : prev.prd.visualTheme,
+        },
+      }));
+    },
+
+    addRole: (name, description = '') => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      commitProject((prev) => ({
+        ...prev,
+        prd: {
+          ...prev.prd,
+          roles: [
+            ...prev.prd.roles,
+            { id: makeId('role'), name: trimmed, description: description.trim() },
+          ],
+        },
+      }));
+    },
+
+    updateRole: (roleId, name, description) => {
+      commitProject((prev) => ({
+        ...prev,
+        prd: {
+          ...prev.prd,
+          roles: prev.prd.roles.map((r) =>
+            r.id === roleId ? { ...r, name: name.trim() || r.name, description } : r,
+          ),
+        },
+      }));
+    },
+
+    getRoleAffectedCount: (roleId) => {
+      const proj = get().project;
+      if (!proj) return 0;
+      let count = 0;
+      for (const node of proj.nodes) {
+        if (node.type === 'page' || node.type === 'endpoint') {
+          if (
+            node.data.access.visibility === 'private' &&
+            !node.data.access.allRoles &&
+            node.data.access.roleIds.includes(roleId)
+          ) {
+            count++;
+          }
+        }
+      }
+      return count;
+    },
+
+    deleteRole: (roleId) => {
+      commitProject((prev) => ({
+        ...prev,
+        prd: {
+          ...prev.prd,
+          roles: prev.prd.roles.filter((r) => r.id !== roleId),
+        },
+        nodes: prev.nodes.map((node) => {
+          if (node.type === 'page' || node.type === 'endpoint') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                access: {
+                  ...node.data.access,
+                  roleIds: node.data.access.roleIds.filter((id) => id !== roleId),
+                },
+              },
+            } as VcmNode;
+          }
+          return node;
+        }),
+      }));
+    },
+
+    addNode: (type) => {
+      const { project: proj, selectedNodeId } = get();
+      if (!proj) return;
+      if (type === 'endpoint' && selectedNodeId) {
+        const selected = proj.nodes.find((n) => n.id === selectedNodeId);
+        if (selected?.type === 'bounded_context') {
+          get().addEndpointToContext(selected.id);
+          return;
+        }
+      }
+      const zones = computeZoneMetrics(proj.layout?.zoneWidths);
+      const countInType = proj.nodes.filter((n) => n.type === type).length;
+      const id = makeId(type);
+
+      let newNode: VcmNode;
+
+      if (type === 'page') {
+        const existingCodes = proj.nodes
+          .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
+          .map((n) => n.data.slugCode);
+        const slugCode = generateUniqueSlugCode(existingCodes);
+        newNode = {
+          id,
+          type: 'page',
+          position: clampPositionToLayer(
+            'page',
+            {
+              x: zones.browser.defaultX,
+              y: 90 + countInType * 170,
+            },
+            zones,
+          ),
+          data: {
+            kind: 'page',
+            name: `Halaman ${countInType + 1}`,
+            slugCode,
+            description: '',
+            access: createDefaultAccess(),
+            images: [],
+          },
+        };
+      } else if (type === 'bounded_context') {
+        newNode = {
+          id,
+          type: 'bounded_context',
+          position: clampPositionToLayer(
+            'bounded_context',
+            {
+              x: zones.server.defaultX - 40,
+              y: 80 + countInType * 380,
+            },
+            zones,
+          ),
+          size: { ...DEFAULT_CONTEXT_SIZE },
+          data: {
+            kind: 'bounded_context',
+            name: `Bounded Context ${countInType + 1}`,
+            description: '',
+            color: '#6366f1',
+          },
+        };
+      } else if (type === 'endpoint') {
+        const endpointPos = clampPositionToLayer(
+          'endpoint',
+          {
+            x: zones.server.defaultX + 40,
+            y: 140 + countInType * 160,
+          },
+          zones,
+        );
+        const boundedContextId = findContainingBoundedContext(endpointPos, proj.nodes);
+        newNode = {
+          id,
+          type: 'endpoint',
+          position: endpointPos,
+          data: {
+            kind: 'endpoint',
+            name: `Endpoint ${countInType + 1}`,
+            boundedContextId,
+            crud: ['read'],
+            access: createDefaultAccess(),
+            description: '',
+            validationRules: '',
+            expectedResult: '',
+          },
+        };
+      } else {
+        newNode = {
+          id,
+          type: 'database',
+          position: clampPositionToLayer(
+            'database',
+            {
+              x: zones.database.defaultX,
+              y: 90 + countInType * 200,
+            },
+            zones,
+          ),
+          data: {
+            kind: 'database',
+            name: `tabel_${countInType + 1}`,
+            description: '',
+            columns: [
+              {
+                id: makeId('col'),
+                name: 'name',
+                type: 'text',
+                required: true,
+                notes: '',
+              },
+            ],
+          },
+        };
+      }
+
+      commitProject((prev) =>
+        fitZoneToNodes(
+          {
+            ...prev,
+            nodes: [...prev.nodes, newNode],
+          },
+          getZoneForNodeType(type),
+        ),
+      );
+      set({ selectedNodeId: id, selectedEdgeId: null });
+    },
+
+    addEndpointToContext: (contextId) => {
+      const proj = get().project;
+      if (!proj) return;
+      const ctx = proj.nodes.find((n) => n.id === contextId && n.type === 'bounded_context');
+      if (!ctx) return;
+
+      const zones = computeZoneMetrics(proj.layout?.zoneWidths);
+      const childCount = proj.nodes.filter(
+        (n) => n.type === 'endpoint' && n.data.boundedContextId === contextId,
+      ).length;
+      const totalEndpoints = proj.nodes.filter((n) => n.type === 'endpoint').length;
+      const id = makeId('endpoint');
+
+      const endpointPos = clampPositionToLayer(
+        'endpoint',
+        {
+          x: ctx.position.x + 28,
+          y: ctx.position.y + 68 + childCount * 145,
+        },
+        zones,
+      );
+
+      const currentWidth = ctx.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
+      const currentHeight = ctx.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
+      const neededHeight = endpointPos.y - ctx.position.y + ENDPOINT_HEIGHT + 28;
+
+      const newNode: VcmNode = {
+        id,
+        type: 'endpoint',
+        position: endpointPos,
+        data: {
+          kind: 'endpoint',
+          name: `Endpoint ${totalEndpoints + 1}`,
+          boundedContextId: contextId,
+          crud: ['read'],
+          access: createDefaultAccess(),
+          description: '',
+          validationRules: '',
+          expectedResult: '',
+        },
+      };
+
+      commitProject((prev) =>
+        fitZoneToNodes(
+          {
+            ...prev,
+            nodes: [
+              ...prev.nodes.map((node) =>
+                node.id === contextId && node.type === 'bounded_context'
+                  ? {
+                      ...node,
+                      size: {
+                        width: Math.max(currentWidth, 300),
+                        height: Math.max(currentHeight, neededHeight),
+                      },
+                    }
+                  : node,
+              ),
+              newNode,
+            ],
+          },
+          'server',
+        ),
+      );
+      set({ selectedNodeId: id, selectedEdgeId: null });
+    },
+
+    resizeZone: (zone, nextWidth) => {
+      commitProject((prev) => applyZoneResize(prev, zone, nextWidth, true));
+    },
+
+    updateNodePosition: (id, position) => {
+      commitProject((prev) => {
+        const target = prev.nodes.find((n) => n.id === id);
+        if (!target) return prev;
+        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+        const clamped = clampPositionToLayer(target.type, position, zones);
+        if (clamped.x === target.position.x && clamped.y === target.position.y) {
+          return prev;
+        }
+
+        const dx = clamped.x - target.position.x;
+        const dy = clamped.y - target.position.y;
+
+        const updated: VcmProject = {
+          ...prev,
+          nodes: prev.nodes.map((node) => {
+            if (node.id === id) {
+              if (node.type === 'endpoint') {
+                const boundedContextId = findContainingBoundedContext(clamped, prev.nodes);
+                return {
+                  ...node,
+                  position: clamped,
+                  data: {
+                    ...node.data,
+                    boundedContextId,
+                  },
+                };
+              }
+              return { ...node, position: clamped };
+            }
+            if (
+              target.type === 'bounded_context' &&
+              node.type === 'endpoint' &&
+              node.data.boundedContextId === id
+            ) {
+              return {
+                ...node,
+                position: clampPositionToLayer(
+                  'endpoint',
+                  {
+                    x: node.position.x + dx,
+                    y: node.position.y + dy,
+                  },
+                  zones,
+                ),
+              };
+            }
+            return node;
+          }),
+        };
+
+        return fitZoneToNodes(updated, getZoneForNodeType(target.type));
+      });
+    },
+
+    updateNodeSize: (id, size) => {
+      commitProject((prev) => {
+        const target = prev.nodes.find((n) => n.id === id);
+        if (!target) return prev;
+        const updated: VcmProject = {
+          ...prev,
+          nodes: prev.nodes.map((node) => {
+            if (node.id !== id) return node;
+            return {
+              ...node,
+              size: {
+                width: Math.max(280, Math.round(size.width)),
+                height: Math.max(200, Math.round(size.height)),
+              },
+            };
+          }),
+        };
+        return fitZoneToNodes(updated, getZoneForNodeType(target.type));
+      });
+    },
+
+    updatePageData: async (id, partial) => {
+      const { folderPath, project } = get();
+      if (!project) return;
+      const existing = project.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === id && n.type === 'page',
+      );
+      if (!existing) return;
+
+      let nextImages = existing.data.images;
+      const nextName = partial.name ?? existing.data.name;
+
+      if (partial.name !== undefined && partial.name !== existing.data.name && existing.data.images.length > 0) {
+        const renamePairs: RenameImagePair[] = [];
+        nextImages = existing.data.images.map((img) => {
+          const newFilename = buildDesignFilename(nextName, existing.data.slugCode, img.order);
+          if (newFilename !== img.filename) {
+            renamePairs.push({ from: img.filename, to: newFilename });
+          }
+          return { ...img, filename: newFilename };
+        });
+
+        if (folderPath && window.vcmApi && renamePairs.length > 0) {
+          await window.vcmApi.renameDesignImages(folderPath, renamePairs);
+        }
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === id && node.type === 'page'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  ...partial,
+                  images: partial.images ?? nextImages,
+                },
+              }
+            : node,
+        ),
+      }));
+    },
+
+    updateBoundedContextData: (id, partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === id && node.type === 'bounded_context'
+            ? { ...node, data: { ...node.data, ...partial } }
+            : node,
+        ),
+      }));
+    },
+
+    updateEndpointData: (id, partial) => {
+      commitProject((prev) => {
+        const currentEp = prev.nodes.find((n) => n.id === id && n.type === 'endpoint');
+        if (!currentEp) return prev;
+
+        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+        let nextPosition = currentEp.position;
+        let expandedContextId: string | null = null;
+        let expandedContextHeight = 0;
+
+        if (partial.boundedContextId) {
+          const ctx = prev.nodes.find(
+            (n) => n.id === partial.boundedContextId && n.type === 'bounded_context',
+          );
+          if (ctx) {
+            const ctxW = ctx.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
+            const ctxH = ctx.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
+            const cx = currentEp.position.x + ENDPOINT_WIDTH / 2;
+            const cy = currentEp.position.y + ENDPOINT_HEIGHT / 2;
+            const isInside =
+              cx >= ctx.position.x &&
+              cx <= ctx.position.x + ctxW &&
+              cy >= ctx.position.y &&
+              cy <= ctx.position.y + ctxH;
+
+            if (!isInside) {
+              const childCount = prev.nodes.filter(
+                (n) =>
+                  n.type === 'endpoint' &&
+                  n.id !== id &&
+                  n.data.boundedContextId === ctx.id,
+              ).length;
+              nextPosition = clampPositionToLayer(
+                'endpoint',
+                {
+                  x: ctx.position.x + 28,
+                  y: ctx.position.y + 68 + childCount * 145,
+                },
+                zones,
+              );
+              const needed = nextPosition.y - ctx.position.y + ENDPOINT_HEIGHT + 28;
+              if (needed > ctxH) {
+                expandedContextId = ctx.id;
+                expandedContextHeight = needed;
+              }
+            }
+          }
+        }
+
+        const updated: VcmProject = {
+          ...prev,
+          nodes: prev.nodes.map((node) => {
+            if (node.id === id && node.type === 'endpoint') {
+              return {
+                ...node,
+                position: nextPosition,
+                data: { ...node.data, ...partial },
+              };
+            }
+            if (expandedContextId && node.id === expandedContextId && node.type === 'bounded_context') {
+              return {
+                ...node,
+                size: {
+                  width: node.size?.width ?? DEFAULT_CONTEXT_SIZE.width,
+                  height: expandedContextHeight,
+                },
+              };
+            }
+            return node;
+          }),
+        };
+
+        return fitZoneToNodes(updated, 'server');
+      });
+    },
+
+    updateDatabaseData: (id, partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === id && node.type === 'database'
+            ? { ...node, data: { ...node.data, ...partial } }
+            : node,
+        ),
+      }));
+    },
+
+    deleteNode: async (id) => {
+      const { folderPath, project } = get();
+      if (!project) return;
+      const target = project.nodes.find((n) => n.id === id);
+      if (!target) return;
+
+      if (target.type === 'page' && folderPath && window.vcmApi) {
+        for (const img of target.data.images) {
+          await window.vcmApi.deleteDesignImage(folderPath, img.filename);
+        }
+      }
+
+      commitProject(
+        (prev) =>
+          fitZoneToNodes(
+            {
+              ...prev,
+              nodes: prev.nodes
+                .filter((n) => n.id !== id)
+                .map((n) => {
+                  if (
+                    target.type === 'bounded_context' &&
+                    n.type === 'endpoint' &&
+                    n.data.boundedContextId === id
+                  ) {
+                    return {
+                      ...n,
+                      data: { ...n.data, boundedContextId: null },
+                    };
+                  }
+                  return n;
+                }),
+              edges: prev.edges.filter((e) => e.source !== id && e.target !== id),
+            },
+            getZoneForNodeType(target.type),
+          ),
+        target.type === 'page',
+      );
+
+      if (get().selectedNodeId === id) {
+        set({ selectedNodeId: null });
+      }
+    },
+
+    connectNodes: (sourceId, targetId) => {
+      const proj = get().project;
+      if (!proj) return { ok: false, reason: 'No project loaded.' };
+      const sourceNode = proj.nodes.find((n) => n.id === sourceId);
+      const targetNode = proj.nodes.find((n) => n.id === targetId);
+
+      const validation = isValidCanvasConnection(sourceNode, targetNode, proj.edges);
+      if (!validation.valid) {
+        return { ok: false, reason: validation.reason };
+      }
+
+      const id = makeId('edge');
+      let newEdge: VcmEdge;
+      if (validation.kind === 'page_to_endpoint') {
+        newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_endpoint', status: 'todo' };
+      } else if (validation.kind === 'page_to_context') {
+        newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_context', status: 'todo' };
+      } else {
+        newEdge = {
+          id,
+          source: sourceId,
+          target: targetId,
+          kind: 'database_relation',
+          cardinality: 'one_to_many',
+        };
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        edges: [...prev.edges, newEdge],
+      }));
+      set({ selectedNodeId: null, selectedEdgeId: id });
+      return { ok: true };
+    },
+
+    updateSliceStatus: (edgeId, status) => {
+      commitProject((prev) => ({
+        ...prev,
+        edges: prev.edges.map((e) =>
+          e.id === edgeId && (e.kind === 'page_to_endpoint' || e.kind === 'page_to_context')
+            ? { ...e, status }
+            : e,
+        ),
+      }));
+    },
+
+    updateDbRelation: (edgeId, partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        edges: prev.edges.map((e) => {
+          if (e.id !== edgeId || e.kind !== 'database_relation') return e;
+          const nextSource = partial.swapDirection ? e.target : e.source;
+          const nextTarget = partial.swapDirection ? e.source : e.target;
+          return {
+            ...e,
+            source: nextSource,
+            target: nextTarget,
+            cardinality: partial.cardinality ?? e.cardinality,
+            label: partial.label !== undefined ? partial.label : e.label,
+          };
+        }),
+      }));
+    },
+
+    deleteEdge: (edgeId) => {
+      commitProject((prev) => ({
+        ...prev,
+        edges: prev.edges.filter((e) => e.id !== edgeId),
+      }));
+      if (get().selectedEdgeId === edgeId) {
+        set({ selectedEdgeId: null });
+      }
+    },
+
+    addPageImage: async (pageId, pngBase64) => {
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return;
+      const page = project.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+      );
+      if (!page) return;
+
+      const nextOrder = page.data.images.length + 1;
+      const filename = buildDesignFilename(page.data.name, page.data.slugCode, nextOrder);
+      const saved = await window.vcmApi.saveDesignImage(folderPath, filename, pngBase64);
+      if (!saved.ok) {
+        get().showToast(saved.error ?? 'Failed to save image');
+        return;
+      }
+
+      const newImage: PageDesignImage = {
+        id: makeId('img'),
+        filename,
+        order: nextOrder,
+      };
+
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === pageId && n.type === 'page'
+              ? { ...n, data: { ...n.data, images: [...n.data.images, newImage] } }
+              : n,
+          ),
+        }),
+        true,
+      );
+    },
+
+    reorderPageImage: async (pageId, fromIndex, toIndex) => {
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return;
+      const page = project.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+      );
+      if (!page) return;
+
+      const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= sorted.length ||
+        toIndex >= sorted.length ||
+        fromIndex === toIndex
+      ) {
+        return;
+      }
+
+      const [moved] = sorted.splice(fromIndex, 1);
+      sorted.splice(toIndex, 0, moved);
+
+      const renamePairs: RenameImagePair[] = [];
+      const renumbered: PageDesignImage[] = sorted.map((img, idx) => {
+        const nextOrder = idx + 1;
+        const nextFilename = buildDesignFilename(page.data.name, page.data.slugCode, nextOrder);
+        if (nextFilename !== img.filename) {
+          renamePairs.push({ from: img.filename, to: nextFilename });
+        }
+        return { ...img, order: nextOrder, filename: nextFilename };
+      });
+
+      if (renamePairs.length > 0) {
+        await window.vcmApi.renameDesignImages(folderPath, renamePairs);
+      }
+
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === pageId && n.type === 'page'
+              ? { ...n, data: { ...n.data, images: renumbered } }
+              : n,
+          ),
+        }),
+        true,
+      );
+    },
+
+    removePageImage: async (pageId, imageId) => {
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return;
+      const page = project.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+      );
+      if (!page) return;
+
+      const targetImg = page.data.images.find((img) => img.id === imageId);
+      if (!targetImg) return;
+
+      await window.vcmApi.deleteDesignImage(folderPath, targetImg.filename);
+
+      const remaining = [...page.data.images]
+        .filter((img) => img.id !== imageId)
+        .sort((a, b) => a.order - b.order);
+
+      const renamePairs: RenameImagePair[] = [];
+      const renumbered: PageDesignImage[] = remaining.map((img, idx) => {
+        const nextOrder = idx + 1;
+        const nextFilename = buildDesignFilename(page.data.name, page.data.slugCode, nextOrder);
+        if (nextFilename !== img.filename) {
+          renamePairs.push({ from: img.filename, to: nextFilename });
+        }
+        return { ...img, order: nextOrder, filename: nextFilename };
+      });
+
+      if (renamePairs.length > 0) {
+        await window.vcmApi.renameDesignImages(folderPath, renamePairs);
+      }
+
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === pageId && n.type === 'page'
+              ? { ...n, data: { ...n.data, images: renumbered } }
+              : n,
+          ),
+        }),
+        true,
+      );
+    },
+  };
+});

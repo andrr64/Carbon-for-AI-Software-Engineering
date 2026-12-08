@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  ClipboardPaste,
+  Copy,
+  Maximize2,
+  Monitor,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
+import { generateDesignPrompt } from '../../shared/prompts';
+import type { PageNodeData, VcmNode } from '../../shared/types';
+import { useProjectStore } from '../../store/useProjectStore';
+import { AccessControlEditor } from './AccessControlEditor';
+import { PropertySection } from './PropertySection';
+
+async function blobToPngBase64(blob: Blob): Promise<string> {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || img.width;
+    canvas.height = img.naturalHeight || img.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    ctx.drawImage(img, 0, 0);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+interface PageInspectorProps {
+  node: VcmNode<PageNodeData>;
+}
+
+export function PageInspector({ node }: PageInspectorProps) {
+  const {
+    folderPath,
+    project,
+    updatePageData,
+    deleteNode,
+    addPageImage,
+    reorderPageImage,
+    removePageImage,
+    showToast,
+  } = useProjectStore();
+
+  const [promptMode, setPromptMode] = useState<'png' | 'html'>('png');
+  const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [lightboxFilename, setLightboxFilename] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sortedImages = [...node.data.images].sort((a, b) => a.order - b.order);
+
+  useEffect(() => {
+    let active = true;
+    const loadPreviews = async () => {
+      if (!folderPath || !window.vcmApi) return;
+      const next: Record<string, string> = {};
+      for (const img of sortedImages) {
+        const dataUrl = await window.vcmApi.readDesignImageDataUrl(folderPath, img.filename);
+        if (dataUrl) next[img.filename] = dataUrl;
+      }
+      if (active) setPreviews(next);
+    };
+    void loadPreviews();
+    return () => {
+      active = false;
+    };
+  }, [folderPath, node.id, JSON.stringify(sortedImages)]);
+
+  useEffect(() => {
+    const handleWindowPaste = async (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const pngBase64 = await blobToPngBase64(blob);
+            await addPageImage(node.id, pngBase64);
+            showToast('Gambar desain ditempel & disimpan');
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [node.id, addPageImage, showToast]);
+
+  useEffect(() => {
+    if (!lightboxFilename) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightboxFilename(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [lightboxFilename]);
+
+  if (!project) return null;
+
+  const designPromptText = generateDesignPrompt(project, node.id, promptMode);
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files) return;
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith('image/')) continue;
+      const pngBase64 = await blobToPngBase64(file);
+      await addPageImage(node.id, pngBase64);
+    }
+    showToast('Gambar desain ditambahkan');
+  };
+
+  const handleCopyDesignPrompt = async () => {
+    await window.vcmApi.copyText(designPromptText);
+    showToast(
+      promptMode === 'png'
+        ? 'Perintah Desain (PNG) tersalin'
+        : 'Perintah Desain (HTML) tersalin',
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Monitor className="h-4 w-4 text-sky-500 dark:text-sky-400" />
+        <h2 className="text-sm font-semibold text-foreground">Halaman Aplikasi (Browser)</h2>
+      </div>
+
+      <PropertySection
+        level={1}
+        tag="Wajib"
+        title="Identitas Halaman"
+        description="Beri nama dan jelaskan apa yang dilihat serta diklik pengguna di layar ini."
+      >
+        <div>
+          <Label className="mb-1.5">Nama Halaman</Label>
+          <Input
+            value={node.data.name}
+            onChange={(e) => void updatePageData(node.id, { name: e.target.value })}
+            placeholder="Contoh: Halaman Kasir, Halaman Beranda"
+          />
+        </div>
+
+        <div>
+          <Label className="mb-1.5">Cerita & Isi Halaman</Label>
+          <Textarea
+            rows={4}
+            value={node.data.description}
+            onChange={(e) => void updatePageData(node.id, { description: e.target.value })}
+            placeholder="Contoh: Menampilkan daftar barang, kotak pencarian di atas, dan tombol bayar di kanan bawah..."
+          />
+        </div>
+      </PropertySection>
+
+      <PropertySection
+        level={2}
+        tag="Pengaturan"
+        title="Hak Akses & Gambar Contoh"
+        description="Tentukan siapa yang boleh membuka halaman ini dan tempel gambar referensi tampilannya."
+      >
+        <AccessControlEditor
+          value={node.data.access}
+          roles={project.prd.roles}
+          onChange={(access) => void updatePageData(node.id, { access })}
+        />
+
+        <div className="space-y-2.5 border-t border-border pt-3">
+          <div className="flex items-center justify-between">
+            <Label>Gambar Contoh Tampilan ({sortedImages.length})</Label>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="h-3 w-3" />
+              <span>Pilih File</span>
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingOver(true);
+            }}
+            onDragLeave={() => setIsDraggingOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingOver(false);
+              void handleFiles(e.dataTransfer.files);
+            }}
+            className={cn(
+              'flex flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-3 text-center text-xs transition',
+              isDraggingOver
+                ? 'border-sky-500 bg-sky-500/10 text-sky-700 dark:text-sky-200'
+                : 'border-border bg-card text-muted-foreground',
+            )}
+          >
+            <ClipboardPaste className="h-4 w-4" />
+            <span>Tekan Ctrl+V untuk tempel gambar, atau seret ke sini</span>
+          </div>
+
+          {sortedImages.length > 0 && (
+            <div className="space-y-2">
+              {sortedImages.map((img, idx) => (
+                <div
+                  key={img.id}
+                  className="overflow-hidden rounded-lg border border-border bg-card"
+                >
+                  {previews[img.filename] && (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxFilename(img.filename)}
+                      className="group relative block w-full cursor-pointer bg-background"
+                      title="Klik untuk memperbesar"
+                    >
+                      <img
+                        src={previews[img.filename]}
+                        alt={img.filename}
+                        className="max-h-40 w-full object-contain"
+                      />
+                      <span className="absolute right-2 bottom-2 rounded-md bg-card/90 p-1 text-foreground opacity-0 shadow transition group-hover:opacity-100">
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  )}
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+                    <span className="truncate font-mono text-foreground" title={img.filename}>
+                      Urutan #{img.order}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={idx === 0}
+                        onClick={() => void reorderPageImage(node.id, idx, idx - 1)}
+                        className="h-6 w-6"
+                        title="Naikkan urutan"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={idx === sortedImages.length - 1}
+                        onClick={() => void reorderPageImage(node.id, idx, idx + 1)}
+                        className="h-6 w-6"
+                        title="Turunkan urutan"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => void removePageImage(node.id, img.id)}
+                        className="h-6 w-6 hover:bg-rose-500/15 hover:text-rose-500"
+                        title="Hapus gambar"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </PropertySection>
+
+      <PropertySection
+        level={3}
+        tag="Aksi AI"
+        title="Minta AI Buatkan Desain"
+        description="Salin perintah ini lalu tempel ke Gemini / ChatGPT jika Anda belum punya gambar desain."
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-foreground">Bentuk Hasil AI:</span>
+          <div className="flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setPromptMode('png')}
+              className={cn(
+                'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
+                promptMode === 'png' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              Gambar PNG
+            </button>
+            <button
+              type="button"
+              onClick={() => setPromptMode('html')}
+              className={cn(
+                'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
+                promptMode === 'html' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              Preview HTML
+            </button>
+          </div>
+        </div>
+
+        <Button onClick={() => void handleCopyDesignPrompt()} className="w-full">
+          <Copy className="h-3.5 w-3.5" />
+          <span>Salin Perintah Desain</span>
+        </Button>
+
+        <button
+          type="button"
+          onClick={() => setShowPromptPreview((v) => !v)}
+          className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {showPromptPreview ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+          <span>Lihat isi perintah lengkap</span>
+        </button>
+
+        {showPromptPreview && (
+          <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
+            {designPromptText}
+          </pre>
+        )}
+      </PropertySection>
+
+      <div className="border-t border-border pt-3">
+        <Button
+          variant="outline"
+          onClick={() => void deleteNode(node.id)}
+          className="w-full border-rose-500/30 text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-300"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>Hapus Halaman Ini</span>
+        </Button>
+      </div>
+
+      {lightboxFilename && previews[lightboxFilename] && (
+        <div
+          onClick={() => setLightboxFilename(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+              <span className="font-mono text-xs text-foreground">{lightboxFilename}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setLightboxFilename(null)}
+                className="h-7 w-7"
+                aria-label="Tutup pratinjau"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="overflow-auto bg-background p-4">
+              <img
+                src={previews[lightboxFilename]}
+                alt={lightboxFilename}
+                className="mx-auto max-h-[78vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
