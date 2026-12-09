@@ -1,3 +1,8 @@
+import {
+  DATABASE_ENGINE_LABELS,
+  buildEnvLines,
+  normalizeDatabaseConfig,
+} from './envConfig';
 import type {
   BoundedContextNodeData,
   ColumnType,
@@ -202,6 +207,8 @@ export function generateAgentInstructionsMarkdown(
 ): string {
   const lang = project.prd.language;
   const techStack = formatTechStack(project);
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
 
   if (lang === 'id') {
     return [
@@ -216,13 +223,16 @@ export function generateAgentInstructionsMarkdown(
       '2. `ARCHITECTURE.md` — Pemetaan `Page -> Endpoint` dan `Page -> Bounded Context`, operasi CRUD, hak akses, dan jalur fitur.',
       '3. `SCHEMA.md` — Skema entitas/tabel database, kolom (+ kolom sistem standar), dan relasi antar-tabel.',
       '4. `docs/designs/*.png` — Referensi mockup UI (jika tersedia untuk halaman yang dikerjakan).',
+      '5. `.env.example` — Template struktur variabel lingkungan & koneksi database (tanpa kredensial rahasia).',
       '',
       '## 2. Preferensi Tech Stack',
       `- **Tech Stack:** ${techStack}`,
+      `- **Database Engine:** ${dbEngineLabel}`,
       '',
       '## 3. Aturan Implementasi',
       '- **Struktur Domain (`Bounded Context`):** Kelompokkan modul backend berdasarkan `Bounded Context` yang tertulis di `ARCHITECTURE.md`. Jika sebuah `Page` terhubung langsung ke `Bounded Context`, rancang endpoint yang dibutuhkan di dalam domain tersebut secara idiomatik. Endpoint di luar Bounded Context ditempatkan pada modul umum/standalone.',
       '- **Pemetaan Otomatis ke Database (`SCHEMA.md`):** Pemetaan Endpoint/Bounded Context ke tabel database tidak dikunci secara manual di kanvas; tentukan sendiri tabel dan relasi dari `SCHEMA.md` yang perlu dibaca atau dimodifikasi untuk tiap fitur.',
+      '- **Koneksi Database & Keamanan `.env`:** Gunakan variabel lingkungan sesuai struktur `.env.example` (mis. `DATABASE_URL`, `DB_ENGINE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SSL` atau `DB_FILE` untuk SQLite) untuk engine **' + dbEngineLabel + '**. **DILARANG** membaca, mencetak, atau melakukan hardcode kredensial asli dari file `.env` dan pastikan `.env` selalu berada di `.gitignore`.',
       '- **Operasi CRUD & Kontrak API:** Gunakan tipe operasi CRUD (`Create`, `Read`, `Update`, `Delete`) sebagai acuan perilaku bisnis; tentukan HTTP method dan URL route secara idiomatik sesuai framework yang dipakai.',
       '- **Konsistensi Hak Akses & Role:** Gunakan persis nama Role dari `PRD.md`. Hormati aturan `Public` vs `Private` (`All Roles` atau Role tertentu) baik di UI maupun middleware otorisasi backend.',
       '- **Konvensi Database:** Setiap tabel otomatis memiliki `id`, `created_at`, dan `updated_at` sesuai `SCHEMA.md`.',
@@ -243,13 +253,16 @@ export function generateAgentInstructionsMarkdown(
     '2. `ARCHITECTURE.md` — `Page -> Endpoint` and `Page -> Bounded Context` mapping, CRUD operations, access control, and feature slices.',
     '3. `SCHEMA.md` — Entity/table definitions, columns (+ automatic system columns), and relationships.',
     '4. `docs/designs/*.png` — Visual UI mockups (when available for the target page).',
+    '5. `.env.example` — Environment variable & database connection structure template (contains NO real secrets).',
     '',
     '## 2. Tech Stack Preference',
     `- **Tech Stack:** ${techStack}`,
+    `- **Database Engine:** ${dbEngineLabel}`,
     '',
     '## 3. Implementation Rules',
     '- **Domain Structure (`Bounded Context`):** Organize backend modules by the `Bounded Context` groups defined in `ARCHITECTURE.md`. When a `Page` connects directly to a `Bounded Context`, design the necessary endpoints inside that domain cleanly. Standalone endpoints belong in a shared/common module.',
     '- **Automatic Database Mapping (`SCHEMA.md`):** Endpoints are not manually wired to tables on the canvas; determine which tables and relationships in `SCHEMA.md` each endpoint/slice needs to query or mutate.',
+    '- **Database Connection & `.env` Security:** Read **' + dbEngineLabel + '** connection settings from the environment variables defined in `.env.example`. **NEVER** read, log, or hardcode real credentials from `.env`, and always keep `.env` in `.gitignore`.',
     '- **CRUD & API Design:** Use the specified CRUD operations (`Create`, `Read`, `Update`, `Delete`) to guide business logic; choose idiomatic HTTP methods and route paths for the target framework.',
     '- **Access Control & Role Consistency:** Use the exact Role names from `PRD.md`. Enforce `Public` vs `Private` (`All Roles` or specific Roles) in both frontend guards and backend authorization middleware.',
     '- **Database Conventions:** Assume standard `id`, `created_at`, and `updated_at` system columns exist on every table in `SCHEMA.md`.',
@@ -444,6 +457,11 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
 
 export function generateSchemaMarkdown(project: VcmProject): string {
   const lang = project.prd.language;
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
+  const exampleVarNames = buildEnvLines(dbCfg, 'example')
+    .map((line) => `\`${line.split('=')[0]}\``)
+    .join(', ');
   const databases = project.nodes.filter(
     (n): n is VcmNode<DatabaseNodeData> => n.type === 'database',
   );
@@ -458,6 +476,7 @@ export function generateSchemaMarkdown(project: VcmProject): string {
           `# SCHEMA: ${project.prd.projectName || 'Proyek Tanpa Nama'}`,
           '',
           '> Spesifikasi database digenerate otomatis oleh Carbon.',
+          `> **Database Engine:** ${dbEngineLabel} (variabel koneksi di \`.env.example\`: ${exampleVarNames}; kredensial asli tersimpan aman di \`.env\`).`,
           '> **Kolom Sistem Otomatis:** Setiap entitas/tabel di bawah ini diasumsikan otomatis memiliki kolom `id` (Primary Key), `created_at` (Timestamp), dan `updated_at` (Timestamp) tanpa perlu diinput manual.',
           '',
           '## 1. Daftar Entitas / Tabel',
@@ -466,6 +485,7 @@ export function generateSchemaMarkdown(project: VcmProject): string {
           `# SCHEMA: ${project.prd.projectName || 'Untitled Project'}`,
           '',
           '> Database specification auto-generated by Carbon.',
+          `> **Database Engine:** ${dbEngineLabel} (connection variables in \`.env.example\`: ${exampleVarNames}; real credentials remain private in \`.env\`).`,
           '> **Automatic System Columns:** Every table below automatically includes `id` (Primary Key), `created_at` (Timestamp), and `updated_at` (Timestamp) without manual entry.',
           '',
           '## 1. Entities / Tables',

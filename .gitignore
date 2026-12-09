@@ -2,3 +2,9 @@ node_modules/
 dist/
 dist-electron/
 release/
+
+# Environment variables (NEVER commit .env)
+.env
+.env.local
+.env.*.local
+!.env.example

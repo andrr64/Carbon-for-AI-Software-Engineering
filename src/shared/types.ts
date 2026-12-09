@@ -29,6 +29,19 @@ export interface ProjectRole {
 
 export type VisualThemeMode = 'light' | 'dark' | 'both';
 
+export type DatabaseEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite' | 'mongodb';
+
+export interface DatabaseConfig {
+  engine: DatabaseEngine;
+  host: string;
+  port: string;
+  databaseName: string;
+  username: string;
+  password: string;
+  ssl: boolean;
+  sqlitePath: string;
+}
+
 export interface ProjectPrd {
   projectName: string;
   description: string;
@@ -42,6 +55,7 @@ export interface ProjectPrd {
     notes: string;
   };
   roles: ProjectRole[];
+  databaseConfig?: DatabaseConfig;
 }
 
 export interface PageDesignImage {
@@ -105,6 +119,7 @@ export interface BaseVcmNode<T extends VcmNodeData> {
   type: T['kind'];
   position: { x: number; y: number };
   size?: { width: number; height: number };
+  manualSize?: { width: number; height: number };
   data: T;
 }
 

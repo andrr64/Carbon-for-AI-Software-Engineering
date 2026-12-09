@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  buildEnvManagedBlock,
+  ensureGitignoreEnvRules,
+  mergeManagedEnvContent,
+  normalizeDatabaseConfig,
+  parseCredentialsFromEnv,
+  stripDatabaseSecrets,
+} from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
 import type {
   OpenProjectResult,
@@ -54,6 +62,17 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
+async function readTextIfExists(targetPath: string): Promise<string | null> {
+  try {
+    return await fs.readFile(targetPath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export function createInitialProject(folderPath: string): VcmProject {
   const now = new Date().toISOString();
   const folderName = path.basename(path.resolve(folderPath)) || 'Proyek Baru';
@@ -74,6 +93,7 @@ export function createInitialProject(folderPath: string): VcmProject {
         notes: '',
       },
       roles: [],
+      databaseConfig: normalizeDatabaseConfig(undefined, folderName),
     },
     nodes: [],
     edges: [],
@@ -143,23 +163,56 @@ export async function syncProjectFiles(
   await fs.mkdir(metaDir, { recursive: true });
   await fs.mkdir(designsDir, { recursive: true });
 
+  const dbConfig = normalizeDatabaseConfig(
+    project.prd.databaseConfig,
+    project.prd.projectName,
+  );
   const normalizedProject: VcmProject = {
     ...project,
+    prd: {
+      ...project.prd,
+      databaseConfig: dbConfig,
+    },
     updatedAt: new Date().toISOString(),
   };
 
+  // Persist project.json WITHOUT real database username/password secrets
+  const sanitizedForDisk = stripDatabaseSecrets(normalizedProject);
   await fs.writeFile(
     path.join(metaDir, PROJECT_FILE),
-    JSON.stringify(normalizedProject, null, 2),
+    JSON.stringify(sanitizedForDisk, null, 2),
     'utf-8',
   );
 
   const docs = generateAllProjectFiles(normalizedProject);
-  await Promise.all(
-    Object.entries(docs).map(([filename, content]) =>
+  const envPath = path.join(folderPath, '.env');
+  const envExamplePath = path.join(folderPath, '.env.example');
+  const gitignorePath = path.join(folderPath, '.gitignore');
+
+  const [existingEnv, existingEnvExample, existingGitignore] = await Promise.all([
+    readTextIfExists(envPath),
+    readTextIfExists(envExamplePath),
+    readTextIfExists(gitignorePath),
+  ]);
+
+  const nextEnvContent = mergeManagedEnvContent(
+    existingEnv,
+    buildEnvManagedBlock(dbConfig, 'real'),
+  );
+  const nextEnvExampleContent = mergeManagedEnvContent(
+    existingEnvExample,
+    buildEnvManagedBlock(dbConfig, 'example'),
+  );
+  const nextGitignoreContent = ensureGitignoreEnvRules(existingGitignore);
+
+  await Promise.all([
+    ...Object.entries(docs).map(([filename, content]) =>
       fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
     ),
-  );
+    fs.writeFile(envPath, nextEnvContent, 'utf-8'),
+    fs.writeFile(envExamplePath, nextEnvExampleContent, 'utf-8'),
+    fs.writeFile(gitignorePath, nextGitignoreContent, 'utf-8'),
+  ]);
 
   // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode
   const referenced = new Set<string>();
@@ -215,11 +268,29 @@ export async function openOrInitProject(
             message: 'File project.json proyek Carbon rusak atau formatnya tidak dikenali.',
           };
         }
-        await syncProjectFiles(resolved, parsed, recentStorePath);
+        const existingEnv = await readTextIfExists(path.join(resolved, '.env'));
+        const creds = existingEnv ? parseCredentialsFromEnv(existingEnv) : {};
+        const hydratedDbConfig = normalizeDatabaseConfig(
+          {
+            ...parsed.prd.databaseConfig,
+            ...(creds.username !== undefined ? { username: creds.username } : {}),
+            ...(creds.password !== undefined ? { password: creds.password } : {}),
+          },
+          parsed.prd.projectName,
+        );
+        const hydratedProject: VcmProject = {
+          ...parsed,
+          prd: {
+            ...parsed.prd,
+            databaseConfig: hydratedDbConfig,
+          },
+        };
+
+        await syncProjectFiles(resolved, hydratedProject, recentStorePath);
         return {
           ok: true,
           folderPath: resolved,
-          project: parsed,
+          project: hydratedProject,
           isNew: false,
         };
       } catch (err) {

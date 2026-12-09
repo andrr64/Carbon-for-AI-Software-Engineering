@@ -1,13 +1,30 @@
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
 import { Box, Plus } from 'lucide-react';
+import {
+  CTX_COL_PITCH,
+  CTX_HEADER_H,
+  CTX_PAD_X,
+  CTX_ROW_PITCH,
+  ENDPOINT_HEIGHT,
+  ENDPOINT_WIDTH,
+  MIN_CONTEXT_HEIGHT,
+  MIN_CONTEXT_WIDTH,
+} from '../../shared/canvasGrid';
 import type { BoundedContextNodeData } from '../../shared/types';
 import { useProjectStore } from '../../store/useProjectStore';
+
+export interface BoundedContextDropPreview {
+  activeSlot: { col: number; row: number };
+  cols: number;
+  rows: number;
+}
 
 export interface BoundedContextRenderData extends Record<string, unknown> {
   nodeData: BoundedContextNodeData;
   endpointCount?: number;
   dimmed?: boolean;
   highlighted?: boolean;
+  dropPreview?: BoundedContextDropPreview | null;
 }
 
 export function BoundedContextNode({ id, data, selected }: NodeProps) {
@@ -16,18 +33,36 @@ export function BoundedContextNode({ id, data, selected }: NodeProps) {
     endpointCount = 0,
     dimmed,
     highlighted,
+    dropPreview,
   } = data as BoundedContextRenderData;
   const updateNodeSize = useProjectStore((s) => s.updateNodeSize);
   const addEndpointToContext = useProjectStore((s) => s.addEndpointToContext);
 
+  const isDroppingHere = Boolean(dropPreview);
+
+  const gridCells: Array<{ col: number; row: number; isActive: boolean }> = [];
+  if (dropPreview) {
+    for (let r = 0; r < dropPreview.rows; r += 1) {
+      for (let c = 0; c < dropPreview.cols; c += 1) {
+        gridCells.push({
+          col: c,
+          row: r,
+          isActive: c === dropPreview.activeSlot.col && r === dropPreview.activeSlot.row,
+        });
+      }
+    }
+  }
+
   return (
     <div
-      className={`relative flex h-full w-full flex-col rounded-2xl border-2 border-dashed bg-muted/40 p-3 transition ${
+      className={`relative flex h-full w-full flex-col rounded-2xl border-2 border-dashed bg-[radial-gradient(rgb(99_102_241/0.14)_1px,transparent_1px)] [background-size:16px_16px] p-3 transition ${
         dimmed ? 'opacity-35' : 'opacity-100'
       } ${
-        selected || highlighted
-          ? 'border-indigo-500/80 bg-muted/60'
-          : 'border-border'
+        isDroppingHere
+          ? 'border-indigo-500 bg-indigo-500/[0.08] ring-2 ring-indigo-500/30'
+          : selected || highlighted
+            ? 'border-indigo-500/80 bg-card/80 dark:bg-card/60'
+            : 'border-violet-400/50 bg-card/65 dark:border-violet-500/40 dark:bg-card/45'
       }`}
     >
       <Handle
@@ -38,8 +73,8 @@ export function BoundedContextNode({ id, data, selected }: NodeProps) {
       />
 
       <NodeResizer
-        minWidth={280}
-        minHeight={200}
+        minWidth={MIN_CONTEXT_WIDTH}
+        minHeight={MIN_CONTEXT_HEIGHT}
         isVisible={selected}
         lineClassName="!border-indigo-500"
         handleClassName="!h-2.5 !w-2.5 !rounded !bg-indigo-500 !border-card"
@@ -47,6 +82,29 @@ export function BoundedContextNode({ id, data, selected }: NodeProps) {
           updateNodeSize(id, { width: params.width, height: params.height });
         }}
       />
+
+      {gridCells.map((cell) => (
+        <div
+          key={`${cell.col}:${cell.row}`}
+          style={{
+            left: CTX_PAD_X + cell.col * CTX_COL_PITCH,
+            top: CTX_HEADER_H + cell.row * CTX_ROW_PITCH,
+            width: ENDPOINT_WIDTH,
+            height: ENDPOINT_HEIGHT,
+          }}
+          className={`pointer-events-none absolute flex items-center justify-center rounded-xl transition ${
+            cell.isActive
+              ? 'border-2 border-dashed border-violet-500 bg-violet-500/15 shadow-inner'
+              : 'border border-dashed border-indigo-400/35 bg-indigo-500/[0.03]'
+          }`}
+        >
+          {cell.isActive && (
+            <span className="rounded-full bg-violet-600/90 px-2.5 py-0.5 text-[10px] font-semibold text-white shadow-sm">
+              Lepas di sini
+            </span>
+          )}
+        </div>
+      ))}
 
       <div className="flex items-center justify-between gap-2">
         <span
@@ -77,7 +135,7 @@ export function BoundedContextNode({ id, data, selected }: NodeProps) {
         </p>
       )}
 
-      {endpointCount === 0 && (
+      {endpointCount === 0 && !isDroppingHere && (
         <div className="pointer-events-none flex flex-1 items-center justify-center p-4 text-center">
           <p className="text-[11px] text-muted-foreground">
             Klik <span className="font-medium text-foreground">+ Endpoint</span> atau geser Endpoint ke dalam kotak ini

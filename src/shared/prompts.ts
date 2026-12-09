@@ -1,3 +1,8 @@
+import {
+  DATABASE_ENGINE_LABELS,
+  buildEnvLines,
+  normalizeDatabaseConfig,
+} from './envConfig';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
@@ -148,6 +153,10 @@ export function generateDesignPrompt(
 
 export function generateBootstrapPrompt(project: VcmProject): string {
   const lang = project.prd.language;
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
+  const envExampleLines = buildEnvLines(dbCfg, 'example');
+
   if (lang === 'id') {
     return [
       `Inisialisasi proyek "${project.prd.projectName || 'Aplikasi Baru'}".`,
@@ -156,8 +165,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       '1. Baca aturan kerja di GEMINI.md dan AGENTS.md terlebih dahulu.',
       '2. Baca spesifikasi lengkap di PRD.md, ARCHITECTURE.md, dan SCHEMA.md.',
       '3. Siapkan struktur folder proyek sesuai Tech Stack pilihan dan pembagian Bounded Context di ARCHITECTURE.md (sertakan modul umum/standalone jika ada endpoint di luar Bounded Context).',
-      '4. Bangun skema awal database sesuai SCHEMA.md beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).',
-      '5. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di PRD.md.',
+      `4. Siapkan koneksi database ${dbEngineLabel} menggunakan variabel lingkungan yang tercantum di .env.example (JANGAN membaca, mengubah, atau meminta isi .env asli; pastikan .env tetap berada di .gitignore).`,
+      '5. Bangun skema awal database sesuai SCHEMA.md beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).',
+      '6. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di PRD.md.',
+      '',
+      'Struktur Variabel .env.example (tanpa kredensial rahasia):',
+      ...envExampleLines,
       '',
       'Jangan kerjakan fitur halaman satu per satu dulu — fokus menyiapkan fondasi arsitektur dan database agar siap dikerjakan per vertical slice.',
     ].join('\n');
@@ -170,8 +183,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     '1. Read project rules in GEMINI.md and AGENTS.md first.',
     '2. Read the full specifications in PRD.md, ARCHITECTURE.md, and SCHEMA.md.',
     '3. Set up the project directory structure according to the chosen Tech Stack and the Bounded Context modules in ARCHITECTURE.md (plus a clean shared/standalone module for unbounded endpoints).',
-    '4. Build the initial database schema from SCHEMA.md including all relationships (assume standard id, created_at, and updated_at columns on every table).',
-    '5. Set up base authentication/authorization plumbing aligned with the Roles defined in PRD.md.',
+    `4. Wire the ${dbEngineLabel} database connection using the environment variables defined in .env.example (DO NOT read, print, or overwrite the real .env file; keep .env in .gitignore).`,
+    '5. Build the initial database schema from SCHEMA.md including all relationships (assume standard id, created_at, and updated_at columns on every table).',
+    '6. Set up base authentication/authorization plumbing aligned with the Roles defined in PRD.md.',
+    '',
+    'Environment Variable Structure (.env.example — no secrets):',
+    ...envExampleLines,
     '',
     'Do not implement individual page features yet — focus on establishing a clean foundation ready for vertical slice execution.',
   ].join('\n');
@@ -184,6 +201,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   const lang = project.prd.language;
   const roles = project.prd.roles;
   const { page, mismatch } = slice;
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
 
   const pageAccess = formatAccessSummary(page.data.access, roles, lang);
   const sortedImages = [...page.data.images].sort((a, b) => a.order - b.order);
@@ -219,7 +238,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
         `  - Proses Bisnis: ${endpoint.data.description.trim() || '-'}`,
         `  - Validasi / Syarat: ${endpoint.data.validationRules.trim() || '-'}`,
         `  - Hasil Diharapkan: ${endpoint.data.expectedResult.trim() || '-'}`,
-        `- Database (Otomatis oleh AI dari SCHEMA.md): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh endpoint ini${
+        `- Database (${dbEngineLabel}, Otomatis oleh AI dari SCHEMA.md; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh endpoint ini${
           allDbNames.length > 0 ? ` (tabel tersedia: ${allDbNames.join(', ')})` : ''
         }.`,
       ];
@@ -261,7 +280,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       `  - Business Logic: ${endpoint.data.description.trim() || '-'}`,
       `  - Validation / Preconditions: ${endpoint.data.validationRules.trim() || '-'}`,
       `  - Expected Result: ${endpoint.data.expectedResult.trim() || '-'}`,
-      `- Database (Auto-mapped by AI from SCHEMA.md): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate${
+      `- Database (${dbEngineLabel}, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate${
         allDbNames.length > 0 ? ` (available tables: ${allDbNames.join(', ')})` : ''
       }.`,
     ];
@@ -316,7 +335,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     }
 
     lines.push(
-      `- Database (Otomatis oleh AI dari SCHEMA.md): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh Bounded Context ini${
+      `- Database (${dbEngineLabel}, Otomatis oleh AI dari SCHEMA.md; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh Bounded Context ini${
         allDbNames.length > 0 ? ` (tabel tersedia: ${allDbNames.join(', ')})` : ''
       }.`,
     );
@@ -368,7 +387,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   }
 
   lines.push(
-    `- Database (Auto-mapped by AI from SCHEMA.md): Automatically determine which tables and relationships from SCHEMA.md this Bounded Context needs to query or mutate${
+    `- Database (${dbEngineLabel}, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this Bounded Context needs to query or mutate${
       allDbNames.length > 0 ? ` (available tables: ${allDbNames.join(', ')})` : ''
     }.`,
   );

@@ -19,6 +19,16 @@ function createPromptProject(): VcmProject {
       techStackCustom: '',
       visualTheme: { primaryColor: '#2563eb', style: 'Modern', notes: '' },
       roles: [{ id: 'r1', name: 'Kasir', description: '' }],
+      databaseConfig: {
+        engine: 'postgresql',
+        host: 'secret.db.host',
+        port: '5432',
+        databaseName: 'tokoku_secret',
+        username: 'private_admin_user',
+        password: 'DoNotLeakPassword!99',
+        ssl: false,
+        sqlitePath: './dev.db',
+      },
     },
     nodes: [
       {
@@ -120,12 +130,18 @@ describe('prompt generators', () => {
     expect(htmlPrompt).toContain('Bounded Context "Laporan"');
   });
 
-  it('generates Bootstrap prompt referencing Bounded Context, GEMINI.md, AGENTS.md, and SCHEMA.md', () => {
+  it('generates Bootstrap prompt referencing Bounded Context, GEMINI.md, AGENTS.md, SCHEMA.md, and .env.example structure without leaking real .env secrets', () => {
     const prompt = generateBootstrapPrompt(createPromptProject());
     expect(prompt).toContain('GEMINI.md');
     expect(prompt).toContain('AGENTS.md');
     expect(prompt).toContain('Bounded Context');
     expect(prompt).toContain('SCHEMA.md');
+    expect(prompt).toContain('.env.example');
+    expect(prompt).toContain('DB_USER="your_db_username"');
+    expect(prompt).toContain('DATABASE_URL="postgresql://your_db_username:your_db_password@localhost:5432/your_database_name"');
+    expect(prompt).not.toContain('private_admin_user');
+    expect(prompt).not.toContain('DoNotLeakPassword!99');
+    expect(prompt).not.toContain('secret.db.host');
   });
 
   it('generates vertical slice feature prompt for Page -> Endpoint with auto SCHEMA.md mapping and no HTTP verbs', () => {

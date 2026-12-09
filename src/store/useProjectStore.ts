@@ -17,6 +17,19 @@ import type {
   ZoneWidths,
 } from '../shared/types';
 import {
+  CTX_PAD_BOTTOM,
+  CTX_PAD_X,
+  ENDPOINT_HEIGHT,
+  ENDPOINT_WIDTH,
+  MIN_CONTEXT_HEIGHT,
+  MIN_CONTEXT_WIDTH,
+  NODE_DEFAULT_WIDTH,
+  findNextFreeContextSlot,
+  fitAllBoundedContextsToChildren,
+  getContextSlotPosition,
+  snapToCanvasGrid,
+} from '../shared/canvasGrid';
+import {
   buildDesignFilename,
   createDefaultAccess,
   generateUniqueSlugCode,
@@ -63,24 +76,24 @@ export function computeZoneMetrics(widths?: ZoneWidths): Record<ZoneKey, ZoneMet
       maxX: browserMinX - 10 + browserW,
       width: browserW,
       defaultX: browserMinX + 70,
-      labelId: 'Lapis 1: Browser (Pages)',
-      labelEn: 'Layer 1: Browser (Pages)',
+      labelId: 'Browser',
+      labelEn: 'Browser',
     },
     server: {
       minX: serverMinX,
       maxX: serverMinX - 10 + serverW,
       width: serverW,
       defaultX: serverMinX + 60,
-      labelId: 'Lapis 2: Server (Bounded Context & Endpoints)',
-      labelEn: 'Layer 2: Server (Bounded Contexts & Endpoints)',
+      labelId: 'Server',
+      labelEn: 'Server',
     },
     database: {
       minX: databaseMinX,
       maxX: databaseMinX - 10 + databaseW,
       width: databaseW,
       defaultX: databaseMinX + 60,
-      labelId: 'Lapis 3: Database (Tabel & Relasi)',
-      labelEn: 'Layer 3: Database (Tables & Relations)',
+      labelId: 'Database',
+      labelEn: 'Database',
     },
   };
 }
@@ -91,14 +104,9 @@ export function getZoneForNodeType(type: VcmNodeType): ZoneKey {
   return 'database';
 }
 
-const NODE_DEFAULT_WIDTH = 240;
-const ENDPOINT_WIDTH = 240;
-const ENDPOINT_HEIGHT = 120;
-const DEFAULT_CONTEXT_SIZE = { width: 460, height: 340 };
-
 function getNodeWidth(node: VcmNode): number {
   return node.type === 'bounded_context'
-    ? (node.size?.width ?? DEFAULT_CONTEXT_SIZE.width)
+    ? (node.size?.width ?? MIN_CONTEXT_WIDTH)
     : NODE_DEFAULT_WIDTH;
 }
 
@@ -217,8 +225,8 @@ function findContainingBoundedContext(
 
   for (const node of nodes) {
     if (node.type !== 'bounded_context') continue;
-    const width = node.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
-    const height = node.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
+    const width = node.size?.width ?? MIN_CONTEXT_WIDTH;
+    const height = node.size?.height ?? MIN_CONTEXT_HEIGHT;
     if (
       cx >= node.position.x &&
       cx <= node.position.x + width &&
@@ -265,7 +273,16 @@ interface ProjectStoreState {
   addNode: (type: VcmNodeType) => void;
   addEndpointToContext: (contextId: string) => void;
   resizeZone: (zone: ZoneKey, nextWidth: number) => void;
-  updateNodePosition: (id: string, position: { x: number; y: number }) => void;
+  updateNodePosition: (
+    id: string,
+    position: { x: number; y: number },
+    options?: { dragging?: boolean },
+  ) => void;
+  commitNodeDrop: (
+    id: string,
+    snapPosition: { x: number; y: number },
+    targetContextId?: string | null,
+  ) => void;
   updateNodeSize: (id: string, size: { width: number; height: number }) => void;
   updatePageData: (id: string, partial: Partial<PageNodeData>) => Promise<void>;
   updateBoundedContextData: (id: string, partial: Partial<BoundedContextNodeData>) => void;
@@ -518,10 +535,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           type: 'page',
           position: clampPositionToLayer(
             'page',
-            {
+            snapToCanvasGrid({
               x: zones.browser.defaultX,
               y: 90 + countInType * 170,
-            },
+            }),
             zones,
           ),
           data: {
@@ -539,13 +556,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           type: 'bounded_context',
           position: clampPositionToLayer(
             'bounded_context',
-            {
+            snapToCanvasGrid({
               x: zones.server.defaultX - 40,
-              y: 80 + countInType * 380,
-            },
+              y: 80 + countInType * 300,
+            }),
             zones,
           ),
-          size: { ...DEFAULT_CONTEXT_SIZE },
+          size: { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
           data: {
             kind: 'bounded_context',
             name: `Bounded Context ${countInType + 1}`,
@@ -554,15 +571,33 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           },
         };
       } else if (type === 'endpoint') {
-        const endpointPos = clampPositionToLayer(
+        let endpointPos = clampPositionToLayer(
           'endpoint',
-          {
+          snapToCanvasGrid({
             x: zones.server.defaultX + 40,
             y: 140 + countInType * 160,
-          },
+          }),
           zones,
         );
         const boundedContextId = findContainingBoundedContext(endpointPos, proj.nodes);
+        if (boundedContextId) {
+          const ctx = proj.nodes.find(
+            (n): n is VcmNode<BoundedContextNodeData> =>
+              n.id === boundedContextId && n.type === 'bounded_context',
+          );
+          if (ctx) {
+            const existingChildren = proj.nodes.filter(
+              (n): n is VcmNode<EndpointNodeData> =>
+                n.type === 'endpoint' && n.data.boundedContextId === ctx.id,
+            );
+            const slot = findNextFreeContextSlot(ctx, existingChildren, 2);
+            endpointPos = clampPositionToLayer(
+              'endpoint',
+              getContextSlotPosition(ctx.position, slot.col, slot.row),
+              zones,
+            );
+          }
+        }
         newNode = {
           id,
           type: 'endpoint',
@@ -584,10 +619,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           type: 'database',
           position: clampPositionToLayer(
             'database',
-            {
+            snapToCanvasGrid({
               x: zones.database.defaultX,
               y: 90 + countInType * 200,
-            },
+            }),
             zones,
           ),
           data: {
@@ -611,7 +646,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         fitZoneToNodes(
           {
             ...prev,
-            nodes: [...prev.nodes, newNode],
+            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
           },
           getZoneForNodeType(type),
         ),
@@ -622,28 +657,26 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     addEndpointToContext: (contextId) => {
       const proj = get().project;
       if (!proj) return;
-      const ctx = proj.nodes.find((n) => n.id === contextId && n.type === 'bounded_context');
+      const ctx = proj.nodes.find(
+        (n): n is VcmNode<BoundedContextNodeData> =>
+          n.id === contextId && n.type === 'bounded_context',
+      );
       if (!ctx) return;
 
       const zones = computeZoneMetrics(proj.layout?.zoneWidths);
-      const childCount = proj.nodes.filter(
-        (n) => n.type === 'endpoint' && n.data.boundedContextId === contextId,
-      ).length;
+      const existingChildren = proj.nodes.filter(
+        (n): n is VcmNode<EndpointNodeData> =>
+          n.type === 'endpoint' && n.data.boundedContextId === contextId,
+      );
+      const slot = findNextFreeContextSlot(ctx, existingChildren, 2);
       const totalEndpoints = proj.nodes.filter((n) => n.type === 'endpoint').length;
       const id = makeId('endpoint');
 
       const endpointPos = clampPositionToLayer(
         'endpoint',
-        {
-          x: ctx.position.x + 28,
-          y: ctx.position.y + 68 + childCount * 145,
-        },
+        getContextSlotPosition(ctx.position, slot.col, slot.row),
         zones,
       );
-
-      const currentWidth = ctx.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
-      const currentHeight = ctx.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
-      const neededHeight = endpointPos.y - ctx.position.y + ENDPOINT_HEIGHT + 28;
 
       const newNode: VcmNode = {
         id,
@@ -665,20 +698,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         fitZoneToNodes(
           {
             ...prev,
-            nodes: [
-              ...prev.nodes.map((node) =>
-                node.id === contextId && node.type === 'bounded_context'
-                  ? {
-                      ...node,
-                      size: {
-                        width: Math.max(currentWidth, 300),
-                        height: Math.max(currentHeight, neededHeight),
-                      },
-                    }
-                  : node,
-              ),
-              newNode,
-            ],
+            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
           },
           'server',
         ),
@@ -690,7 +710,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       commitProject((prev) => applyZoneResize(prev, zone, nextWidth, true));
     },
 
-    updateNodePosition: (id, position) => {
+    updateNodePosition: (id, position, options) => {
       commitProject((prev) => {
         const target = prev.nodes.find((n) => n.id === id);
         if (!target) return prev;
@@ -702,45 +722,100 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
         const dx = clamped.x - target.position.x;
         const dy = clamped.y - target.position.y;
+        const isDragging = Boolean(options?.dragging);
+
+        const nextNodes = prev.nodes.map((node) => {
+          if (node.id === id) {
+            if (!isDragging && node.type === 'endpoint') {
+              const boundedContextId = findContainingBoundedContext(clamped, prev.nodes);
+              return {
+                ...node,
+                position: clamped,
+                data: {
+                  ...node.data,
+                  boundedContextId,
+                },
+              };
+            }
+            return { ...node, position: clamped };
+          }
+          if (
+            target.type === 'bounded_context' &&
+            node.type === 'endpoint' &&
+            node.data.boundedContextId === id
+          ) {
+            return {
+              ...node,
+              position: clampPositionToLayer(
+                'endpoint',
+                {
+                  x: node.position.x + dx,
+                  y: node.position.y + dy,
+                },
+                zones,
+              ),
+            };
+          }
+          return node;
+        });
 
         const updated: VcmProject = {
           ...prev,
-          nodes: prev.nodes.map((node) => {
-            if (node.id === id) {
-              if (node.type === 'endpoint') {
-                const boundedContextId = findContainingBoundedContext(clamped, prev.nodes);
-                return {
-                  ...node,
-                  position: clamped,
-                  data: {
-                    ...node.data,
-                    boundedContextId,
-                  },
-                };
-              }
-              return { ...node, position: clamped };
-            }
-            if (
-              target.type === 'bounded_context' &&
-              node.type === 'endpoint' &&
-              node.data.boundedContextId === id
-            ) {
-              return {
-                ...node,
-                position: clampPositionToLayer(
-                  'endpoint',
-                  {
-                    x: node.position.x + dx,
-                    y: node.position.y + dy,
-                  },
-                  zones,
-                ),
-              };
-            }
-            return node;
-          }),
+          nodes: isDragging ? nextNodes : fitAllBoundedContextsToChildren(nextNodes),
         };
 
+        return fitZoneToNodes(updated, getZoneForNodeType(target.type));
+      });
+    },
+
+    commitNodeDrop: (id, snapPosition, targetContextId) => {
+      commitProject((prev) => {
+        const target = prev.nodes.find((n) => n.id === id);
+        if (!target) return prev;
+        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+        const clamped = clampPositionToLayer(target.type, snapPosition, zones);
+
+        const dx = clamped.x - target.position.x;
+        const dy = clamped.y - target.position.y;
+
+        const nextNodes = prev.nodes.map((node) => {
+          if (node.id === id) {
+            if (node.type === 'endpoint') {
+              return {
+                ...node,
+                position: clamped,
+                data: {
+                  ...node.data,
+                  boundedContextId: targetContextId ?? null,
+                },
+              };
+            }
+            return { ...node, position: clamped };
+          }
+          if (
+            target.type === 'bounded_context' &&
+            node.type === 'endpoint' &&
+            node.data.boundedContextId === id
+          ) {
+            return {
+              ...node,
+              position: clampPositionToLayer(
+                'endpoint',
+                {
+                  x: node.position.x + dx,
+                  y: node.position.y + dy,
+                },
+                zones,
+              ),
+            };
+          }
+          return node;
+        });
+
+        const updated: VcmProject = {
+          ...prev,
+          nodes: fitAllBoundedContextsToChildren(nextNodes),
+        };
         return fitZoneToNodes(updated, getZoneForNodeType(target.type));
       });
     },
@@ -748,17 +823,35 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     updateNodeSize: (id, size) => {
       commitProject((prev) => {
         const target = prev.nodes.find((n) => n.id === id);
-        if (!target) return prev;
+        if (!target || target.type !== 'bounded_context') return prev;
+        const children = prev.nodes.filter(
+          (n): n is VcmNode<EndpointNodeData> =>
+            n.type === 'endpoint' && n.data.boundedContextId === id,
+        );
+        let minChildW = MIN_CONTEXT_WIDTH;
+        let minChildH = MIN_CONTEXT_HEIGHT;
+        for (const ep of children) {
+          minChildW = Math.max(
+            minChildW,
+            Math.ceil(ep.position.x + ENDPOINT_WIDTH - target.position.x + CTX_PAD_X),
+          );
+          minChildH = Math.max(
+            minChildH,
+            Math.ceil(ep.position.y + ENDPOINT_HEIGHT - target.position.y + CTX_PAD_BOTTOM),
+          );
+        }
+        const nextSize = {
+          width: Math.max(minChildW, Math.round(size.width)),
+          height: Math.max(minChildH, Math.round(size.height)),
+        };
         const updated: VcmProject = {
           ...prev,
           nodes: prev.nodes.map((node) => {
-            if (node.id !== id) return node;
+            if (node.id !== id || node.type !== 'bounded_context') return node;
             return {
               ...node,
-              size: {
-                width: Math.max(280, Math.round(size.width)),
-                height: Math.max(200, Math.round(size.height)),
-              },
+              size: nextSize,
+              manualSize: nextSize,
             };
           }),
         };
@@ -827,16 +920,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
         const zones = computeZoneMetrics(prev.layout?.zoneWidths);
         let nextPosition = currentEp.position;
-        let expandedContextId: string | null = null;
-        let expandedContextHeight = 0;
 
         if (partial.boundedContextId) {
           const ctx = prev.nodes.find(
-            (n) => n.id === partial.boundedContextId && n.type === 'bounded_context',
+            (n): n is VcmNode<BoundedContextNodeData> =>
+              n.id === partial.boundedContextId && n.type === 'bounded_context',
           );
           if (ctx) {
-            const ctxW = ctx.size?.width ?? DEFAULT_CONTEXT_SIZE.width;
-            const ctxH = ctx.size?.height ?? DEFAULT_CONTEXT_SIZE.height;
+            const ctxW = ctx.size?.width ?? MIN_CONTEXT_WIDTH;
+            const ctxH = ctx.size?.height ?? MIN_CONTEXT_HEIGHT;
             const cx = currentEp.position.x + ENDPOINT_WIDTH / 2;
             const cy = currentEp.position.y + ENDPOINT_HEIGHT / 2;
             const isInside =
@@ -846,50 +938,36 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               cy <= ctx.position.y + ctxH;
 
             if (!isInside) {
-              const childCount = prev.nodes.filter(
-                (n) =>
+              const existingChildren = prev.nodes.filter(
+                (n): n is VcmNode<EndpointNodeData> =>
                   n.type === 'endpoint' &&
                   n.id !== id &&
                   n.data.boundedContextId === ctx.id,
-              ).length;
+              );
+              const slot = findNextFreeContextSlot(ctx, existingChildren, 2);
               nextPosition = clampPositionToLayer(
                 'endpoint',
-                {
-                  x: ctx.position.x + 28,
-                  y: ctx.position.y + 68 + childCount * 145,
-                },
+                getContextSlotPosition(ctx.position, slot.col, slot.row),
                 zones,
               );
-              const needed = nextPosition.y - ctx.position.y + ENDPOINT_HEIGHT + 28;
-              if (needed > ctxH) {
-                expandedContextId = ctx.id;
-                expandedContextHeight = needed;
-              }
             }
           }
         }
 
+        const nextNodes = prev.nodes.map((node) => {
+          if (node.id === id && node.type === 'endpoint') {
+            return {
+              ...node,
+              position: nextPosition,
+              data: { ...node.data, ...partial },
+            };
+          }
+          return node;
+        });
+
         const updated: VcmProject = {
           ...prev,
-          nodes: prev.nodes.map((node) => {
-            if (node.id === id && node.type === 'endpoint') {
-              return {
-                ...node,
-                position: nextPosition,
-                data: { ...node.data, ...partial },
-              };
-            }
-            if (expandedContextId && node.id === expandedContextId && node.type === 'bounded_context') {
-              return {
-                ...node,
-                size: {
-                  width: node.size?.width ?? DEFAULT_CONTEXT_SIZE.width,
-                  height: expandedContextHeight,
-                },
-              };
-            }
-            return node;
-          }),
+          nodes: fitAllBoundedContextsToChildren(nextNodes),
         };
 
         return fitZoneToNodes(updated, 'server');
@@ -924,21 +1002,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           fitZoneToNodes(
             {
               ...prev,
-              nodes: prev.nodes
-                .filter((n) => n.id !== id)
-                .map((n) => {
-                  if (
-                    target.type === 'bounded_context' &&
-                    n.type === 'endpoint' &&
-                    n.data.boundedContextId === id
-                  ) {
-                    return {
-                      ...n,
-                      data: { ...n.data, boundedContextId: null },
-                    };
-                  }
-                  return n;
-                }),
+              nodes: fitAllBoundedContextsToChildren(
+                prev.nodes
+                  .filter((n) => n.id !== id)
+                  .map((n) => {
+                    if (
+                      target.type === 'bounded_context' &&
+                      n.type === 'endpoint' &&
+                      n.data.boundedContextId === id
+                    ) {
+                      return {
+                        ...n,
+                        data: { ...n.data, boundedContextId: null },
+                      };
+                    }
+                    return n;
+                  }),
+              ),
               edges: prev.edges.filter((e) => e.source !== id && e.target !== id),
             },
             getZoneForNodeType(target.type),

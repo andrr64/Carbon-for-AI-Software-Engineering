@@ -61,6 +61,9 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(files).toEqual(
       expect.arrayContaining([
         '.carbon',
+        '.env',
+        '.env.example',
+        '.gitignore',
         'PRD.md',
         'GEMINI.md',
         'AGENTS.md',
@@ -69,6 +72,10 @@ describe('projectFs strict local sync & image lifecycle', () => {
         'docs',
       ]),
     );
+
+    const gitignoreContent = await fs.readFile(path.join(projectDir, '.gitignore'), 'utf-8');
+    expect(gitignoreContent).toContain('.env');
+    expect(gitignoreContent).toContain('!.env.example');
 
     // Reopen existing Carbon project
     const reopenRes = await openOrInitProject(projectDir, recentPath);
@@ -150,5 +157,69 @@ describe('projectFs strict local sync & image lifecycle', () => {
 
     await deleteDesignImage(projectDir, 'kasir-482-01.png');
     expect(await readDesignImageDataUrl(projectDir, 'kasir-482-01.png')).toBeNull();
+  });
+
+  it('writes real DB credentials only to .env, excludes them from project.json and .env.example, preserves custom .env/.gitignore lines, and hydrates on reopen', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'secure-db-app');
+    await fs.mkdir(projectDir);
+    const initRes = await openOrInitProject(projectDir);
+    if (!initRes.ok) throw new Error('Failed init');
+
+    await fs.writeFile(path.join(projectDir, '.env'), 'CUSTOM_API_KEY="abc123"\n', 'utf-8');
+    await fs.writeFile(path.join(projectDir, '.gitignore'), 'coverage/\n', 'utf-8');
+
+    const withSecretDb: VcmProject = {
+      ...initRes.project,
+      prd: {
+        ...initRes.project.prd,
+        databaseConfig: {
+          engine: 'postgresql',
+          host: '10.0.0.5',
+          port: '5432',
+          databaseName: 'kasir_prod',
+          username: 'rahasia_user',
+          password: 'SuperSecretPassword!99',
+          ssl: true,
+          sqlitePath: './dev.db',
+        },
+      },
+    };
+
+    await syncProjectFiles(projectDir, withSecretDb);
+
+    const envText = await fs.readFile(path.join(projectDir, '.env'), 'utf-8');
+    const envExampleText = await fs.readFile(path.join(projectDir, '.env.example'), 'utf-8');
+    const projectJsonText = await fs.readFile(
+      path.join(projectDir, '.carbon', 'project.json'),
+      'utf-8',
+    );
+    const gitignoreText = await fs.readFile(path.join(projectDir, '.gitignore'), 'utf-8');
+
+    expect(envText).toContain('CUSTOM_API_KEY="abc123"');
+    expect(envText).toContain('DB_USER="rahasia_user"');
+    expect(envText).toContain('DB_PASSWORD="SuperSecretPassword!99"');
+    expect(envText).toContain('sslmode=require');
+
+    expect(envExampleText).toContain('DB_USER="your_db_username"');
+    expect(envExampleText).toContain('DB_PASSWORD="your_db_password"');
+    expect(envExampleText).not.toContain('rahasia_user');
+    expect(envExampleText).not.toContain('SuperSecretPassword!99');
+
+    expect(projectJsonText).not.toContain('rahasia_user');
+    expect(projectJsonText).not.toContain('SuperSecretPassword!99');
+    expect(projectJsonText).toContain('kasir_prod');
+
+    expect(gitignoreText).toContain('coverage/');
+    expect(gitignoreText).toContain('.env');
+    expect(gitignoreText).toContain('!.env.example');
+
+    const reopened = await openOrInitProject(projectDir);
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) {
+      expect(reopened.project.prd.databaseConfig?.username).toBe('rahasia_user');
+      expect(reopened.project.prd.databaseConfig?.password).toBe('SuperSecretPassword!99');
+      expect(reopened.project.prd.databaseConfig?.databaseName).toBe('kasir_prod');
+    }
   });
 });

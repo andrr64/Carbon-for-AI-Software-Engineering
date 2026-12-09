@@ -84,9 +84,11 @@ Aplikasi ini hanya memiliki **1 Role**:
 * Aplikasi menyimpan *state* internal kanvas pada `.carbon/project.json` agar proyek dapat dibuka kembali secara utuh (termasuk posisi node, koneksi, dan status progres).
 * Setiap perubahan pada PRD, node, garis, atau gambar otomatis memperbarui file berikut secara *debounced* (tanpa tombol *export* manual) dalam bahasa sesuai pengaturan **Bahasa Output** proyek:
   * `PRD.md` — Ringkasan proyek target, tema visual, daftar Role, dan daftar halaman/fitur.
-  * `GEMINI.md` & `AGENTS.md` — Aturan kerja AI coding agent, tech stack pilihan, dan instruksi wajib membaca `PRD.md`, `ARCHITECTURE.md`, dan `SCHEMA.md` (`AGENTS.md` selalu digenerate otomatis sebagai standar lintas AI coding agent).
+  * `GEMINI.md` & `AGENTS.md` — Aturan kerja AI coding agent, tech stack pilihan, dan instruksi wajib membaca `PRD.md`, `ARCHITECTURE.md`, `SCHEMA.md`, serta `.env.example` (`AGENTS.md` selalu digenerate otomatis sebagai standar lintas AI coding agent).
   * `ARCHITECTURE.md` — Pemetaan 3 lapis (`Browser` $\rightarrow$ `Bounded Context / Endpoint` $\rightarrow$ `Database`), tipe operasi CRUD, hak akses, dan peringatan jika ada ketidaksesuaian akses, dalam format teks terstruktur yang mudah dibaca LLM.
-  * `SCHEMA.md` — Spesifikasi entitas, kolom (termasuk asumsi otomatis kolom sistem `id`, `created_at`, `updated_at`), dan relasi antar-tabel.
+  * `SCHEMA.md` — Spesifikasi entitas, kolom (termasuk asumsi otomatis kolom sistem `id`, `created_at`, `updated_at`), relasi antar-tabel, dan referensi *database engine*.
+  * `.env` & `.env.example` — Konfigurasi koneksi database asli disimpan **hanya** di `.env` (otomatis dimasukkan ke `.gitignore`), sedangkan struktur variabel tanpa kredensial ditulis ke `.env.example`.
+  * `.gitignore` — Memastikan `.env`, `.env.local`, dan `.env.*.local` selalu diabaikan oleh Git sementara `.env.example` tetap diizinkan.
   * `docs/designs/{slug-halaman}-{3-angka-unik}-{urutan}.png` — Aset gambar desain dari setiap Node Page.
 
 ### FR-02: Tab Setup PRD (Pusat Komando)
@@ -96,6 +98,7 @@ Aplikasi ini hanya memiliki **1 Role**:
   * **Preferensi Tech Stack** (opsional/preset sederhana untuk ditulis ke `GEMINI.md` dan `AGENTS.md`)
   * **Tema & Gaya Visual Global** (warna utama, **mode tema aplikasi target: `Terang` / `Gelap` / `Keduanya`**, nuansa minimalis/modern/dll.)
   * **Daftar Role Proyek Target** (tambah, ubah, hapus; contoh: `Admin`, `Kasir`, `Pelanggan`)
+  * **Konfigurasi Database (`.env`):** Pilihan engine (`PostgreSQL`, `MySQL`, `SQLite`, `MariaDB`, `MongoDB`), host, port, nama database, username, password, dan opsi SSL. Kredensial asli (`username` dan `password`) **tidak pernah** ditulis ke `.carbon/project.json`, `.env.example`, file Markdown, maupun prompt AI; prompt Bootstrap hanya menyertakan struktur `.env.example`.
 * **Auto-Parse & Sinkronisasi Role:**
   * Setiap Role yang ditambahkan langsung tersedia sebagai pilihan pada opsi akses `Private` di semua Node Page dan Node Endpoint.
   * Jika nama Role diubah di PRD, seluruh node yang menggunakannya otomatis ikut terbarui.
@@ -202,7 +205,10 @@ Saat Builder memilih folder kosong `proyek-toko-ku/`, Carbon secara otomatis mem
 ```text
 proyek-toko-ku/
 ├── .carbon/
-│   └── project.json          # State internal kanvas Carbon
+│   └── project.json          # State internal kanvas Carbon (tanpa password/username DB)
+├── .env                      # Kredensial database asli (otomatis di-ignore oleh .gitignore)
+├── .env.example              # Template struktur variabel koneksi (aman untuk dibaca AI)
+├── .gitignore                # Otomatis mengecualikan .env dari Git
 ├── PRD.md                    # Ringkasan app, tema visual, bahasa, daftar Role, daftar halaman
 ├── GEMINI.md                 # Instruksi sistem & aturan ngoding untuk AI agent
 ├── AGENTS.md                 # Mirror standar instruksi untuk lintas AI agent

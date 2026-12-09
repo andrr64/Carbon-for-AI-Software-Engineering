@@ -19,6 +19,16 @@ function makeSampleProject(language: 'id' | 'en'): VcmProject {
         notes: 'High contrast buttons',
       },
       roles: [{ id: 'r_cashier', name: 'Cashier', description: 'Handles checkout' }],
+      databaseConfig: {
+        engine: 'postgresql',
+        host: 'prod-db.internal',
+        port: '5432',
+        databaseName: 'tokoku_prod',
+        username: 'secret_db_user',
+        password: 'UltraSecretPassword123!',
+        ssl: true,
+        sqlitePath: './dev.db',
+      },
     },
     nodes: [
       {
@@ -122,8 +132,13 @@ describe('markdown generators', () => {
 
     for (const content of Object.values(filesId)) {
       expect(content.toLowerCase()).not.toContain('kementerian');
+      expect(content).not.toContain('secret_db_user');
+      expect(content).not.toContain('UltraSecretPassword123!');
     }
 
+    expect(filesId['GEMINI.md']).toContain('.env.example');
+    expect(filesId['AGENTS.md']).toContain('PostgreSQL');
+    expect(filesId['SCHEMA.md']).toContain('DATABASE_URL');
     expect(filesId['ARCHITECTURE.md']).toContain('Bounded Context: Orders');
     expect(filesId['ARCHITECTURE.md']).toContain('Standalone / Di Luar Bounded Context');
     expect(filesId['ARCHITECTURE.md']).toContain('Create, Update');
