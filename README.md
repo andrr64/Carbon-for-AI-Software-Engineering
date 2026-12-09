@@ -164,3 +164,15 @@ Keputusan desain utama yang telah ditetapkan untuk implementasi MVP:
 - [x] **UX Lapis 3 (Database):** Menarik garis antar-node Database dan memilih kalimat relasi awam tanpa jargon teknis (*Primary/Foreign Key*), dengan asumsi otomatis kolom sistem (`id`, `created_at`, `updated_at`) di `SCHEMA.md`.
 - [x] **Layout Kanvas:** Menggunakan **Hybrid (Pan & Zoom dengan 3 zona tetap dari kiri ke kanan: Browser | Server | Database)** agar alur tetap rapi namun fleksibel.
 - [x] **Platform & Tech Stack MVP:** Dibangun sebagai **Desktop App berbasis Electron** (akses file system lokal mulus lintas OS tanpa reset izin folder).
+
+---
+
+## 9. Lisensi & Atribusi
+
+Proyek ini dirilis di bawah lisensi **Apache License 2.0** ([LICENSE](./LICENSE)) dengan berkas atribusi wajib ([NOTICE](./NOTICE)).
+
+Siapa pun bebas menggunakan, memodifikasi, dan mendistribusikan ulang proyek ini (baik untuk keperluan pribadi maupun komersial), **dengan syarat wajib tetap mencantumkan atribusi (mention)** kepada:
+- **Carbon**
+- **Derza Andreas**
+
+Sesuai ketentuan Section 4(c) dan 4(d) pada Apache License 2.0, setiap distribusi ulang maupun karya turunan (*Derivative Works*) wajib mempertahankan pemberitahuan hak cipta serta isi berkas `NOTICE` di dalam kode sumber, dokumentasi, atau tampilan kredit aplikasi.
