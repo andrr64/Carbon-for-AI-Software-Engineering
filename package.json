@@ -1,10 +1,14 @@
 {
   "name": "carbon",
-  "version": "1.0.0",
+  "version": "0.1.0-beta.1",
   "private": true,
   "description": "Carbon — Visual 3-layer software architecture & AI context studio",
   "license": "Apache-2.0",
   "author": "Derza Andreas",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andrr64/Carbon-for-AI-Software-Engineering.git"
+  },
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {

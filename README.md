@@ -1,178 +1,226 @@
-# Carbon 101
+<div align="center">
 
-> **Konsep Utama:** Aplikasi desktop (Electron) perancangan software berbasis node 3 lapis (**Browser – Server – Database**) yang menerjemahkan alur visual menjadi file konteks terstruktur (`PRD.md`, `GEMINI.md`, `AGENTS.md`, `ARCHITECTURE.md`, `SCHEMA.md`, aset desain) dan prompt siap pakai untuk AI coding agent (Gemini, Codex, Claude Code, dll.).
+<img src="./public/icon.svg" alt="Carbon Logo" width="88" height="88" />
+
+# Carbon
+
+**Visual 3-Layer Software Architecture & AI Context Studio**
+
+*Design your Browser, Server, and Database visually — let Carbon auto-sync your specs and generate laser-focused prompts for any AI coding agent.*
+
+[![Version](https://img.shields.io/badge/version-0.1.0--beta.1-f59e0b?style=flat-square)](./package.json)
+[![Status](https://img.shields.io/badge/status-Public%20Beta-blue?style=flat-square)](#versioning--beta-status)
+[![License](https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square)](./LICENSE)
+[![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+
+[Why Carbon](#why-carbon) · [Architecture](#3-layer-architecture) · [Features](#key-features) · [Synced Output](#auto-synced-project-output) · [Getting Started](#getting-started) · [PRD](./PRD.md) · [License](./LICENSE)
+
+</div>
 
 ---
 
-## 1. Masalah yang Diselesaikan
-
-Saat orang awam (maupun developer) melakukan *vibe coding* menggunakan AI agent lewat chat linear, sering muncul tiga masalah utama:
-1. **AI mudah halusinasi & lupa konteks** — Struktur database, hak akses, dan tampilan halaman sering tidak sinkron karena instruksi tercecer di riwayat chat.
-2. **Hambatan teknis file & folder** — Pengguna tidak perlu membuka editor kode, menulis Markdown manual, atau mengelola struktur folder spesifikasi proyek.
-3. **Prompt terlalu borongan** — Menyuruh AI membuat seluruh aplikasi dalam satu prompt sering menghasilkan kode berantakan dan sulit diuji.
-
-**Solusi:** Memisahkan urusan *merancang alur* dari urusan *mengelola file*. User cukup menyusun blok visual di kanvas; aplikasi otomatis menyinkronkan seluruh dokumentasi proyek di belakang layar.
+> [!NOTE]
+> **Public Beta (`v0.1.0-beta.1`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
 
 ---
 
-## 2. Prinsip Inti (MVP)
+## Why Carbon?
 
-| Prinsip | Penjelasan |
+Building software with AI coding agents (*vibe coding*) inside a linear chat box breaks down fast:
+
+| Without Carbon | With Carbon |
 | :--- | :--- |
-| **Ramah Orang Awam & Orang Tua** | Tersedia **Mode Terang & Gelap** kontras tinggi, bahasa sehari-hari yang jelas, dan panel properti kanan bertingkat (**Level 1 Wajib → Level 2 Pengaturan → Level 3 Opsional/AI**) agar tidak membingungkan. |
-| **0 API Key (Copy-Paste First)** | Aplikasi tidak membutuhkan biaya API atau konfigurasi kunci AI. User menyalin prompt siap pakai ke AI agent atau AI desainer yang sudah mereka gunakan. |
-| **1-Way Sync (Kanvas → File)** | Kanvas adalah *Single Source of Truth* untuk desain dan spesifikasi. Perubahan kanvas otomatis memperbarui file proyek tanpa kompleksitas sinkronisasi balik dari kode. |
-| **Vertical Slice Prompting** | Eksekusi AI dipecah per jalur fitur (`Page → Endpoint` beserta seluruh Database terhubung), bukan borongan satu aplikasi sekaligus. |
+| **Context drifts** across long chats; frontend, backend, roles, and DB schemas fall out of sync. | **Single Visual Source of Truth** — one canvas drives `PRD.md`, `ARCHITECTURE.md`, `SCHEMA.md`, `GEMINI.md`, and `AGENTS.md`. |
+| **Manual Markdown fatigue** — editing spec folders and keeping role names aligned by hand. | **Zero-Touch One-Way Sync** — every node edit debounces and writes clean specs to disk automatically. |
+| **Bloated all-at-once prompts** produce brittle code that is painful to verify and debug. | **Atomic Vertical Slice Prompts** — click any `Page -> Endpoint` edge to prompt one full-stack slice at a time. |
+| **Risk of leaking secrets** when sharing configs or context with AI agents. | **Safe `.env` Isolation** — real DB credentials stay in git-ignored `.env`; AI agents only see `.env.example`. |
 
 ---
 
-## 3. Pusat Komando: Setup PRD
+## 3-Layer Architecture
 
-Sebelum mulai menggambar node di kanvas, user mengisi formulir sederhana pada tab **Setup PRD**:
-* **Identitas & Tujuan Aplikasi:** Nama proyek dan ringkasan fungsi utama.
-* **Bahasa Output:** Pilihan bahasa (`Indonesia` / `Inggris`) untuk seluruh file Markdown tergenerate dan template prompt.
-* **Tema & Gaya Visual Global:** Warna utama, mode tema (`Terang` / `Gelap` / `Keduanya`), dan gaya UI agar hasil desain antar-halaman tetap konsisten.
-* **Daftar Role (Hak Akses):** Contoh: `Admin`, `Kasir`, `Pelanggan`.
+Carbon organizes every application along a **left-to-right 3-zone Hybrid Canvas** (`Browser | Server | Database`) so system flows stay intuitive for humans and crystal clear for LLMs:
 
-> **Mekanisme Auto-Parse Role & Peringatan Akses:** Daftar Role di PRD otomatis tersedia pada pengaturan akses `Private` di Node Page dan Node Endpoint (yang secara default bernilai `Public`). Jika Node Page dan Node Endpoint yang terhubung memiliki aturan akses yang tidak cocok, aplikasi langsung menampilkan **peringatan visual**.
+```mermaid
+flowchart LR
+  subgraph L1["Layer 1: Browser"]
+    P["Page Node (Flow, Role Access, Stacked PNGs)"]
+  end
 
----
+  subgraph L2["Layer 2: Server"]
+    BC["Elastic Bounded Context (Auto-Sizing Domain Grid)"]
+    EP["Endpoint Node (CRUD Ops, Access Rules, Logic)"]
+    BC --- EP
+  end
 
-## 4. Arsitektur 3 Lapis Node (Kanvas Hybrid 3 Zona)
+  subgraph L3["Layer 3: Database"]
+    DB1["Table Node (Columns and System Fields)"]
+    DB2["Related Table (1:1 / 1:N / M:N)"]
+    DB1 <--> DB2
+  end
 
-Kanvas menggunakan tata letak **Hybrid** (*pan & zoom* dengan 3 zona tetap dari kiri ke kanan):
-
-```text
-[ Lapis 1: BROWSER ] ──( Page → Endpoint / Bounded Context )──> [ Lapis 2: SERVER ]       [ Lapis 3: DATABASE (SCHEMA.md) ]
-   Halaman / Page                                            Bounded Context & Endpoint    Tabel, Kolom, & Relasi (Auto-mapped AI)
+  P -- "Vertical Slice Edge" --> EP
+  P -. "Domain Slice" .-> BC
+  L1 & L2 & L3 --> SYNC["1-Way Auto-Sync (Specs and Safe .env)"]
+  SYNC --> AI["Copy-Paste Prompt (Any AI Coding Agent)"]
 ```
 
-### Lapis 1: Browser (Node Page)
-Merepresentasikan layar yang dilihat dan diklik oleh pengguna akhir.
-* **Atribut Node:**
-  * Nama halaman (contoh: `Halaman Kasir`)
-  * 1 kolom deskripsi singkat alur & interaksi penting
-  * Hak akses halaman: default **`Public`**, atau **`Private`** (`All Roles` / Role tertentu dari PRD)
-  * Slot gambar desain UI (PNG)
-* **Output untuk AI:** Spesifikasi halaman, aturan akses, *user flow*, dan referensi visual.
+---
 
-### Lapis 2: Server (Bounded Context & Node Endpoint)
-Menggunakan konsep **Bounded Context** untuk mengelompokkan endpoint per domain bisnis agar struktur backend rapi dan modular.
-* **Group Box Bounded Context (Opsional):** Kotak pengelompokan domain, misalnya *Bounded Context Produk*, *Bounded Context Stok*, atau *Bounded Context Transaksi*. Node Endpoint boleh berada di dalam kotak maupun di luar (*unbounded/standalone*).
-* **Node Endpoint:**
-  * Nama aksi (contoh: `Buat Transaksi`)
-  * Tipe operasi **CRUD** (*multi-select*: `Create`, `Read`, `Update`, `Delete`) — **tanpa** memetakan HTTP Method (`GET`/`POST`/dll.) atau URL route agar AI coding agent menentukannya secara optimal
-  * Hak akses endpoint: default **`Public`**, atau **`Private`** (`All Roles` / Role tertentu dari PRD)
-  * Deskripsi proses, aturan bisnis, dan hasil yang diharapkan
-  * Domain/Bounded Context *(otomatis mengikuti kotak induknya jika berada di dalam Bounded Context)*
-* **Output untuk AI:** Pemecahan folder backend per Bounded Context, logika bisnis, kontrak operasi CRUD, dan validasi otorisasi.
+## Key Features
 
-### Lapis 3: Database (Node Penyimpanan Data & Relasi)
-Merepresentasikan data yang disimpan permanen oleh sistem.
-* **Atribut Node:** Nama entitas/tabel (contoh: `products`, `orders`), dan daftar field/kolom dengan tipe data sederhana ramah awam. Kolom sistem standar (`id`, `created_at`, `updated_at`) otomatis diasumsikan ada di `SCHEMA.md` tanpa perlu diinput manual.
-* **Relasi Antar-Tabel:** Dibuat dengan menarik garis antar-node Database dan memilih kalimat relasi awam (mis. *"1 Produk punya banyak Detail Transaksi"*).
-* **Output untuk AI:** Skema tabel, tipe data, kolom sistem standar, dan relasi database.
+### 1. Hybrid 3-Zone Canvas with Resizable Tinted Lanes
+* **Full-height tinted layers** visually separate **Browser** (Sky), **Server** (Violet), and **Database** (Emerald) with sticky zone headers and draggable column dividers.
+* **24px grid snapping** and **live drag ghost previews** keep architecture diagrams clean while allowing flexible positioning inside each zone.
+* **Carbon Paper (Light)** and **Raw Carbon (Dark)** themes crafted for high contrast and zero eye strain.
+
+### 2. Elastic Bounded Contexts (Visual Domain-Driven Design)
+* Group related endpoints inside **Bounded Context** containers (e.g., *Products*, *Inventory*, *Transactions*) or keep endpoints standalone.
+* Containers **dynamically expand and shrink** on an internal slot grid with collision avoidance and live ghost drop previews.
+* Moving an Endpoint into or out of a Bounded Context automatically updates its domain metadata across `ARCHITECTURE.md` and copied prompts.
+
+### 3. Zero-Figma UI Design Workflow (`Ctrl+V` Multi-Section PNGs)
+* Every **Page Node** includes a **Copy Design Prompt** button that automatically merges your global visual theme, page flow, access control, and required actions from connected Server endpoints.
+* Switch between **Full-Page PNG Mockup** prompts and **Scrollable HTML + Tailwind Preview** prompts.
+* Paste (`Ctrl+V`), drag-and-drop, or upload **stacked multi-section PNGs** (`01`, `02`, ...) directly onto a Page Node. Assets are saved cleanly under `docs/designs/{slug}-{uid}-{order}.png` and automatically renamed or cleaned up when pages or images are modified or deleted.
+
+### 4. Role Mismatch Warnings & Visual Slice Tracker
+* Define target roles once in **Setup PRD** (e.g., `Admin`, `Cashier`, `Customer`)—they instantly populate `Private` access selectors across Page and Endpoint nodes.
+* **Non-blocking mismatch warnings** alert you visually whenever a `Public` Page connects to a `Private` Endpoint or role permissions conflict.
+* Track implementation progress right on each edge: **To Do** (Gray) -> **In Progress** (Amber/Blue) -> **Done** (Green).
+
+### 5. Safe Database Configuration (`.env` vs. `.env.example`)
+* Configure **PostgreSQL**, **MySQL**, **MariaDB**, **SQLite**, or **MongoDB** inside **Setup PRD**.
+* Real credentials (`username`, `password`, connection strings) are written **only to `.env`** and excluded automatically in `.gitignore`—never stored in `.carbon/project.json`, Markdown files, or AI prompts.
+* AI agents inspect `.env.example` and `SCHEMA.md` (where `id`, `created_at`, and `updated_at` system columns are automatically assumed).
+
+### 6. Progressive 3-Level Inspector & Zero API Keys
+* Every node and edge inspector follows **3 numbered levels**:
+  1. **Level 1 — Core Identity**
+  2. **Level 2 — Rules & Settings**
+  3. **Level 3 — Optional Details & AI Actions** *(with destructive Delete safely isolated at the bottom)*
+* **0 API Keys Required:** Copy your **Bootstrap Prompt** once, then build feature-by-feature using **Vertical Slice Prompts** in Gemini, Claude Code, Codex, Cursor, or any AI agent.
 
 ---
 
-## 5. Alur Desain UI Tanpa Figma
+## Auto-Synced Project Output
 
-Karena target pengguna awam tidak menguasai Figma—dan integrasi seperti Figma MCP memiliki batasan kuota, setup, serta ketergantungan pada kerapian *Auto Layout*—referensi visual difokuskan pada **gambar (PNG)** hasil AI desainer maupun *screenshot* referensi.
-
-### A. Tombol "Salin Prompt Desain" di Node Page
-Setiap Node Page menyediakan generator prompt desain yang otomatis menggabungkan:
-1. **Tema & Warna Global** dari PRD.
-2. **Nama, Hak Akses, & Deskripsi Alur Halaman** dari Node Page.
-3. **Daftar Elemen Wajib** yang ditarik otomatis dari garis yang terhubung ke Node Endpoint (misalnya jika terhubung ke `Buat Transaksi`, tombol *Bayar* otomatis masuk ke prompt; tetap bisa disalin meski belum terhubung ke Endpoint).
-
-**Contoh Prompt Desain yang Dihasilkan:**
-```text
-Buatkan desain UI web full-page vertikal (memanjang dari atas ke bawah, rasio portrait/tinggi) untuk halaman "Halaman Kasir" (Akses: Private — Role: Kasir).
-Gunakan gaya desain [Tema & Warna dari PRD].
-Alur & Interaksi Halaman:
-[Isi kolom deskripsi alur Node Page]
-
-Pastikan elemen/aksi berikut tampil lengkap dari atas sampai bawah tanpa ada yang terpotong:
-- Aksi "Ambil Daftar Produk" & "Buat Transaksi" (tampilkan daftar produk, keranjang, ringkasan total, dan tombol bayar).
-Gunakan teks Bahasa Indonesia yang jelas dan mudah dibaca.
-```
-
-> **Opsi Mode Preview Canvas:** Tersedia toggle prompt untuk meminta AI merender *mockup* dalam bentuk **Preview Canvas (HTML + Tailwind)** bagi halaman yang sangat panjang agar bisa di-scroll penuh tanpa typo teks, lalu di-*screenshot* dan ditempel (`Ctrl+V`) ke node.
-
-### B. Slot Gambar Tumpuk (Multi-Section PNG)
-Jika satu halaman terlalu panjang untuk dimuat dalam satu gambar, Node Page mendukung penempelan (`Ctrl+V`), *drag-and-drop*, maupun pilih file untuk **beberapa gambar secara berurutan** (Atas → Tengah → Bawah). File otomatis tersimpan berurutan (`{slug}-{3-angka-unik}-{urutan}.png`) dan ikut terhapus otomatis jika gambar atau halaman dihapus.
-
----
-
-## 6. Mekanisme Auto-Sync Folder Lokal (1 Arah)
-
-User memilih satu folder proyek **kosong** di komputer untuk proyek baru (aplikasi memberi peringatan dan menolak jika folder non-kosong dan bukan proyek Carbon), atau membuka proyek Carbon yang sudah ada (termasuk lewat *Recent Projects*). Setiap perubahan di kanvas langsung memperbarui isi folder tanpa user perlu menyentuh file secara manual:
+Point Carbon at any **empty** local folder (non-empty non-Carbon folders are strictly guarded against accidental overwrites) and it maintains this workspace structure automatically:
 
 ```text
-proyek-aplikasi/
+my-app/
 ├── .carbon/
-│   └── project.json          # State internal kanvas Carbon
-├── PRD.md                    # Ringkasan app, tema visual, bahasa, daftar Role, & daftar fitur
-├── GEMINI.md                 # Aturan main AI agent, tech stack, & instruksi baca spek
-├── AGENTS.md                 # Mirror standar lintas AI coding agent (selalu digenerate)
-├── ARCHITECTURE.md           # Peta koneksi 3 lapis, CRUD, akses, & Bounded Context
-├── SCHEMA.md                 # Spesifikasi tabel (+ auto id/timestamps) & relasi database
+│   └── project.json          # Internal Carbon canvas state (never stores DB secrets)
+├── .env                      # Real database connection values (git-ignored)
+├── .env.example              # Safe env template shared with AI coding agents
+├── .gitignore                # Automatically protects .env / .env.local
+├── PRD.md                    # App summary, visual theme, target roles, pages
+├── GEMINI.md                 # System rules & spec pointers for Gemini CLI/agents
+├── AGENTS.md                 # Universal AI agent instructions mirror
+├── ARCHITECTURE.md           # 3-layer mappings, Bounded Contexts, CRUD & access rules
+├── SCHEMA.md                 # Tables, fields (+ auto id/timestamps), & relations
 └── docs/
     └── designs/
-        ├── halaman-kasir-482-01.png
-        └── halaman-kasir-482-02.png
+        ├── checkout-page-482-01.png
+        └── checkout-page-482-02.png
 ```
 
----
-
-## 7. Sistem Salin Prompt (Coding Agent)
-
-Agar AI agent bekerja terukur dan tidak kewalahan, penyalinan prompt mengikuti **Bahasa Output** proyek dan dibagi menjadi dua mode:
-
-### 1. Mode Bootstrap (Inisialisasi)
-Digunakan sekali di awal proyek untuk menyuruh AI membaca `GEMINI.md` / `AGENTS.md` dan `PRD.md`, menyiapkan struktur folder proyek sesuai pembagian `Bounded Context`, serta membuat skema awal database dari `SCHEMA.md`.
-
-### 2. Mode Per Garis (*Vertical Slice*) — Fitur Utama
-User mengklik satu **garis `Page → Endpoint` atau `Page → Bounded Context`** di kanvas:
-`1 Halaman (Browser)` → `1 Endpoint atau Bounded Context (Server)` → `Auto-map Database via SCHEMA.md`
-
-Aplikasi menyorot jalur tersebut dan menyalin prompt atomik yang siap ditempel ke AI coding agent:
+### Example Vertical Slice Prompt
+Selecting a `Page -> Endpoint` edge copies a focused prompt like this (generated in **English** or **Indonesian**, matching your project's Output Language setting):
 
 ```text
-Kerjakan vertical slice fitur "Buat Transaksi" dari halaman "Halaman Kasir".
-Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, ARCHITECTURE.md, serta SCHEMA.md.
+Implement the vertical slice for feature "Create Transaction" triggered from page "Checkout Page".
+Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, ARCHITECTURE.md, and SCHEMA.md.
 
-Lingkup Pekerjaan:
-- Frontend (Page): "Halaman Kasir" (Akses: Private — Role: Kasir; ikuti urutan desain pada docs/designs/halaman-kasir-482-01.png dan 02.png)
-- Backend (Endpoint): "Buat Transaksi" pada Bounded Context "Transaksi" (Operasi CRUD: Create, Update; Akses: Private — Role: Kasir)
-- Database (Otomatis oleh AI dari SCHEMA.md): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui (tabel tersedia: orders, products)
+Scope of Work:
+- Frontend (Page): "Checkout Page" (Access: Private — Role: Cashier)
+  - UI Flow: Select items, review cart totals, and submit checkout payment.
+  - Design References (ordered top-to-bottom): docs/designs/checkout-page-482-01.png, docs/designs/checkout-page-482-02.png
+- Backend (Endpoint): "Create Transaction" in Bounded Context "Transactions"
+  - CRUD Operations: Create, Update (choose the most idiomatic HTTP method & route path for the stack)
+  - Endpoint Access: Private — Role: Cashier
+  - Business Logic: Validate stock quantities, record order line items, and compute totals.
+  - Validation / Preconditions: Cart cannot be empty; stock must cover requested quantities.
+  - Expected Result: Persist order and return transaction receipt summary.
+- Database (PostgreSQL, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate (available tables: orders, products).
 
-Kriteria Selesai:
-1. Integrasi end-to-end berjalan sesuai alur.
-2. Validasi hak akses sesuai Role yang ditentukan.
-3. Buatkan automated test untuk memverifikasi alur ini.
+Definition of Done:
+1. End-to-end integration works seamlessly from Frontend -> Backend -> Database.
+2. Access control (Public/Private & Role checks) is enforced in both frontend and backend.
+3. Write automated tests verifying the happy path, validation rules, and role authorization.
 ```
 
-### Visual Progress Tracker
-Setiap garis `Page → Endpoint` maupun `Page → Bounded Context` memiliki 3 status warna: **Abu-abu** (*To Do*), **Kuning/Biru** (*In Progress*), dan **Hijau** (*Done*). Setelah fitur pada satu garis selesai dikerjakan dan lulus uji, user menandai garis tersebut sehingga kanvas sekaligus berfungsi sebagai papan progres proyek.
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Desktop Shell** | Electron 45 + Node.js (`electron/main.ts`, `projectFs.ts`) |
+| **Frontend UI** | React 19, TypeScript 5.8, Tailwind CSS v4, Lucide Icons |
+| **Node Canvas** | `@xyflow/react` (React Flow 12) + custom elastic grid & edge engine |
+| **State Management** | Zustand 5 |
+| **Build & Testing** | Vite 6, esbuild, Vitest 5, Electron Builder 26 |
 
 ---
 
-## 8. Keputusan Arsitektur MVP (Terkunci)
+## Getting Started
 
-Keputusan desain utama yang telah ditetapkan untuk implementasi MVP:
-- [x] **UX Lapis 3 (Database):** Menarik garis antar-node Database dan memilih kalimat relasi awam tanpa jargon teknis (*Primary/Foreign Key*), dengan asumsi otomatis kolom sistem (`id`, `created_at`, `updated_at`) di `SCHEMA.md`.
-- [x] **Layout Kanvas:** Menggunakan **Hybrid (Pan & Zoom dengan 3 zona tetap dari kiri ke kanan: Browser | Server | Database)** agar alur tetap rapi namun fleksibel.
-- [x] **Platform & Tech Stack MVP:** Dibangun sebagai **Desktop App berbasis Electron** (akses file system lokal mulus lintas OS tanpa reset izin folder).
+### Prerequisites
+* **Node.js** `20+` and **npm**
+
+### Run Locally in Development
+```bash
+git clone https://github.com/andrr64/Carbon-for-AI-Software-Engineering.git
+cd Carbon-for-AI-Software-Engineering
+npm install
+npm run dev
+```
+
+### Verification & Desktop Packaging
+```bash
+# Type-check TypeScript
+npm run typecheck
+
+# Run unit tests (Vitest)
+npm test
+
+# Build Electron + Vite bundle
+npm run build
+
+# Package desktop installers (NSIS/Portable, DMG/ZIP, AppImage/DEB)
+npm run dist:win
+npm run dist:mac
+npm run dist:linux
+```
 
 ---
 
-## 9. Lisensi & Atribusi
+## Documentation
 
-Proyek ini dirilis di bawah lisensi **Apache License 2.0** ([LICENSE](./LICENSE)) dengan berkas atribusi wajib ([NOTICE](./NOTICE)).
+* [Product Requirements Document (PRD)](./PRD.md) — Complete functional specifications, non-goals, data hygiene rules, and Beta acceptance criteria.
+* [Attribution Notice](./NOTICE) — Official copyright & project attribution record.
 
-Siapa pun bebas menggunakan, memodifikasi, dan mendistribusikan ulang proyek ini (baik untuk keperluan pribadi maupun komersial), **dengan syarat wajib tetap mencantumkan atribusi (mention)** kepada:
-- **Carbon**
-- **Derza Andreas**
+---
 
-Sesuai ketentuan Section 4(c) dan 4(d) pada Apache License 2.0, setiap distribusi ulang maupun karya turunan (*Derivative Works*) wajib mempertahankan pemberitahuan hak cipta serta isi berkas `NOTICE` di dalam kode sumber, dokumentasi, atau tampilan kredit aplikasi.
+## Versioning & Beta Status
+
+Carbon follows **Semantic Versioning (`MAJOR.MINOR.PATCH-prerelease`)**:
+
+* **Current Version:** `0.1.0-beta.1`
+* **`0.x.y` (Pre-1.0):** Features, specs, and internal workflows are actively evolving before the `1.0.0` stable release.
+* **`-beta.N`:** Public Beta build ready for testing and real-world experimentation; feedback may introduce adjustments ahead of `0.1.0` and `1.0.0`.
+
+---
+
+## License & Attribution
+
+Copyright © 2026 **Derza Andreas** — Released under the **[Apache License 2.0](./LICENSE)** with mandatory attribution in **[NOTICE](./NOTICE)**.
+
+Anyone is welcome to use, modify, and distribute this software (for personal or commercial use), **provided you retain clear attribution mentioning:**
+* **Carbon**
+* **Derza Andreas**
+
+Per **Section 4(c) and 4(d)** of the Apache License 2.0, any redistribution or derivative work must preserve the copyright notice and the contents of the [`NOTICE`](./NOTICE) file in source code, documentation, or application credits.
