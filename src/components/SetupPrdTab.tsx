@@ -6,12 +6,12 @@ import {
   Eye,
   EyeOff,
   Lock,
-  Palette,
   Plus,
   Shield,
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { UiDesignSystemCard } from '@/components/UiDesignSystemCard';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -26,7 +26,7 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from '../shared/envConfig';
-import type { DatabaseConfig, DatabaseEngine, VisualThemeMode } from '../shared/types';
+import type { DatabaseConfig, DatabaseEngine } from '../shared/types';
 import { useProjectStore } from '../store/useProjectStore';
 
 const TECH_STACK_PRESETS = [
@@ -35,20 +35,6 @@ const TECH_STACK_PRESETS = [
   'Laravel + Blade/Inertia + MySQL',
   'FastAPI (Python) + React + SQLite/PostgreSQL',
   'Kustom (tulis catatan di samping)',
-];
-
-const VISUAL_STYLE_PRESETS = [
-  'Modern Minimalist',
-  'Clean Corporate Dashboard',
-  'Playful & Friendly SaaS',
-  'Dark Sleek Developer Tool',
-  'Warm Editorial / E-Commerce',
-];
-
-const THEME_MODES: Array<{ value: VisualThemeMode; label: string }> = [
-  { value: 'light', label: 'Terang' },
-  { value: 'dark', label: 'Gelap' },
-  { value: 'both', label: 'Keduanya' },
 ];
 
 export function SetupPrdTab() {
@@ -69,7 +55,6 @@ export function SetupPrdTab() {
   if (!project) return null;
 
   const { prd } = project;
-  const activeMode: VisualThemeMode = prd.visualTheme.mode ?? 'light';
   const dbConfig = normalizeDatabaseConfig(prd.databaseConfig, prd.projectName);
   const envExamplePreview = buildEnvLines(dbConfig, 'example').join('\n');
 
@@ -227,102 +212,7 @@ export function SetupPrdTab() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Palette className="h-4 w-4 text-muted-foreground" />
-                  <span>Tema Visual Aplikasi Target</span>
-                </CardTitle>
-                <CardDescription>
-                  Dipakai otomatis saat membuat Prompt Desain tampilan halaman.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <Label className="mb-1.5">Mode Tema Aplikasi</Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {THEME_MODES.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() =>
-                          updatePrd({
-                            visualTheme: { ...prd.visualTheme, mode: opt.value },
-                          })
-                        }
-                        className={cn(
-                          'h-9 cursor-pointer rounded-lg border px-3 text-xs font-medium transition',
-                          activeMode === opt.value
-                            ? 'border-ring bg-secondary text-foreground shadow-xs'
-                            : 'border-border bg-background text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <Label className="mb-1.5">Warna Utama</Label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={prd.visualTheme.primaryColor || '#2563eb'}
-                        onChange={(e) =>
-                          updatePrd({
-                            visualTheme: { ...prd.visualTheme, primaryColor: e.target.value },
-                          })
-                        }
-                        className="h-9 w-11 cursor-pointer rounded-lg border border-input bg-background p-1"
-                      />
-                      <Input
-                        value={prd.visualTheme.primaryColor}
-                        onChange={(e) =>
-                          updatePrd({
-                            visualTheme: { ...prd.visualTheme, primaryColor: e.target.value },
-                          })
-                        }
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label className="mb-1.5">Gaya Tampilan</Label>
-                    <Select
-                      value={prd.visualTheme.style}
-                      onChange={(e) =>
-                        updatePrd({
-                          visualTheme: { ...prd.visualTheme, style: e.target.value },
-                        })
-                      }
-                    >
-                      {VISUAL_STYLE_PRESETS.map((style) => (
-                        <option key={style} value={style}>
-                          {style}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-
-                <div>
-                  <Label className="mb-1.5">Catatan Desain</Label>
-                  <Input
-                    value={prd.visualTheme.notes}
-                    onChange={(e) =>
-                      updatePrd({
-                        visualTheme: { ...prd.visualTheme, notes: e.target.value },
-                      })
-                    }
-                    placeholder="Contoh: Tombol besar ramah layar sentuh, huruf mudah dibaca"
-                    className="text-xs"
-                  />
-                </div>
-              </CardContent>
-            </Card>
+            <UiDesignSystemCard />
           </div>
 
           <div className="space-y-5 lg:col-span-5">

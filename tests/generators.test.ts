@@ -120,11 +120,12 @@ function makeSampleProject(language: 'id' | 'en'): VcmProject {
 }
 
 describe('markdown generators', () => {
-  it('generates all 5 required files including AGENTS.md, Bounded Context slices, and auto SCHEMA.md guidance', () => {
+  it('generates all 6 required files including DESIGN_SYSTEM.md, AGENTS.md, Bounded Context slices, and auto SCHEMA.md guidance', () => {
     const filesId = generateAllProjectFiles(makeSampleProject('id'));
     expect(Object.keys(filesId).sort()).toEqual([
       'AGENTS.md',
       'ARCHITECTURE.md',
+      'DESIGN_SYSTEM.md',
       'GEMINI.md',
       'PRD.md',
       'SCHEMA.md',
@@ -136,7 +137,12 @@ describe('markdown generators', () => {
       expect(content).not.toContain('UltraSecretPassword123!');
     }
 
+    expect(filesId['PRD.md']).toContain('DESIGN_SYSTEM.md');
+    expect(filesId['DESIGN_SYSTEM.md']).toContain('Leveling Warna Utama');
+    expect(filesId['DESIGN_SYSTEM.md']).toContain('--color-primary-600');
+    expect(filesId['GEMINI.md']).toContain('DESIGN_SYSTEM.md');
     expect(filesId['GEMINI.md']).toContain('.env.example');
+    expect(filesId['AGENTS.md']).toContain('DESIGN_SYSTEM.md');
     expect(filesId['AGENTS.md']).toContain('PostgreSQL');
     expect(filesId['SCHEMA.md']).toContain('DATABASE_URL');
     expect(filesId['ARCHITECTURE.md']).toContain('Bounded Context: Orders');
@@ -153,6 +159,7 @@ describe('markdown generators', () => {
   it('switches output language to English when project language is en', () => {
     const filesEn = generateAllProjectFiles(makeSampleProject('en'));
     expect(filesEn['PRD.md']).toContain('## 1. Project Summary');
+    expect(filesEn['DESIGN_SYSTEM.md']).toContain('## 2. Primary Color Leveling');
     expect(filesEn['GEMINI.md']).toContain('## 1. Mandatory Context Files');
     expect(filesEn['AGENTS.md']).toContain('AI Coding Agent Instructions');
     expect(filesEn['ARCHITECTURE.md']).toContain('## Layer 2: Server (Bounded Contexts & Endpoints)');

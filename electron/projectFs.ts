@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { normalizeUiDesignSystem } from '../src/shared/designSystem';
 import {
   buildEnvManagedBlock,
   ensureGitignoreEnvRules,
@@ -76,6 +77,12 @@ async function readTextIfExists(targetPath: string): Promise<string | null> {
 export function createInitialProject(folderPath: string): VcmProject {
   const now = new Date().toISOString();
   const folderName = path.basename(path.resolve(folderPath)) || 'Proyek Baru';
+  const defaultVisualTheme = {
+    primaryColor: '#2563eb',
+    style: 'Modern Minimalist',
+    mode: 'light' as const,
+    notes: '',
+  };
   return {
     version: 1,
     createdAt: now,
@@ -86,12 +93,8 @@ export function createInitialProject(folderPath: string): VcmProject {
       language: 'id',
       techStackPreset: 'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
       techStackCustom: '',
-      visualTheme: {
-        primaryColor: '#2563eb',
-        style: 'Modern Minimalist',
-        mode: 'light',
-        notes: '',
-      },
+      visualTheme: defaultVisualTheme,
+      uiDesignSystem: normalizeUiDesignSystem(undefined, defaultVisualTheme),
       roles: [],
       databaseConfig: normalizeDatabaseConfig(undefined, folderName),
     },
@@ -167,10 +170,15 @@ export async function syncProjectFiles(
     project.prd.databaseConfig,
     project.prd.projectName,
   );
+  const uiDesignSystem = normalizeUiDesignSystem(
+    project.prd.uiDesignSystem,
+    project.prd.visualTheme,
+  );
   const normalizedProject: VcmProject = {
     ...project,
     prd: {
       ...project.prd,
+      uiDesignSystem,
       databaseConfig: dbConfig,
     },
     updatedAt: new Date().toISOString(),
@@ -282,6 +290,10 @@ export async function openOrInitProject(
           ...parsed,
           prd: {
             ...parsed.prd,
+            uiDesignSystem: normalizeUiDesignSystem(
+              parsed.prd.uiDesignSystem,
+              parsed.prd.visualTheme,
+            ),
             databaseConfig: hydratedDbConfig,
           },
         };

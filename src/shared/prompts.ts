@@ -1,3 +1,4 @@
+import { normalizeUiDesignSystem, resolveDesignTokens } from './designSystem';
 import {
   DATABASE_ENGINE_LABELS,
   buildEnvLines,
@@ -47,7 +48,11 @@ export function generateDesignPrompt(
       n.type === 'bounded_context' && connectedContextIds.has(n.id),
   );
 
-  const themeMode = project.prd.visualTheme.mode ?? 'light';
+  const designRule = normalizeUiDesignSystem(project.prd.uiDesignSystem, project.prd.visualTheme);
+  const tokens = resolveDesignTokens(designRule);
+  const { template, primaryScale, iconPreset, semanticLight, semanticDark } = tokens;
+
+  const themeMode = designRule.mode;
   const themeModeText =
     lang === 'id'
       ? themeMode === 'dark'
@@ -61,13 +66,21 @@ export function generateDesignPrompt(
           ? 'Mode: Light & Dark Mode'
           : 'Mode: Light Mode';
 
+  const activeSurface = themeMode === 'dark' ? semanticDark : semanticLight;
+  const colorLevelSummary = `50:${primaryScale['50']} | 100:${primaryScale['100']} | 500:${primaryScale['500']} | 600:${primaryScale['600']} | 700:${primaryScale['700']} | 900:${primaryScale['900']}`;
+  const iconSummary =
+    designRule.iconLibrary !== 'none'
+      ? `${lang === 'id' ? 'Ikon' : 'Icons'}: ${iconPreset.name} (${designRule.iconStyle})`
+      : '';
+
   const themeParts = [
     themeModeText,
-    project.prd.visualTheme.style &&
-      `${lang === 'id' ? 'Gaya' : 'Style'}: ${project.prd.visualTheme.style}`,
-    project.prd.visualTheme.primaryColor &&
-      `${lang === 'id' ? 'Warna utama' : 'Primary color'}: ${project.prd.visualTheme.primaryColor}`,
-    project.prd.visualTheme.notes && project.prd.visualTheme.notes,
+    `${lang === 'id' ? 'Template UI' : 'UI Template'}: ${template.name}`,
+    `${lang === 'id' ? 'Leveling Warna Utama' : 'Primary Color Scale'}: ${colorLevelSummary}`,
+    `${lang === 'id' ? 'Surface' : 'Surfaces'}: canvas ${activeSurface.bgCanvas}, card ${activeSurface.bgSurface}, text ${activeSurface.textPrimary}`,
+    `${lang === 'id' ? 'Radius & Border' : 'Radius & Border'}: ${template.surface.radiusMd}, ${template.surface.borderWidth} ${template.surface.borderStyle}`,
+    iconSummary,
+    designRule.notes && designRule.notes,
   ].filter(Boolean);
 
   if (lang === 'id') {
@@ -163,11 +176,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       '',
       'Langkah Wajib:',
       '1. Baca aturan kerja di GEMINI.md dan AGENTS.md terlebih dahulu.',
-      '2. Baca spesifikasi lengkap di PRD.md, ARCHITECTURE.md, dan SCHEMA.md.',
-      '3. Siapkan struktur folder proyek sesuai Tech Stack pilihan dan pembagian Bounded Context di ARCHITECTURE.md (sertakan modul umum/standalone jika ada endpoint di luar Bounded Context).',
-      `4. Siapkan koneksi database ${dbEngineLabel} menggunakan variabel lingkungan yang tercantum di .env.example (JANGAN membaca, mengubah, atau meminta isi .env asli; pastikan .env tetap berada di .gitignore).`,
-      '5. Bangun skema awal database sesuai SCHEMA.md beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).',
-      '6. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di PRD.md.',
+      '2. Baca spesifikasi lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, dan SCHEMA.md.',
+      '3. Siapkan token tema awal (variabel CSS leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan DESIGN_SYSTEM.md.',
+      '4. Siapkan struktur folder proyek sesuai Tech Stack pilihan dan pembagian Bounded Context di ARCHITECTURE.md (sertakan modul umum/standalone jika ada endpoint di luar Bounded Context).',
+      `5. Siapkan koneksi database ${dbEngineLabel} menggunakan variabel lingkungan yang tercantum di .env.example (JANGAN membaca, mengubah, atau meminta isi .env asli; pastikan .env tetap berada di .gitignore).`,
+      '6. Bangun skema awal database sesuai SCHEMA.md beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).',
+      '7. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di PRD.md.',
       '',
       'Struktur Variabel .env.example (tanpa kredensial rahasia):',
       ...envExampleLines,
@@ -181,11 +195,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     '',
     'Required Steps:',
     '1. Read project rules in GEMINI.md and AGENTS.md first.',
-    '2. Read the full specifications in PRD.md, ARCHITECTURE.md, and SCHEMA.md.',
-    '3. Set up the project directory structure according to the chosen Tech Stack and the Bounded Context modules in ARCHITECTURE.md (plus a clean shared/standalone module for unbounded endpoints).',
-    `4. Wire the ${dbEngineLabel} database connection using the environment variables defined in .env.example (DO NOT read, print, or overwrite the real .env file; keep .env in .gitignore).`,
-    '5. Build the initial database schema from SCHEMA.md including all relationships (assume standard id, created_at, and updated_at columns on every table).',
-    '6. Set up base authentication/authorization plumbing aligned with the Roles defined in PRD.md.',
+    '2. Read the full specifications in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
+    '3. Initialize base UI theme tokens (50–950 color scale CSS variables, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from DESIGN_SYSTEM.md.',
+    '4. Set up the project directory structure according to the chosen Tech Stack and the Bounded Context modules in ARCHITECTURE.md (plus a clean shared/standalone module for unbounded endpoints).',
+    `5. Wire the ${dbEngineLabel} database connection using the environment variables defined in .env.example (DO NOT read, print, or overwrite the real .env file; keep .env in .gitignore).`,
+    '6. Build the initial database schema from SCHEMA.md including all relationships (assume standard id, created_at, and updated_at columns on every table).',
+    '7. Set up base authentication/authorization plumbing aligned with the Roles defined in PRD.md.',
     '',
     'Environment Variable Structure (.env.example — no secrets):',
     ...envExampleLines,
@@ -226,7 +241,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
 
       const lines: string[] = [
         `Kerjakan vertical slice fitur "${endpoint.data.name}" dari halaman "${page.data.name}".`,
-        'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, ARCHITECTURE.md, serta SCHEMA.md.',
+        'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
         '',
         'Lingkup Pekerjaan:',
         `- Frontend (Page): "${page.data.name}" (Akses: ${pageAccess})`,
@@ -268,7 +283,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
 
     const lines: string[] = [
       `Implement the vertical slice for feature "${endpoint.data.name}" triggered from page "${page.data.name}".`,
-      'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, ARCHITECTURE.md, and SCHEMA.md.',
+      'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
       '',
       'Scope of Work:',
       `- Frontend (Page): "${page.data.name}" (Access: ${pageAccess})`,
@@ -310,7 +325,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
 
     const lines: string[] = [
       `Kerjakan vertical slice antara halaman "${page.data.name}" dan Bounded Context "${boundedContext.data.name}".`,
-      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, ARCHITECTURE.md, serta SCHEMA.md.',
+      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
       '',
       'Lingkup Pekerjaan:',
       `- Frontend (Page): "${page.data.name}" (Akses: ${pageAccess})`,
@@ -362,7 +377,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
 
   const lines: string[] = [
     `Implement the vertical slice connecting page "${page.data.name}" to Bounded Context "${boundedContext.data.name}".`,
-    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, ARCHITECTURE.md, and SCHEMA.md.',
+    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
     '',
     'Scope of Work:',
     `- Frontend (Page): "${page.data.name}" (Access: ${pageAccess})`,

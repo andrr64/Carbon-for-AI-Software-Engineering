@@ -65,6 +65,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
         '.env.example',
         '.gitignore',
         'PRD.md',
+        'DESIGN_SYSTEM.md',
         'GEMINI.md',
         'AGENTS.md',
         'ARCHITECTURE.md',

@@ -1,4 +1,10 @@
 import {
+  generateDesignSystemMarkdown,
+  getDesignTemplate,
+  getIconLibraryPreset,
+  normalizeUiDesignSystem,
+} from './designSystem';
+import {
   DATABASE_ENGINE_LABELS,
   buildEnvLines,
   normalizeDatabaseConfig,
@@ -83,6 +89,9 @@ export function generatePrdMarkdown(project: VcmProject): string {
     (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
   );
   const roles = project.prd.roles;
+  const designRule = normalizeUiDesignSystem(project.prd.uiDesignSystem, project.prd.visualTheme);
+  const designTemplate = getDesignTemplate(designRule.templateId);
+  const iconPreset = getIconLibraryPreset(designRule.iconLibrary);
 
   if (lang === 'id') {
     const lines: string[] = [
@@ -94,10 +103,13 @@ export function generatePrdMarkdown(project: VcmProject): string {
       project.prd.description.trim() || '_Belum ada deskripsi proyek._',
       '',
       '## 2. Tema & Gaya Visual Global',
-      `- **Mode Tema:** ${formatThemeMode(project.prd.visualTheme.mode, lang)}`,
-      `- **Warna Utama:** ${project.prd.visualTheme.primaryColor || '-'}`,
-      `- **Gaya Visual:** ${project.prd.visualTheme.style || '-'}`,
-      `- **Catatan Desain:** ${project.prd.visualTheme.notes.trim() || '-'}`,
+      `- **Template Design System:** ${designTemplate.name} (\`${designTemplate.id}\`)`,
+      `- **Mode Tema:** ${formatThemeMode(designRule.mode, lang)}`,
+      `- **Warna Utama & Leveling:** \`${designRule.primaryColor}\` (skala lengkap \`50–950\` & token semantik di \`DESIGN_SYSTEM.md\`)`,
+      `- **Gaya Visual:** ${project.prd.visualTheme.style || designTemplate.name}`,
+      `- **Aturan Icon (Opsional):** ${designRule.iconLibrary === 'none' ? 'Opsional (bebas pilih sesuai stack)' : `${iconPreset.name} (${designRule.iconStyle})`}`,
+      `- **Catatan Desain:** ${designRule.notes.trim() || '-'}`,
+      `- **Referensi Aturan UI Lengkap:** Lihat \`DESIGN_SYSTEM.md\`.`,
       '',
       '## 3. Daftar Role Proyek Target',
     ];
@@ -153,10 +165,13 @@ export function generatePrdMarkdown(project: VcmProject): string {
     project.prd.description.trim() || '_No project description provided yet._',
     '',
     '## 2. Global Visual Theme & Style',
-    `- **Theme Mode:** ${formatThemeMode(project.prd.visualTheme.mode, lang)}`,
-    `- **Primary Color:** ${project.prd.visualTheme.primaryColor || '-'}`,
-    `- **Visual Style:** ${project.prd.visualTheme.style || '-'}`,
-    `- **Design Notes:** ${project.prd.visualTheme.notes.trim() || '-'}`,
+    `- **Design System Template:** ${designTemplate.name} (\`${designTemplate.id}\`)`,
+    `- **Theme Mode:** ${formatThemeMode(designRule.mode, lang)}`,
+    `- **Primary Color & Leveling:** \`${designRule.primaryColor}\` (full \`50–950\` scale & semantic tokens in \`DESIGN_SYSTEM.md\`)`,
+    `- **Visual Style:** ${project.prd.visualTheme.style || designTemplate.name}`,
+    `- **Icon System (Optional):** ${designRule.iconLibrary === 'none' ? 'Optional (stack default)' : `${iconPreset.name} (${designRule.iconStyle})`}`,
+    `- **Design Notes:** ${designRule.notes.trim() || '-'}`,
+    `- **Full UI Rule Reference:** See \`DESIGN_SYSTEM.md\`.`,
     '',
     '## 3. Target Project Roles',
   ];
@@ -220,16 +235,18 @@ export function generateAgentInstructionsMarkdown(
       '',
       '## 1. Dokumen Wajib Dibaca Sebelum Menulis Kode',
       '1. `PRD.md` — Konteks aplikasi, tema visual, daftar Role, dan deskripsi halaman.',
-      '2. `ARCHITECTURE.md` — Pemetaan `Page -> Endpoint` dan `Page -> Bounded Context`, operasi CRUD, hak akses, dan jalur fitur.',
-      '3. `SCHEMA.md` — Skema entitas/tabel database, kolom (+ kolom sistem standar), dan relasi antar-tabel.',
-      '4. `docs/designs/*.png` — Referensi mockup UI (jika tersedia untuk halaman yang dikerjakan).',
-      '5. `.env.example` — Template struktur variabel lingkungan & koneksi database (tanpa kredensial rahasia).',
+      '2. `DESIGN_SYSTEM.md` — UI System Design Rule: template visual, leveling warna `50–950`, token semantik surface/teks/border, tipografi, komponen, dan aturan ikon.',
+      '3. `ARCHITECTURE.md` — Pemetaan `Page -> Endpoint` dan `Page -> Bounded Context`, operasi CRUD, hak akses, dan jalur fitur.',
+      '4. `SCHEMA.md` — Skema entitas/tabel database, kolom (+ kolom sistem standar), dan relasi antar-tabel.',
+      '5. `docs/designs/*.png` — Referensi mockup UI (jika tersedia untuk halaman yang dikerjakan).',
+      '6. `.env.example` — Template struktur variabel lingkungan & koneksi database (tanpa kredensial rahasia).',
       '',
       '## 2. Preferensi Tech Stack',
       `- **Tech Stack:** ${techStack}`,
       `- **Database Engine:** ${dbEngineLabel}`,
       '',
       '## 3. Aturan Implementasi',
+      '- **Kepatuhan UI Design System (`DESIGN_SYSTEM.md`):** Wajib mengikuti template visual, leveling warna (`50–950`), token semantik Light/Dark (`--bg-canvas`, `--bg-surface`, `--primary-default`), skala radius/tipografi, dan aturan ikon (jika dipilih) secara konsisten tanpa hardcode warna acak.',
       '- **Struktur Domain (`Bounded Context`):** Kelompokkan modul backend berdasarkan `Bounded Context` yang tertulis di `ARCHITECTURE.md`. Jika sebuah `Page` terhubung langsung ke `Bounded Context`, rancang endpoint yang dibutuhkan di dalam domain tersebut secara idiomatik. Endpoint di luar Bounded Context ditempatkan pada modul umum/standalone.',
       '- **Pemetaan Otomatis ke Database (`SCHEMA.md`):** Pemetaan Endpoint/Bounded Context ke tabel database tidak dikunci secara manual di kanvas; tentukan sendiri tabel dan relasi dari `SCHEMA.md` yang perlu dibaca atau dimodifikasi untuk tiap fitur.',
       '- **Koneksi Database & Keamanan `.env`:** Gunakan variabel lingkungan sesuai struktur `.env.example` (mis. `DATABASE_URL`, `DB_ENGINE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SSL` atau `DB_FILE` untuk SQLite) untuk engine **' + dbEngineLabel + '**. **DILARANG** membaca, mencetak, atau melakukan hardcode kredensial asli dari file `.env` dan pastikan `.env` selalu berada di `.gitignore`.',
@@ -250,16 +267,18 @@ export function generateAgentInstructionsMarkdown(
     '',
     '## 1. Mandatory Context Files',
     '1. `PRD.md` — App overview, visual theme, target Roles, and page descriptions.',
-    '2. `ARCHITECTURE.md` — `Page -> Endpoint` and `Page -> Bounded Context` mapping, CRUD operations, access control, and feature slices.',
-    '3. `SCHEMA.md` — Entity/table definitions, columns (+ automatic system columns), and relationships.',
-    '4. `docs/designs/*.png` — Visual UI mockups (when available for the target page).',
-    '5. `.env.example` — Environment variable & database connection structure template (contains NO real secrets).',
+    '2. `DESIGN_SYSTEM.md` — UI System Design Rule: visual template, `50–950` color leveling, semantic surface/text/border tokens, typography, components, and optional icon rules.',
+    '3. `ARCHITECTURE.md` — `Page -> Endpoint` and `Page -> Bounded Context` mapping, CRUD operations, access control, and feature slices.',
+    '4. `SCHEMA.md` — Entity/table definitions, columns (+ automatic system columns), and relationships.',
+    '5. `docs/designs/*.png` — Visual UI mockups (when available for the target page).',
+    '6. `.env.example` — Environment variable & database connection structure template (contains NO real secrets).',
     '',
     '## 2. Tech Stack Preference',
     `- **Tech Stack:** ${techStack}`,
     `- **Database Engine:** ${dbEngineLabel}`,
     '',
     '## 3. Implementation Rules',
+    '- **Strict UI Design System (`DESIGN_SYSTEM.md`):** Follow the selected template, `50–950` color leveling scale, Light/Dark semantic tokens (`--bg-canvas`, `--bg-surface`, `--primary-default`), typography/radius rules, and icon rules (when selected) strictly across all pages without inventing arbitrary hex colors.',
     '- **Domain Structure (`Bounded Context`):** Organize backend modules by the `Bounded Context` groups defined in `ARCHITECTURE.md`. When a `Page` connects directly to a `Bounded Context`, design the necessary endpoints inside that domain cleanly. Standalone endpoints belong in a shared/common module.',
     '- **Automatic Database Mapping (`SCHEMA.md`):** Endpoints are not manually wired to tables on the canvas; determine which tables and relationships in `SCHEMA.md` each endpoint/slice needs to query or mutate.',
     '- **Database Connection & `.env` Security:** Read **' + dbEngineLabel + '** connection settings from the environment variables defined in `.env.example`. **NEVER** read, log, or hardcode real credentials from `.env`, and always keep `.env` in `.gitignore`.',
@@ -555,9 +574,12 @@ export function generateSchemaMarkdown(project: VcmProject): string {
   return lines.join('\n') + '\n';
 }
 
+export { generateDesignSystemMarkdown } from './designSystem';
+
 export function generateAllProjectFiles(project: VcmProject): Record<string, string> {
   return {
     'PRD.md': generatePrdMarkdown(project),
+    'DESIGN_SYSTEM.md': generateDesignSystemMarkdown(project),
     'GEMINI.md': generateAgentInstructionsMarkdown(project, 'GEMINI.md'),
     'AGENTS.md': generateAgentInstructionsMarkdown(project, 'AGENTS.md'),
     'ARCHITECTURE.md': generateArchitectureMarkdown(project),

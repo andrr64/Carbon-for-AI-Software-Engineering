@@ -29,6 +29,49 @@ export interface ProjectRole {
 
 export type VisualThemeMode = 'light' | 'dark' | 'both';
 
+export type DesignTemplateId =
+  | 'minimal-saas'
+  | 'corporate-clean'
+  | 'playful-friendly'
+  | 'neo-brutalist'
+  | 'glass-modern'
+  | 'editorial-warm';
+
+export type IconLibraryId =
+  | 'none'
+  | 'lucide'
+  | 'phosphor'
+  | 'heroicons'
+  | 'tabler'
+  | 'material-symbols';
+
+export type IconStyleVariant = 'outline' | 'solid' | 'duotone';
+
+export type ColorScaleLevel =
+  | '50'
+  | '100'
+  | '200'
+  | '300'
+  | '400'
+  | '500'
+  | '600'
+  | '700'
+  | '800'
+  | '900'
+  | '950';
+
+export type ColorScale = Record<ColorScaleLevel, string>;
+
+export interface UiDesignSystemRule {
+  templateId: DesignTemplateId;
+  primaryColor: string;
+  colorPresetId?: string;
+  mode: VisualThemeMode;
+  iconLibrary: IconLibraryId;
+  iconStyle: IconStyleVariant;
+  notes: string;
+}
+
 export type DatabaseEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite' | 'mongodb';
 
 export interface DatabaseConfig {
@@ -54,6 +97,7 @@ export interface ProjectPrd {
     mode?: VisualThemeMode;
     notes: string;
   };
+  uiDesignSystem?: UiDesignSystemRule;
   roles: ProjectRole[];
   databaseConfig?: DatabaseConfig;
 }

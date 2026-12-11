@@ -118,11 +118,23 @@ function createPromptProject(): VcmProject {
 }
 
 describe('prompt generators', () => {
-  it('generates PNG and HTML design prompts including connected Endpoints and Bounded Contexts', () => {
+  it('generates PNG and HTML design prompts including UI design system leveling, optional icons, and connected Endpoints / Bounded Contexts', () => {
     const project = createPromptProject();
+    project.prd.uiDesignSystem = {
+      templateId: 'glass-modern',
+      primaryColor: '#7c3aed',
+      colorPresetId: 'violet',
+      mode: 'dark',
+      iconLibrary: 'lucide',
+      iconStyle: 'outline',
+      notes: 'Smooth blur cards',
+    };
     const pngPrompt = generateDesignPrompt(project, 'p_static', 'png');
     expect(pngPrompt).toContain('full-page vertikal');
     expect(pngPrompt).toContain('Tentang Kami');
+    expect(pngPrompt).toContain('Modern Glass & AI');
+    expect(pngPrompt).toContain('Leveling Warna Utama');
+    expect(pngPrompt).toContain('Lucide Icons');
 
     const htmlPrompt = generateDesignPrompt(project, 'p1', 'html');
     expect(htmlPrompt).toContain('HTML + Tailwind CSS');
@@ -130,10 +142,11 @@ describe('prompt generators', () => {
     expect(htmlPrompt).toContain('Bounded Context "Laporan"');
   });
 
-  it('generates Bootstrap prompt referencing Bounded Context, GEMINI.md, AGENTS.md, SCHEMA.md, and .env.example structure without leaking real .env secrets', () => {
+  it('generates Bootstrap prompt referencing DESIGN_SYSTEM.md, Bounded Context, GEMINI.md, AGENTS.md, SCHEMA.md, and .env.example structure without leaking real .env secrets', () => {
     const prompt = generateBootstrapPrompt(createPromptProject());
     expect(prompt).toContain('GEMINI.md');
     expect(prompt).toContain('AGENTS.md');
+    expect(prompt).toContain('DESIGN_SYSTEM.md');
     expect(prompt).toContain('Bounded Context');
     expect(prompt).toContain('SCHEMA.md');
     expect(prompt).toContain('.env.example');
@@ -144,8 +157,9 @@ describe('prompt generators', () => {
     expect(prompt).not.toContain('secret.db.host');
   });
 
-  it('generates vertical slice feature prompt for Page -> Endpoint with auto SCHEMA.md mapping and no HTTP verbs', () => {
+  it('generates vertical slice feature prompt for Page -> Endpoint with DESIGN_SYSTEM.md, auto SCHEMA.md mapping and no HTTP verbs', () => {
     const prompt = generateFeatureSlicePrompt(createPromptProject(), 's1');
+    expect(prompt).toContain('DESIGN_SYSTEM.md');
     expect(prompt).toContain(
       'docs/designs/halaman-kasir-482-01.png, docs/designs/halaman-kasir-482-02.png',
     );

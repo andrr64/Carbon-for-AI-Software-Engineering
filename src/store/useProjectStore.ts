@@ -435,6 +435,19 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           visualTheme: partial.visualTheme
             ? { ...prev.prd.visualTheme, ...partial.visualTheme }
             : prev.prd.visualTheme,
+          uiDesignSystem: partial.uiDesignSystem
+            ? {
+                ...(prev.prd.uiDesignSystem ?? {
+                  templateId: 'minimal-saas',
+                  primaryColor: prev.prd.visualTheme.primaryColor || '#2563eb',
+                  mode: prev.prd.visualTheme.mode ?? 'light',
+                  iconLibrary: 'none',
+                  iconStyle: 'outline',
+                  notes: prev.prd.visualTheme.notes ?? '',
+                }),
+                ...partial.uiDesignSystem,
+              }
+            : prev.prd.uiDesignSystem,
         },
       }));
     },

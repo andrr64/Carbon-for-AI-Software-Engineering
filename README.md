@@ -8,7 +8,7 @@
 
 *Design your Browser, Server, and Database visually — let Carbon auto-sync your specs and generate laser-focused prompts for any AI coding agent.*
 
-[![Version](https://img.shields.io/badge/version-0.1.0--beta.1-f59e0b?style=flat-square)](./package.json)
+[![Version](https://img.shields.io/badge/version-0.1.0--beta.2-f59e0b?style=flat-square)](./package.json)
 [![Status](https://img.shields.io/badge/status-Public%20Beta-blue?style=flat-square)](#versioning--beta-status)
 [![License](https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 ---
 
 > [!NOTE]
-> **Public Beta (`v0.1.0-beta.1`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
+> **Public Beta (`v0.1.0-beta.2`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, UI System Design Rules (`DESIGN_SYSTEM.md`), elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
 
 ---
 
@@ -32,7 +32,7 @@ Building software with AI coding agents (*vibe coding*) inside a linear chat box
 
 | Without Carbon | With Carbon |
 | :--- | :--- |
-| **Context drifts** across long chats; frontend, backend, roles, and DB schemas fall out of sync. | **Single Visual Source of Truth** — one canvas drives `PRD.md`, `ARCHITECTURE.md`, `SCHEMA.md`, `GEMINI.md`, and `AGENTS.md`. |
+| **Context drifts** across long chats; frontend, backend, roles, and DB schemas fall out of sync. | **Single Visual Source of Truth** — one canvas drives `PRD.md`, `DESIGN_SYSTEM.md`, `ARCHITECTURE.md`, `SCHEMA.md`, `GEMINI.md`, and `AGENTS.md`. |
 | **Manual Markdown fatigue** — editing spec folders and keeping role names aligned by hand. | **Zero-Touch One-Way Sync** — every node edit debounces and writes clean specs to disk automatically. |
 | **Bloated all-at-once prompts** produce brittle code that is painful to verify and debug. | **Atomic Vertical Slice Prompts** — click any `Page -> Endpoint` edge to prompt one full-stack slice at a time. |
 | **Risk of leaking secrets** when sharing configs or context with AI agents. | **Safe `.env` Isolation** — real DB credentials stay in git-ignored `.env`; AI agents only see `.env.example`. |
@@ -117,6 +117,7 @@ my-app/
 ├── .env.example              # Safe env template shared with AI coding agents
 ├── .gitignore                # Automatically protects .env / .env.local
 ├── PRD.md                    # App summary, visual theme, target roles, pages
+├── DESIGN_SYSTEM.md          # UI System Design Rule (template, 50–950 color leveling, optional icons)
 ├── GEMINI.md                 # System rules & spec pointers for Gemini CLI/agents
 ├── AGENTS.md                 # Universal AI agent instructions mirror
 ├── ARCHITECTURE.md           # 3-layer mappings, Bounded Contexts, CRUD & access rules
@@ -209,7 +210,7 @@ npm run dist:linux
 
 Carbon follows **Semantic Versioning (`MAJOR.MINOR.PATCH-prerelease`)**:
 
-* **Current Version:** `0.1.0-beta.1`
+* **Current Version:** `0.1.0-beta.2`
 * **`0.x.y` (Pre-1.0):** Features, specs, and internal workflows are actively evolving before the `1.0.0` stable release.
 * **`-beta.N`:** Public Beta build ready for testing and real-world experimentation; feedback may introduce adjustments ahead of `0.1.0` and `1.0.0`.
 
