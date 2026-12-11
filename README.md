@@ -1,178 +1,174 @@
 <div align="center">
 
-<img src="./public/icon.svg" alt="Carbon Logo" width="88" height="88" />
+<img src="./public/icon.svg" alt="Carbon Logo" width="80" height="80" />
 
 # Carbon
 
-**Visual 3-Layer Software Architecture & AI Context Studio**
+**Plan your app visually before you prompt your AI coding assistant.**
 
-*Design your Browser, Server, and Database visually — let Carbon auto-sync your specs and generate laser-focused prompts for any AI coding agent.*
+Design your screens, server actions, and database tables on one calm canvas, and let Carbon keep your project documentation and copy-paste prompts ready to go.
 
-[![Version](https://img.shields.io/badge/version-0.2.0--beta-f59e0b?style=flat-square)](./package.json)
-[![Status](https://img.shields.io/badge/status-Public%20Beta-blue?style=flat-square)](#versioning--beta-status)
+[![Version](https://img.shields.io/badge/version-0.2.0--beta-f59e0b?style=flat-square)](https://github.com/andrr64/Carbon-for-AI-Software-Engineering/releases)
+[![Status](https://img.shields.io/badge/status-Public%20Beta-blue?style=flat-square)](https://github.com/andrr64/Carbon-for-AI-Software-Engineering/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square)](./LICENSE)
-[![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-52525b?style=flat-square)](#download--run)
 
-[Why Carbon](#why-carbon) · [Architecture](#3-layer-architecture) · [Features](#key-features) · [Synced Output](#auto-synced-project-output) · [Getting Started](#getting-started) · [PRD](./PRD.md) · [License](./LICENSE)
+[How It Works](#how-it-works) · [Themes & Modes](#themes--website-modes) · [What Carbon Generates](#what-carbon-saves-in-your-project-folder) · [Download & Run](#download--run) · [FAQ](#frequently-asked-questions) · [License](#license--attribution)
+
+<br />
+
+<img src="./docs/screenshots/01-canvas-light.png" alt="Carbon 3-layer visual canvas showing Browser, Server, and Database columns" width="100%" />
 
 </div>
 
 ---
 
 > [!NOTE]
-> **Public Beta (`v0.2.0-beta`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, UI System Design Rules (`DESIGN_SYSTEM.md`), elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
+> **Public Beta (`v0.2.0-beta`)**: Carbon is a local-first desktop app with no login and no API keys required. Core visual planning, automatic spec syncing, UI design rules, safe `.env` handling, and prompt generation are ready to test today. Feedback and bug reports are welcome.
 
 ---
 
-## Why Carbon?
+## Why Use Carbon?
 
-Building software with AI coding agents (*vibe coding*) inside a linear chat box breaks down fast:
+Building an entire app inside a single long AI chat gets messy quickly. Details drift, pages stop matching backend rules, and writing specification files by hand slows you down.
 
 | Without Carbon | With Carbon |
 | :--- | :--- |
-| **Context drifts** across long chats; frontend, backend, roles, and DB schemas fall out of sync. | **Single Visual Source of Truth** — one canvas drives `PRD.md`, `DESIGN_SYSTEM.md`, `ARCHITECTURE.md`, `SCHEMA.md`, `GEMINI.md`, and `AGENTS.md`. |
-| **Manual Markdown fatigue** — editing spec folders and keeping role names aligned by hand. | **Zero-Touch One-Way Sync** — every node edit debounces and writes clean specs to disk automatically. |
-| **Bloated all-at-once prompts** produce brittle code that is painful to verify and debug. | **Atomic Vertical Slice Prompts** — click any `Page -> Endpoint` edge to prompt one full-stack slice at a time. |
-| **Risk of leaking secrets** when sharing configs or context with AI agents. | **Safe `.env` Isolation** — real DB credentials stay in git-ignored `.env`; AI agents only see `.env.example`. |
+| App details scatter across long chat threads and fall out of sync. | One visual map keeps your screens, server actions, roles, and tables aligned. |
+| You have to write and update `PRD.md` or instruction files manually. | Every edit on the canvas automatically saves clean files into your project folder. |
+| Asking an AI to build the whole app at once leads to fragile code. | Click any connection line to copy a focused prompt for one feature at a time. |
+| Database passwords can accidentally leak into prompts or Git history. | Real credentials stay in a local `.env` file while AI agents only see `.env.example`. |
 
 ---
 
-## 3-Layer Architecture
+## How It Works
 
-Carbon organizes every application along a **left-to-right 3-zone Hybrid Canvas** (`Browser | Server | Database`) so system flows stay intuitive for humans and crystal clear for LLMs:
+### 1. Set up your project and visual style
 
-```mermaid
-flowchart LR
-  subgraph L1["Layer 1: Browser"]
-    P["Page Node (Flow, Role Access, Stacked PNGs)"]
-  end
+Open Carbon and choose an **empty folder** on your computer for a new project (Carbon checks first so it never overwrites existing non-Carbon files), or reopen a recent project with one click.
 
-  subgraph L2["Layer 2: Server"]
-    BC["Elastic Bounded Context (Auto-Sizing Domain Grid)"]
-    EP["Endpoint Node (CRUD Ops, Access Rules, Logic)"]
-    BC --- EP
-  end
+In **Setup PRD**, you fill out your app basics in one place:
+* **Project details & output language:** Name your app, describe what it does, and choose whether generated files and prompts should be written in **English** or **Indonesian**.
+* **User roles:** Add roles like `Admin`, `Cashier`, or `Customer`. Carbon automatically adds them to permission dropdowns across your screens and server actions.
+* **UI System Design Rule:** Pick a visual template (such as *Modern Minimalist*, *Clean Corporate*, *Playful & Friendly*, or *Warm Editorial*), select your primary brand color, and choose Light, Dark, or Both modes. Carbon generates a full `50–950` color scale and writes your styling rules to `DESIGN_SYSTEM.md`.
+* **Optional database setup:** Pick PostgreSQL, MySQL, MariaDB, SQLite, or MongoDB. Your username and password stay inside `.env` (automatically ignored by Git) and never appear in AI prompts.
 
-  subgraph L3["Layer 3: Database"]
-    DB1["Table Node (Columns and System Fields)"]
-    DB2["Related Table (1:1 / 1:N / M:N)"]
-    DB1 <--> DB2
-  end
+<p align="center">
+  <img src="./docs/screenshots/02-setup-prd.png" alt="Setup PRD screen showing project identity, language selector, stack preset, and user roles" width="100%" />
+</p>
 
-  P -- "Vertical Slice Edge" --> EP
-  P -. "Domain Slice" .-> BC
-  L1 & L2 & L3 --> SYNC["1-Way Auto-Sync (Specs and Safe .env)"]
-  SYNC --> AI["Copy-Paste Prompt (Any AI Coding Agent)"]
-```
+<p align="center">
+  <img src="./docs/screenshots/03-design-system.png" alt="UI System Design Rule card with templates and 50-950 color scale alongside safe database configuration" width="100%" />
+</p>
 
 ---
 
-## Key Features
+### 2. Map your app visually across 3 layers
 
-### 1. Hybrid 3-Zone Canvas with Resizable Tinted Lanes
-* **Full-height tinted layers** visually separate **Browser** (Sky), **Server** (Violet), and **Database** (Emerald) with sticky zone headers and draggable column dividers.
-* **24px grid snapping** and **live drag ghost previews** keep architecture diagrams clean while allowing flexible positioning inside each zone.
-* **Carbon Paper (Light)** and **Raw Carbon (Dark)** themes crafted for high contrast and zero eye strain.
+Switch to the **Canvas** tab to lay out how your app works from left to right:
 
-### 2. Elastic Bounded Contexts (Visual Domain-Driven Design)
-* Group related endpoints inside **Bounded Context** containers (e.g., *Products*, *Inventory*, *Transactions*) or keep endpoints standalone.
-* Containers **dynamically expand and shrink** on an internal slot grid with collision avoidance and live ghost drop previews.
-* Moving an Endpoint into or out of a Bounded Context automatically updates its domain metadata across `ARCHITECTURE.md` and copied prompts.
-
-### 3. Zero-Figma UI Design Workflow (`Ctrl+V` Multi-Section PNGs)
-* Every **Page Node** includes a **Copy Design Prompt** button that automatically merges your global visual theme, page flow, access control, and required actions from connected Server endpoints.
-* Switch between **Full-Page PNG Mockup** prompts and **Scrollable HTML + Tailwind Preview** prompts.
-* Paste (`Ctrl+V`), drag-and-drop, or upload **stacked multi-section PNGs** (`01`, `02`, ...) directly onto a Page Node. Assets are saved cleanly under `docs/designs/{slug}-{uid}-{order}.png` and automatically renamed or cleaned up when pages or images are modified or deleted.
-
-### 4. Role Mismatch Warnings & Visual Slice Tracker
-* Define target roles once in **Setup PRD** (e.g., `Admin`, `Cashier`, `Customer`)—they instantly populate `Private` access selectors across Page and Endpoint nodes.
-* **Non-blocking mismatch warnings** alert you visually whenever a `Public` Page connects to a `Private` Endpoint or role permissions conflict.
-* Track implementation progress right on each edge: **To Do** (Gray) -> **In Progress** (Amber/Blue) -> **Done** (Green).
-
-### 5. Safe Database Configuration (`.env` vs. `.env.example`)
-* Configure **PostgreSQL**, **MySQL**, **MariaDB**, **SQLite**, or **MongoDB** inside **Setup PRD**.
-* Real credentials (`username`, `password`, connection strings) are written **only to `.env`** and excluded automatically in `.gitignore`—never stored in `.carbon/project.json`, Markdown files, or AI prompts.
-* AI agents inspect `.env.example` and `SCHEMA.md` (where `id`, `created_at`, and `updated_at` system columns are automatically assumed).
-
-### 6. Progressive 3-Level Inspector & Zero API Keys
-* Every node and edge inspector follows **3 numbered levels**:
-  1. **Level 1 — Core Identity**
-  2. **Level 2 — Rules & Settings**
-  3. **Level 3 — Optional Details & AI Actions** *(with destructive Delete safely isolated at the bottom)*
-* **0 API Keys Required:** Copy your **Bootstrap Prompt** once, then build feature-by-feature using **Vertical Slice Prompts** in Gemini, Claude Code, Codex, Cursor, or any AI agent.
+* **Browser (Blue):** Add the pages users visit, write a short note on what happens on each screen, and mark whether the page is `Public` or restricted to specific roles. You can also connect pages together to plan navigation flows.
+* **Server (Purple):** Add backend actions (like *Create Order* or *Browse Menu*), pick the actions they perform (`Create`, `Read`, `Update`, `Delete`), and group related actions inside auto-resizing **Bounded Context** containers. If a `Public` page connects to a `Private` action, Carbon warns you right on the line.
+* **Database (Green):** Add tables and columns using plain types like *Text*, *Number*, *Decimal*, *Date/Time*, *Boolean*, *Choice*, or *File/URL* (standard `id` and timestamp columns are added automatically). Connect tables with plain-language relationships like *"1 order can have many order items"*.
 
 ---
 
-## Auto-Synced Project Output
+### 3. Attach UI mockups without Figma (optional)
 
-Point Carbon at any **empty** local folder (non-empty non-Carbon folders are strictly guarded against accidental overwrites) and it maintains this workspace structure automatically:
+Every Page card includes a **Copy Design Prompt** button that combines your project theme, screen description, and connected server actions.
+
+1. Choose **Full-Page PNG Mockup** or **HTML + Tailwind Preview** and copy the prompt into your preferred AI design or chat tool.
+2. Press `Ctrl+V` (or drag and drop) to paste one or more mockup screenshots straight onto the Page card in top-to-bottom order.
+3. Carbon saves and numbers the images in `docs/designs/` automatically, and renames or cleans them up if you rename or delete the page.
+
+---
+
+### 4. Copy prompts and build one feature at a time
+
+Carbon does not require any API key or subscription. When you are ready to build:
+
+1. Click **Copy Bootstrap Prompt** in the top bar once and paste it into Gemini, Claude Code, Codex, Cursor, or any AI coding assistant to initialize the project foundation.
+2. Click any connection line between a Page and a Server action to open the right-hand **Feature Slice** panel.
+3. Click **Copy Feature Prompt** and paste it into your AI assistant. Carbon bundles the screen flow, design mockup paths, backend rules, role permissions, and relevant database schema context into one clear prompt.
+4. Track your progress right on the canvas by switching each line between **To Do**, **In Progress**, and **Done**.
+
+<p align="center">
+  <img src="./docs/screenshots/04-slice-inspector.png" alt="Carbon canvas highlighting a single feature flow with the Feature Slice panel open on the right" width="100%" />
+</p>
+
+---
+
+## Themes & Website Modes
+
+### Light & Dark Themes
+
+Switch anytime between **Carbon Paper** (Light) and **Raw Carbon** (Dark) from the top bar or welcome screen.
+
+<p align="center">
+  <img src="./docs/screenshots/05-canvas-dark.png" alt="Carbon 3-layer canvas in Raw Carbon dark mode" width="100%" />
+</p>
+
+### Static Website Mode
+
+Building a landing page, portfolio, or company site without a server or database? Select the **`Static (HTML + CSS + JS)`** preset in **Setup PRD**. Carbon automatically simplifies the canvas to a clean single **Browser** layer focused on pages, UI mockups, and page-to-page navigation prompts.
+
+<p align="center">
+  <img src="./docs/screenshots/06-static-mode.png" alt="Carbon simplified 1-layer Browser canvas for static websites with page navigation inspector open" width="100%" />
+</p>
+
+---
+
+## What Carbon Saves in Your Project Folder
+
+As you work, Carbon keeps these files up to date inside your chosen folder automatically:
+
+| File or Folder | What it is for |
+| :--- | :--- |
+| `PRD.md` | Your app summary, visual theme, user roles, and page list. |
+| `DESIGN_SYSTEM.md` | Layout template, `50–950` brand color scale, light/dark tokens, and icon preferences. |
+| `ARCHITECTURE.md` | Full map of your screens, server actions, feature groups, and access rules. |
+| `SCHEMA.md` | Database tables, columns, and table relationships. |
+| `GEMINI.md` & `AGENTS.md` | Project instructions so AI coding assistants know which spec files to read first. |
+| `docs/designs/` | Ordered PNG mockups pasted onto your Page cards. |
+| `.env` & `.env.example` | Real database credentials stay private in `.env` (git-ignored); AI tools only read `.env.example`. |
+| `.carbon/project.json` | Internal canvas positions and progress state (never stores database passwords). |
+
+<details>
+<summary>See an example of a copied Feature Prompt</summary>
 
 ```text
-my-app/
-├── .carbon/
-│   └── project.json          # Internal Carbon canvas state (never stores DB secrets)
-├── .env                      # Real database connection values (git-ignored)
-├── .env.example              # Safe env template shared with AI coding agents
-├── .gitignore                # Automatically protects .env / .env.local
-├── PRD.md                    # App summary, visual theme, target roles, pages
-├── DESIGN_SYSTEM.md          # UI System Design Rule (template, 50–950 color leveling, optional icons)
-├── GEMINI.md                 # System rules & spec pointers for Gemini CLI/agents
-├── AGENTS.md                 # Universal AI agent instructions mirror
-├── ARCHITECTURE.md           # 3-layer mappings, Bounded Contexts, CRUD & access rules
-├── SCHEMA.md                 # Tables, fields (+ auto id/timestamps), & relations
-└── docs/
-    └── designs/
-        ├── checkout-page-482-01.png
-        └── checkout-page-482-02.png
-```
-
-### Example Vertical Slice Prompt
-Selecting a `Page -> Endpoint` edge copies a focused prompt like this (generated in **English** or **Indonesian**, matching your project's Output Language setting):
-
-```text
-Implement the vertical slice for feature "Create Transaction" triggered from page "Checkout Page".
+Implement the vertical slice for feature "Create Order" triggered from page "Checkout Page".
 Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, ARCHITECTURE.md, and SCHEMA.md.
 
 Scope of Work:
-- Frontend (Page): "Checkout Page" (Access: Private — Role: Cashier)
-  - UI Flow: Select items, review cart totals, and submit checkout payment.
-  - Design References (ordered top-to-bottom): docs/designs/checkout-page-482-01.png, docs/designs/checkout-page-482-02.png
-- Backend (Endpoint): "Create Transaction" in Bounded Context "Transactions"
-  - CRUD Operations: Create, Update (choose the most idiomatic HTTP method & route path for the stack)
-  - Endpoint Access: Private — Role: Cashier
-  - Business Logic: Validate stock quantities, record order line items, and compute totals.
-  - Validation / Preconditions: Cart cannot be empty; stock must cover requested quantities.
-  - Expected Result: Persist order and return transaction receipt summary.
-- Database (PostgreSQL, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate (available tables: orders, products).
+- Frontend (Page): "Checkout Page" (Access: Private - Role: Cashier)
+  - UI Flow: Cashier reviews cart items, applies discounts, and confirms payment.
+  - Design References (ordered top-to-bottom): docs/designs/checkout-page-204-01.png
+- Backend (Endpoint): "Create Order" in Bounded Context "Orders & Billing"
+  - CRUD Operations: Create, Read (choose the most idiomatic HTTP method & route path for the stack)
+  - Endpoint Access: Private - Role: Cashier
+  - Business Logic: Validate item stock, save order lines, and return receipt summary.
+  - Validation / Preconditions: Cart cannot be empty; stock must cover requested quantity.
+  - Expected Result: Order saved and receipt summary returned.
+- Database (PostgreSQL, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate (available tables: products, orders, order_items).
 
 Definition of Done:
-1. End-to-end integration works seamlessly from Frontend -> Backend -> Database.
+1. End-to-end integration works from Frontend -> Backend -> Database.
 2. Access control (Public/Private & Role checks) is enforced in both frontend and backend.
 3. Write automated tests verifying the happy path, validation rules, and role authorization.
 ```
 
----
-
-## Tech Stack
-
-| Layer | Technology |
-| :--- | :--- |
-| **Desktop Shell** | Electron 45 + Node.js (`electron/main.ts`, `projectFs.ts`) |
-| **Frontend UI** | React 19, TypeScript 5.8, Tailwind CSS v4, Lucide Icons |
-| **Node Canvas** | `@xyflow/react` (React Flow 12) + custom elastic grid & edge engine |
-| **State Management** | Zustand 5 |
-| **Build & Testing** | Vite 6, esbuild, Vitest 5, Electron Builder 26 |
+</details>
 
 ---
 
-## Getting Started
+## Download & Run
 
-### Prerequisites
-* **Node.js** `20+` and **npm**
+Download the desktop installer for **Windows**, **macOS**, or **Linux** from the **[GitHub Releases](https://github.com/andrr64/Carbon-for-AI-Software-Engineering/releases)** page.
 
-### Run Locally in Development
+<details>
+<summary>Prefer to run Carbon from source? (requires Node.js 20+)</summary>
+
 ```bash
 git clone https://github.com/andrr64/Carbon-for-AI-Software-Engineering.git
 cd Carbon-for-AI-Software-Engineering
@@ -180,48 +176,34 @@ npm install
 npm run dev
 ```
 
-### Verification & Desktop Packaging
-```bash
-# Type-check TypeScript
-npm run typecheck
-
-# Run unit tests (Vitest)
-npm test
-
-# Build Electron + Vite bundle
-npm run build
-
-# Package desktop installers (NSIS/Portable, DMG/ZIP, AppImage/DEB)
-npm run dist:win
-npm run dist:mac
-npm run dist:linux
-```
+</details>
 
 ---
 
-## Documentation
+## Frequently Asked Questions
 
-* [Product Requirements Document (PRD)](./PRD.md) — Complete functional specifications, non-goals, data hygiene rules, and Beta acceptance criteria.
-* [Attribution Notice](./NOTICE) — Official copyright & project attribution record.
+**Do I need an OpenAI, Gemini, or Anthropic API key to use Carbon?**
+No. Carbon works offline on your machine and generates copy-paste prompts you can use with whatever AI tool or subscription you already have.
 
----
+**Which AI coding tools work with Carbon?**
+Any of them. Carbon generates standard `AGENTS.md` and `GEMINI.md` instruction files alongside Markdown specs, so Gemini CLI, Claude Code, Codex, Cursor, Windsurf, and web chat assistants can all read your project cleanly.
 
-## Versioning & Beta Status
+**Are my project files and database passwords safe?**
+Yes. Everything stays locally in your project folder. Database usernames and passwords are written only to `.env` (excluded from Git via `.gitignore`) and are never included in `.carbon/project.json`, Markdown files, or copied prompts.
 
-Carbon follows **Semantic Versioning (`MAJOR.MINOR.PATCH-prerelease`)**:
+**Can I use Carbon for a simple website without a backend?**
+Yes. Select `Static (HTML + CSS + JS)` in **Setup PRD** and Carbon switches to a single **Browser** layer for planning pages, mockups, and navigation links.
 
-* **Current Version:** `0.2.0-beta`
-* **`0.x.y` (Pre-1.0):** Features, specs, and internal workflows are actively evolving before the `1.0.0` stable release.
-* **`-beta.N`:** Public Beta build ready for testing and real-world experimentation; feedback may introduce adjustments ahead of `0.1.0` and `1.0.0`.
+**Can I change the language of generated files and prompts?**
+Yes. Switch between **English** and **Indonesia** anytime in **Setup PRD**, and Carbon updates your synced files and copied prompts to match.
 
 ---
 
 ## License & Attribution
 
-Copyright © 2026 **Derza Andreas** — Released under the **[Apache License 2.0](./LICENSE)** with mandatory attribution in **[NOTICE](./NOTICE)**.
+* [Product Requirements Document (PRD)](./PRD.md)
+* [Attribution Notice](./NOTICE)
 
-Anyone is welcome to use, modify, and distribute this software (for personal or commercial use), **provided you retain clear attribution mentioning:**
-* **Carbon**
-* **Derza Andreas**
+Copyright © 2026 **Derza Andreas**. Released under the **[Apache License 2.0](./LICENSE)** with mandatory attribution in **[NOTICE](./NOTICE)**.
 
-Per **Section 4(c) and 4(d)** of the Apache License 2.0, any redistribution or derivative work must preserve the copyright notice and the contents of the [`NOTICE`](./NOTICE) file in source code, documentation, or application credits.
+Anyone is welcome to use, modify, and distribute this software for personal or commercial projects, provided you keep clear attribution mentioning **Carbon** and **Derza Andreas** and preserve the copyright notice and [`NOTICE`](./NOTICE) file in derivative works or documentation.
