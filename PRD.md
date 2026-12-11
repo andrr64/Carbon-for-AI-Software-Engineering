@@ -3,7 +3,7 @@
 | Attribute | Detail |
 | :--- | :--- |
 | **Product Name** | Carbon |
-| **Version** | `0.1.0-beta.2` (Public Beta) |
+| **Version** | `0.2.0-beta` (Public Beta) |
 | **Platform** | Desktop App (Electron — React Web UI + Node.js) |
 | **Architecture** | Local-First, Single-User, Zero API Keys Required |
 | **App Role** | **Single Role: Builder** — no login, no authentication, no multi-user accounts |
@@ -227,7 +227,7 @@ my-store-app/
 
 ## 8. Beta Acceptance Criteria
 
-The Beta release (`0.1.0-beta.2`) is verified when a Builder can complete the full workflow without manually opening a text editor:
+The Beta release (`0.2.0-beta`) is verified when a Builder can complete the full workflow without manually opening a text editor:
 - [x] Pick an empty local directory (and observe non-empty non-Carbon folders safely rejected) and verify automatic creation of `.carbon/project.json`, `PRD.md`, `GEMINI.md`, `AGENTS.md`, `ARCHITECTURE.md`, `SCHEMA.md`, `.env`, `.env.example`, and `.gitignore`.
 - [x] Configure **Output Language (`Indonesian` / `English`)**, database `.env` settings, and roles in Setup PRD, propagate roles to Page & Endpoint access controls, and see non-blocking mismatch warnings on conflicting connections.
 - [x] Build a 3-layer graph with Page nodes, Bounded Contexts (with elastic grid resizing), CRUD Endpoint nodes, and Database nodes + relations, then connect `Page -> Endpoint` / `Page -> Bounded Context`.

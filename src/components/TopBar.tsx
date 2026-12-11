@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { generateBootstrapPrompt } from '../shared/prompts';
+import { isStaticStack } from '../shared/stackMode';
 import { useProjectStore } from '../store/useProjectStore';
 
 export function TopBar() {
@@ -29,6 +30,8 @@ export function TopBar() {
 
   if (!project) return null;
 
+  const isStatic = isStaticStack(project.prd);
+  const pageCount = project.nodes.filter((n) => n.type === 'page').length;
   const sliceEdges = project.edges.filter(
     (e) => e.kind === 'page_to_endpoint' || e.kind === 'page_to_context',
   );
@@ -105,10 +108,23 @@ export function TopBar() {
       <div className="flex items-center gap-2.5">
         <div
           className="hidden items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs lg:flex"
-          title="Progres jalur fitur Page ke Server"
+          title={
+            isStatic
+              ? 'Mode Static HTML + CSS + JS (1 Layer Browser)'
+              : 'Progres jalur fitur Page ke Server'
+          }
         >
-          <span className="font-semibold text-emerald-600 dark:text-emerald-400">{doneCount}</span>
-          <span className="text-muted-foreground">/ {sliceEdges.length} Selesai</span>
+          {isStatic ? (
+            <>
+              <span className="font-semibold text-sky-600 dark:text-sky-400">{pageCount}</span>
+              <span className="text-muted-foreground">Halaman · Static</span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">{doneCount}</span>
+              <span className="text-muted-foreground">/ {sliceEdges.length} Selesai</span>
+            </>
+          )}
         </div>
 
         <div className="hidden items-center gap-1.5 text-xs sm:flex">

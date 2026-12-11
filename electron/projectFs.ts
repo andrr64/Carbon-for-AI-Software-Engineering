@@ -11,6 +11,7 @@ import {
   stripDatabaseSecrets,
 } from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import { isStaticStack } from '../src/shared/stackMode';
 import type {
   OpenProjectResult,
   PageNodeData,
@@ -193,34 +194,44 @@ export async function syncProjectFiles(
   );
 
   const docs = generateAllProjectFiles(normalizedProject);
-  const envPath = path.join(folderPath, '.env');
-  const envExamplePath = path.join(folderPath, '.env.example');
-  const gitignorePath = path.join(folderPath, '.gitignore');
+  const staticMode = isStaticStack(normalizedProject.prd);
 
-  const [existingEnv, existingEnvExample, existingGitignore] = await Promise.all([
-    readTextIfExists(envPath),
-    readTextIfExists(envExamplePath),
-    readTextIfExists(gitignorePath),
-  ]);
+  if (staticMode) {
+    await Promise.all(
+      Object.entries(docs).map(([filename, content]) =>
+        fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
+      ),
+    );
+  } else {
+    const envPath = path.join(folderPath, '.env');
+    const envExamplePath = path.join(folderPath, '.env.example');
+    const gitignorePath = path.join(folderPath, '.gitignore');
 
-  const nextEnvContent = mergeManagedEnvContent(
-    existingEnv,
-    buildEnvManagedBlock(dbConfig, 'real'),
-  );
-  const nextEnvExampleContent = mergeManagedEnvContent(
-    existingEnvExample,
-    buildEnvManagedBlock(dbConfig, 'example'),
-  );
-  const nextGitignoreContent = ensureGitignoreEnvRules(existingGitignore);
+    const [existingEnv, existingEnvExample, existingGitignore] = await Promise.all([
+      readTextIfExists(envPath),
+      readTextIfExists(envExamplePath),
+      readTextIfExists(gitignorePath),
+    ]);
 
-  await Promise.all([
-    ...Object.entries(docs).map(([filename, content]) =>
-      fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
-    ),
-    fs.writeFile(envPath, nextEnvContent, 'utf-8'),
-    fs.writeFile(envExamplePath, nextEnvExampleContent, 'utf-8'),
-    fs.writeFile(gitignorePath, nextGitignoreContent, 'utf-8'),
-  ]);
+    const nextEnvContent = mergeManagedEnvContent(
+      existingEnv,
+      buildEnvManagedBlock(dbConfig, 'real'),
+    );
+    const nextEnvExampleContent = mergeManagedEnvContent(
+      existingEnvExample,
+      buildEnvManagedBlock(dbConfig, 'example'),
+    );
+    const nextGitignoreContent = ensureGitignoreEnvRules(existingGitignore);
+
+    await Promise.all([
+      ...Object.entries(docs).map(([filename, content]) =>
+        fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
+      ),
+      fs.writeFile(envPath, nextEnvContent, 'utf-8'),
+      fs.writeFile(envExamplePath, nextEnvExampleContent, 'utf-8'),
+      fs.writeFile(gitignorePath, nextGitignoreContent, 'utf-8'),
+    ]);
+  }
 
   // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode
   const referenced = new Set<string>();

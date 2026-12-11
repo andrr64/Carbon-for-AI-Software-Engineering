@@ -111,6 +111,29 @@ describe('validation & slug helpers', () => {
       data: { kind: 'database', name: 'products', description: '', columns: [] },
     };
 
+    const page2: VcmNode = {
+      id: 'p2',
+      type: 'page',
+      position: { x: 0, y: 200 },
+      data: {
+        kind: 'page',
+        name: 'Page 2',
+        slugCode: '124',
+        description: '',
+        access: { visibility: 'public', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    };
+
+    expect(isValidCanvasConnection(page, page2, [])).toEqual({
+      valid: true,
+      kind: 'page_to_page',
+    });
+    expect(
+      isValidCanvasConnection(page, page2, [
+        { id: 'edge_p2p', source: 'p1', target: 'p2', kind: 'page_to_page', label: 'Navbar' },
+      ]).valid,
+    ).toBe(false);
     expect(isValidCanvasConnection(page, ep, [])).toEqual({ valid: true, kind: 'page_to_endpoint' });
     expect(isValidCanvasConnection(page, bc, [])).toEqual({ valid: true, kind: 'page_to_context' });
     expect(isValidCanvasConnection(db1, db2, [])).toEqual({

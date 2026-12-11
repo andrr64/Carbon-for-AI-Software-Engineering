@@ -291,6 +291,7 @@ interface ProjectStoreState {
   deleteNode: (id: string) => Promise<void>;
 
   connectNodes: (sourceId: string, targetId: string) => { ok: boolean; reason?: string };
+  updatePageLink: (edgeId: string, label: string) => void;
   updateSliceStatus: (edgeId: string, status: SliceStatus) => void;
   updateDbRelation: (
     edgeId: string,
@@ -333,11 +334,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     }
   };
 
-  const commitProject = (updater: (prev: VcmProject) => VcmProject, immediate = false) => {
+  const commitProject = (
+    updater: (prev: VcmProject) => VcmProject,
+    immediate = false,
+    skipSync = false,
+  ) => {
     const current = get().project;
     if (!current) return;
+    const updated = updater(current);
+    if (skipSync) {
+      set({ project: updated });
+      return;
+    }
     const next = {
-      ...updater(current),
+      ...updated,
       updatedAt: new Date().toISOString(),
     };
     set({ project: next });
@@ -724,61 +734,65 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateNodePosition: (id, position, options) => {
-      commitProject((prev) => {
-        const target = prev.nodes.find((n) => n.id === id);
-        if (!target) return prev;
-        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
-        const clamped = clampPositionToLayer(target.type, position, zones);
-        if (clamped.x === target.position.x && clamped.y === target.position.y) {
-          return prev;
-        }
+      const isDragging = Boolean(options?.dragging);
+      commitProject(
+        (prev) => {
+          const target = prev.nodes.find((n) => n.id === id);
+          if (!target) return prev;
+          const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+          const clamped = clampPositionToLayer(target.type, position, zones);
+          if (clamped.x === target.position.x && clamped.y === target.position.y) {
+            return prev;
+          }
 
-        const dx = clamped.x - target.position.x;
-        const dy = clamped.y - target.position.y;
-        const isDragging = Boolean(options?.dragging);
+          const dx = clamped.x - target.position.x;
+          const dy = clamped.y - target.position.y;
 
-        const nextNodes = prev.nodes.map((node) => {
-          if (node.id === id) {
-            if (!isDragging && node.type === 'endpoint') {
-              const boundedContextId = findContainingBoundedContext(clamped, prev.nodes);
+          const nextNodes = prev.nodes.map((node) => {
+            if (node.id === id) {
+              if (!isDragging && node.type === 'endpoint') {
+                const boundedContextId = findContainingBoundedContext(clamped, prev.nodes);
+                return {
+                  ...node,
+                  position: clamped,
+                  data: {
+                    ...node.data,
+                    boundedContextId,
+                  },
+                };
+              }
+              return { ...node, position: clamped };
+            }
+            if (
+              target.type === 'bounded_context' &&
+              node.type === 'endpoint' &&
+              node.data.boundedContextId === id
+            ) {
               return {
                 ...node,
-                position: clamped,
-                data: {
-                  ...node.data,
-                  boundedContextId,
-                },
+                position: clampPositionToLayer(
+                  'endpoint',
+                  {
+                    x: node.position.x + dx,
+                    y: node.position.y + dy,
+                  },
+                  zones,
+                ),
               };
             }
-            return { ...node, position: clamped };
-          }
-          if (
-            target.type === 'bounded_context' &&
-            node.type === 'endpoint' &&
-            node.data.boundedContextId === id
-          ) {
-            return {
-              ...node,
-              position: clampPositionToLayer(
-                'endpoint',
-                {
-                  x: node.position.x + dx,
-                  y: node.position.y + dy,
-                },
-                zones,
-              ),
-            };
-          }
-          return node;
-        });
+            return node;
+          });
 
-        const updated: VcmProject = {
-          ...prev,
-          nodes: isDragging ? nextNodes : fitAllBoundedContextsToChildren(nextNodes),
-        };
+          const updated: VcmProject = {
+            ...prev,
+            nodes: isDragging ? nextNodes : fitAllBoundedContextsToChildren(nextNodes),
+          };
 
-        return fitZoneToNodes(updated, getZoneForNodeType(target.type));
-      });
+          return fitZoneToNodes(updated, getZoneForNodeType(target.type));
+        },
+        false,
+        isDragging,
+      );
     },
 
     commitNodeDrop: (id, snapPosition, targetContextId) => {
@@ -1057,7 +1071,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
       const id = makeId('edge');
       let newEdge: VcmEdge;
-      if (validation.kind === 'page_to_endpoint') {
+      if (validation.kind === 'page_to_page') {
+        newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_page', label: '' };
+      } else if (validation.kind === 'page_to_endpoint') {
         newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_endpoint', status: 'todo' };
       } else if (validation.kind === 'page_to_context') {
         newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_context', status: 'todo' };
@@ -1077,6 +1093,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }));
       set({ selectedNodeId: null, selectedEdgeId: id });
       return { ok: true };
+    },
+
+    updatePageLink: (edgeId, label) => {
+      commitProject((prev) => ({
+        ...prev,
+        edges: prev.edges.map((e) =>
+          e.id === edgeId && e.kind === 'page_to_page' ? { ...e, label } : e,
+        ),
+      }));
     },
 
     updateSliceStatus: (edgeId, status) => {

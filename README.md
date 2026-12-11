@@ -8,7 +8,7 @@
 
 *Design your Browser, Server, and Database visually — let Carbon auto-sync your specs and generate laser-focused prompts for any AI coding agent.*
 
-[![Version](https://img.shields.io/badge/version-0.1.0--beta.2-f59e0b?style=flat-square)](./package.json)
+[![Version](https://img.shields.io/badge/version-0.2.0--beta-f59e0b?style=flat-square)](./package.json)
 [![Status](https://img.shields.io/badge/status-Public%20Beta-blue?style=flat-square)](#versioning--beta-status)
 [![License](https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
@@ -22,7 +22,7 @@
 ---
 
 > [!NOTE]
-> **Public Beta (`v0.1.0-beta.2`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, UI System Design Rules (`DESIGN_SYSTEM.md`), elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
+> **Public Beta (`v0.2.0-beta`)**: Carbon is currently in early **Public Beta**. Core 3-layer visual modeling, one-way spec synchronization, UI System Design Rules (`DESIGN_SYSTEM.md`), elastic Bounded Context grids, `.env` credential isolation, and prompt generation are working and tested—while workflows, UI polish, and file conventions continue evolving toward `v1.0.0`. Bug reports, ideas, and feedback are always welcome!
 
 ---
 
@@ -210,7 +210,7 @@ npm run dist:linux
 
 Carbon follows **Semantic Versioning (`MAJOR.MINOR.PATCH-prerelease`)**:
 
-* **Current Version:** `0.1.0-beta.2`
+* **Current Version:** `0.2.0-beta`
 * **`0.x.y` (Pre-1.0):** Features, specs, and internal workflows are actively evolving before the `1.0.0` stable release.
 * **`-beta.N`:** Public Beta build ready for testing and real-world experimentation; feedback may introduce adjustments ahead of `0.1.0` and `1.0.0`.
 

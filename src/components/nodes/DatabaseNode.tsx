@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Database } from 'lucide-react';
 import type { ColumnType, DatabaseNodeData } from '../../shared/types';
@@ -18,14 +19,16 @@ const FRIENDLY_COLUMN_TYPE: Record<ColumnType, string> = {
   file_url: 'File/URL',
 };
 
-export function DatabaseNode({ data, selected }: NodeProps) {
+export const DatabaseNode = memo(function DatabaseNode({ data, selected, dragging }: NodeProps) {
   const { nodeData, dimmed, highlighted } = data as DatabaseNodeRenderData;
   const previewCols = nodeData.columns.slice(0, 4);
   const extraCount = Math.max(0, nodeData.columns.length - previewCols.length);
 
   return (
     <div
-      className={`w-60 rounded-xl border bg-card p-3 shadow-md transition ${
+      className={`w-60 rounded-xl border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
+        dragging ? 'scale-[1.02] shadow-xl' : 'shadow-md'
+      } ${
         dimmed ? 'opacity-30' : 'opacity-100'
       } ${
         selected || highlighted
@@ -76,4 +79,4 @@ export function DatabaseNode({ data, selected }: NodeProps) {
       />
     </div>
   );
-}
+});

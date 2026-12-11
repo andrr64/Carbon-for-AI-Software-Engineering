@@ -4,11 +4,13 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import { isStaticStack } from './stackMode';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
   EndpointNodeData,
   PageNodeData,
+  PageToPageEdge,
   VcmNode,
   VcmProject,
 } from './types';
@@ -25,28 +27,52 @@ export function generateDesignPrompt(
   if (!page) return '';
 
   const lang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
   const roles = project.prd.roles;
   const accessSummary = formatAccessSummary(page.data.access, roles, lang);
 
-  const connectedEndpointIds = new Set(
-    project.edges
-      .filter((e) => e.kind === 'page_to_endpoint' && e.source === page.id)
-      .map((e) => e.target),
-  );
-  const connectedEndpoints = project.nodes.filter(
-    (n): n is VcmNode<EndpointNodeData> =>
-      n.type === 'endpoint' && connectedEndpointIds.has(n.id),
-  );
+  const connectedEndpointIds = staticMode
+    ? new Set<string>()
+    : new Set(
+        project.edges
+          .filter((e) => e.kind === 'page_to_endpoint' && e.source === page.id)
+          .map((e) => e.target),
+      );
+  const connectedEndpoints = staticMode
+    ? []
+    : project.nodes.filter(
+        (n): n is VcmNode<EndpointNodeData> =>
+          n.type === 'endpoint' && connectedEndpointIds.has(n.id),
+      );
 
-  const connectedContextIds = new Set(
-    project.edges
-      .filter((e) => e.kind === 'page_to_context' && e.source === page.id)
-      .map((e) => e.target),
+  const connectedContextIds = staticMode
+    ? new Set<string>()
+    : new Set(
+        project.edges
+          .filter((e) => e.kind === 'page_to_context' && e.source === page.id)
+          .map((e) => e.target),
+      );
+  const connectedContexts = staticMode
+    ? []
+    : project.nodes.filter(
+        (n): n is VcmNode<BoundedContextNodeData> =>
+          n.type === 'bounded_context' && connectedContextIds.has(n.id),
+      );
+
+  const pageMap = new Map(
+    project.nodes
+      .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
+      .map((p) => [p.id, p]),
   );
-  const connectedContexts = project.nodes.filter(
-    (n): n is VcmNode<BoundedContextNodeData> =>
-      n.type === 'bounded_context' && connectedContextIds.has(n.id),
-  );
+  const outgoingPageLinks = staticMode
+    ? project.edges
+        .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
+        .map((e) => ({
+          targetName: pageMap.get(e.target)?.data.name ?? '',
+          label: e.label?.trim() ?? '',
+        }))
+        .filter((item) => Boolean(item.targetName))
+    : [];
 
   const designRule = normalizeUiDesignSystem(project.prd.uiDesignSystem, project.prd.visualTheme);
   const tokens = resolveDesignTokens(designRule);
@@ -85,14 +111,15 @@ export function generateDesignPrompt(
 
   if (lang === 'id') {
     const lines: string[] = [];
+    const pageTag = staticMode ? `"${page.data.name}"` : `"${page.data.name}" (${accessSummary})`;
     if (mode === 'png') {
       lines.push(
-        `Buatkan mockup desain UI web full-page vertikal (memanjang dari atas ke bawah, rasio portrait/tinggi) untuk halaman "${page.data.name}" (${accessSummary}).`,
+        `Buatkan mockup desain UI web full-page vertikal (memanjang dari atas ke bawah, rasio portrait/tinggi) untuk halaman ${pageTag}.`,
         'Pastikan seluruh elemen tampil lengkap dari bagian atas sampai bawah tanpa ada teks atau komponen yang terpotong.',
       );
     } else {
       lines.push(
-        `Buatkan Preview Canvas interaktif menggunakan 1 file HTML + Tailwind CSS untuk halaman "${page.data.name}" (${accessSummary}) yang bisa di-scroll penuh dari atas ke bawah.`,
+        `Buatkan Preview Canvas interaktif menggunakan 1 file HTML + Tailwind CSS untuk halaman ${pageTag} yang bisa di-scroll penuh dari atas ke bawah.`,
       );
     }
 
@@ -120,19 +147,29 @@ export function generateDesignPrompt(
       }
     }
 
+    if (outgoingPageLinks.length > 0) {
+      lines.push('', 'Tautan Navigasi ke Halaman Lain:');
+      for (const link of outgoingPageLinks) {
+        lines.push(
+          `- Menuju halaman "${link.targetName}"${link.label ? ` (via ${link.label})` : ''}`,
+        );
+      }
+    }
+
     lines.push('', 'Gunakan teks Bahasa Indonesia yang jelas, realistis, dan mudah dibaca.');
     return lines.join('\n');
   }
 
   const lines: string[] = [];
+  const pageTagEn = staticMode ? `"${page.data.name}"` : `"${page.data.name}" (${accessSummary})`;
   if (mode === 'png') {
     lines.push(
-      `Create a vertical full-page web UI mockup (tall portrait layout from top to bottom) for the "${page.data.name}" page (${accessSummary}).`,
+      `Create a vertical full-page web UI mockup (tall portrait layout from top to bottom) for the ${pageTagEn} page.`,
       'Make sure every section from header to footer is rendered completely without cropping any components or text.',
     );
   } else {
     lines.push(
-      `Build an interactive Preview Canvas in a single HTML + Tailwind CSS snippet for the "${page.data.name}" page (${accessSummary}) that can be scrolled cleanly from top to bottom.`,
+      `Build an interactive Preview Canvas in a single HTML + Tailwind CSS snippet for the ${pageTagEn} page that can be scrolled cleanly from top to bottom.`,
     );
   }
 
@@ -160,12 +197,52 @@ export function generateDesignPrompt(
     }
   }
 
+  if (outgoingPageLinks.length > 0) {
+    lines.push('', 'Navigation Links to Other Pages:');
+    for (const link of outgoingPageLinks) {
+      lines.push(
+        `- Navigate to "${link.targetName}"${link.label ? ` (via ${link.label})` : ''}`,
+      );
+    }
+  }
+
   lines.push('', 'Use clear, realistic English UI copy.');
   return lines.join('\n');
 }
 
 export function generateBootstrapPrompt(project: VcmProject): string {
   const lang = project.prd.language;
+
+  if (isStaticStack(project.prd)) {
+    if (lang === 'id') {
+      return [
+        `Inisialisasi proyek website statis "${project.prd.projectName || 'Website Baru'}" (HTML + CSS + JS).`,
+        '',
+        'Langkah Wajib:',
+        '1. Baca aturan kerja di GEMINI.md dan AGENTS.md terlebih dahulu.',
+        '2. Baca spesifikasi di PRD.md, DESIGN_SYSTEM.md, dan ARCHITECTURE.md.',
+        '3. Siapkan struktur folder proyek statis yang rapi (misalnya `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, serta folder `assets/`).',
+        '4. Inisialisasi seluruh CSS custom properties (leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan DESIGN_SYSTEM.md.',
+        '5. Jangan membuat backend, API server, database, `.env`, atau sistem login/Role — proyek ini 100% Static HTML + CSS + JS.',
+        '',
+        'Siapkan fondasi layout dan styling global terlebih dahulu sebelum membangun halaman satu per satu.',
+      ].join('\n');
+    }
+
+    return [
+      `Bootstrap the static website project "${project.prd.projectName || 'New Static Website'}" (HTML + CSS + JS).`,
+      '',
+      'Required Steps:',
+      '1. Read project rules in GEMINI.md and AGENTS.md first.',
+      '2. Read the specifications in PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md.',
+      '3. Set up a clean static site directory structure (e.g., `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, and `assets/`).',
+      '4. Initialize all base CSS custom properties (50–950 color leveling, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from DESIGN_SYSTEM.md.',
+      '5. Do NOT scaffold any backend server, database, `.env`, or auth/Role system — this project is 100% Static HTML + CSS + JS.',
+      '',
+      'Establish the global layout shell and design tokens first before building individual pages.',
+    ].join('\n');
+  }
+
   const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
   const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
   const envExampleLines = buildEnvLines(dbCfg, 'example');
@@ -420,4 +497,181 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   );
 
   return lines.join('\n');
+}
+
+export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string): string {
+  const page = project.nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === pageNodeId && n.type === 'page',
+  );
+  if (!page) return '';
+
+  const lang = project.prd.language;
+  const sortedImages = [...page.data.images].sort((a, b) => a.order - b.order);
+  const pageMap = new Map(
+    project.nodes
+      .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
+      .map((p) => [p.id, p]),
+  );
+  const outgoingLinks = project.edges
+    .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
+    .map((e) => ({
+      targetName: pageMap.get(e.target)?.data.name ?? '',
+      label: e.label?.trim() ?? '',
+    }))
+    .filter((item) => Boolean(item.targetName));
+
+  if (lang === 'id') {
+    const designRef =
+      sortedImages.length > 0
+        ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
+        : 'Belum ada file gambar desain (gunakan deskripsi alur & token di DESIGN_SYSTEM.md)';
+
+    const lines = [
+      `Bangun halaman statis "${page.data.name}" menggunakan HTML + CSS + JS.`,
+      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md.',
+      '',
+      'Lingkup Pekerjaan:',
+      `- Halaman (Browser): "${page.data.name}"`,
+      `  - Alur & Interaksi UI: ${page.data.description.trim() || '-'}`,
+      `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
+      '- Stack: HTML5 semantik + CSS modular (token DESIGN_SYSTEM.md) + Vanilla JavaScript (tanpa backend, tanpa database, tanpa Role).',
+    ];
+
+    if (outgoingLinks.length > 0) {
+      lines.push('- Tautan Navigasi ke Halaman Lain:');
+      for (const link of outgoingLinks) {
+        lines.push(
+          `  - Tautkan ke halaman "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+        );
+      }
+    }
+
+    lines.push(
+      '',
+      'Kriteria Selesai:',
+      '1. Struktur HTML semantik, rapi, dan responsif di layar mobile maupun desktop.',
+      '2. Seluruh warna, tipografi, radius, komponen, dan ikon (jika diatur) mengikuti DESIGN_SYSTEM.md secara ketat.',
+      '3. Interaksi client-side (menu, tab, navigasi antar-halaman, form feedback, animasi ringan) berjalan mulus tanpa error di console.',
+    );
+
+    return lines.join('\n');
+  }
+
+  const designRef =
+    sortedImages.length > 0
+      ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
+      : 'No design screenshots attached yet (follow the page flow and tokens in DESIGN_SYSTEM.md)';
+
+  const lines = [
+    `Build the static page "${page.data.name}" using HTML + CSS + JS.`,
+    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md.',
+    '',
+    'Scope of Work:',
+    `- Page (Browser): "${page.data.name}"`,
+    `  - UI Flow & Interactions: ${page.data.description.trim() || '-'}`,
+    `  - Design References (ordered top-to-bottom): ${designRef}`,
+    '- Stack: Semantic HTML5 + modular CSS (DESIGN_SYSTEM.md tokens) + Vanilla JavaScript (no backend, no database, no Roles).',
+  ];
+
+  if (outgoingLinks.length > 0) {
+    lines.push('- Navigation Links to Other Pages:');
+    for (const link of outgoingLinks) {
+      lines.push(
+        `  - Link to "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    'Definition of Done:',
+    '1. Clean semantic HTML structure that adapts responsively across mobile and desktop viewports.',
+    '2. Colors, typography, radii, components, and optional icons strictly follow DESIGN_SYSTEM.md.',
+    '3. Client-side interactions and cross-page navigation links run smoothly with zero console errors.',
+  );
+
+  return lines.join('\n');
+}
+
+export function generatePageNavigationPrompt(project: VcmProject, edgeId: string): string {
+  const edge = project.edges.find(
+    (e): e is PageToPageEdge => e.id === edgeId && e.kind === 'page_to_page',
+  );
+  if (!edge) return '';
+
+  const sourcePage = project.nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === edge.source && n.type === 'page',
+  );
+  const targetPage = project.nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === edge.target && n.type === 'page',
+  );
+  if (!sourcePage || !targetPage) return '';
+
+  const lang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
+  const formatImages = (page: VcmNode<PageNodeData>) => {
+    const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+    if (sorted.length > 0) {
+      return sorted.map((img) => `docs/designs/${img.filename}`).join(', ');
+    }
+    return lang === 'id'
+      ? 'Belum ada gambar desain (ikuti DESIGN_SYSTEM.md)'
+      : 'No design screenshots yet (follow DESIGN_SYSTEM.md)';
+  };
+
+  const triggerLabel =
+    edge.label?.trim() ||
+    (lang === 'id' ? 'Navigasi standar (tombol / menu)' : 'Standard navigation (button / menu)');
+
+  if (lang === 'id') {
+    const stackDesc = staticMode
+      ? 'HTML + CSS + JS (mode statis)'
+      : project.prd.techStackPreset || 'Tech Stack proyek';
+    const contextFiles = staticMode
+      ? 'PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md'
+      : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md';
+
+    return [
+      `Bangun dan hubungkan alur navigasi dari halaman "${sourcePage.data.name}" ke halaman "${targetPage.data.name}" (${stackDesc}).`,
+      `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${contextFiles}.`,
+      '',
+      'Lingkup Pekerjaan:',
+      `- Halaman Asal: "${sourcePage.data.name}"`,
+      `  - Alur & Interaksi UI: ${sourcePage.data.description.trim() || '-'}`,
+      `  - Referensi Desain: ${formatImages(sourcePage)}`,
+      `- Pemicu Navigasi / Aksi: ${triggerLabel}`,
+      `- Halaman Tujuan: "${targetPage.data.name}"`,
+      `  - Alur & Interaksi UI: ${targetPage.data.description.trim() || '-'}`,
+      `  - Referensi Desain: ${formatImages(targetPage)}`,
+      '',
+      'Kriteria Selesai:',
+      '1. Kedua halaman dibangun sesuai DESIGN_SYSTEM.md dan responsif di mobile maupun desktop.',
+      `2. Tautan/aksi "${triggerLabel}" dari "${sourcePage.data.name}" menuju "${targetPage.data.name}" berjalan mulus tanpa tautan rusak atau error di console.`,
+    ].join('\n');
+  }
+
+  const stackDesc = staticMode
+    ? 'HTML + CSS + JS (static mode)'
+    : project.prd.techStackPreset || 'project tech stack';
+  const contextFiles = staticMode
+    ? 'PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md'
+    : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md';
+
+  return [
+    `Build and wire the page navigation flow from "${sourcePage.data.name}" to "${targetPage.data.name}" (${stackDesc}).`,
+    `Read project rules in GEMINI.md / AGENTS.md and full context in ${contextFiles}.`,
+    '',
+    'Scope of Work:',
+    `- Source Page: "${sourcePage.data.name}"`,
+    `  - UI Flow & Interactions: ${sourcePage.data.description.trim() || '-'}`,
+    `  - Design References: ${formatImages(sourcePage)}`,
+    `- Navigation Trigger / Action: ${triggerLabel}`,
+    `- Target Page: "${targetPage.data.name}"`,
+    `  - UI Flow & Interactions: ${targetPage.data.description.trim() || '-'}`,
+    `  - Design References: ${formatImages(targetPage)}`,
+    '',
+    'Definition of Done:',
+    '1. Both pages strictly follow DESIGN_SYSTEM.md and adapt responsively across mobile and desktop.',
+    `2. The "${triggerLabel}" navigation from "${sourcePage.data.name}" to "${targetPage.data.name}" works cleanly with zero broken links or console errors.`,
+  ].join('\n');
 }

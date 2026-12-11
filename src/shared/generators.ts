@@ -9,6 +9,7 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import { isStaticStack } from './stackMode';
 import type {
   BoundedContextNodeData,
   ColumnType,
@@ -19,6 +20,7 @@ import type {
   PageNodeData,
   PageToContextEdge,
   PageToEndpointEdge,
+  PageToPageEdge,
   SliceStatus,
   VcmNode,
   VcmProject,
@@ -84,6 +86,7 @@ function formatThemeMode(mode: 'light' | 'dark' | 'both' | undefined, lang: 'id'
 
 export function generatePrdMarkdown(project: VcmProject): string {
   const lang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
   const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
   const endpoints = project.nodes.filter(
     (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
@@ -110,9 +113,29 @@ export function generatePrdMarkdown(project: VcmProject): string {
       `- **Aturan Icon (Opsional):** ${designRule.iconLibrary === 'none' ? 'Opsional (bebas pilih sesuai stack)' : `${iconPreset.name} (${designRule.iconStyle})`}`,
       `- **Catatan Desain:** ${designRule.notes.trim() || '-'}`,
       `- **Referensi Aturan UI Lengkap:** Lihat \`DESIGN_SYSTEM.md\`.`,
-      '',
-      '## 3. Daftar Role Proyek Target',
     ];
+
+    if (staticMode) {
+      lines.push('', '## 3. Daftar Halaman Statis (Browser)');
+      if (pages.length === 0) {
+        lines.push('_Belum ada halaman dirancang._');
+      } else {
+        for (const page of pages) {
+          lines.push(`### ${page.data.name}`);
+          lines.push(`- **Alur & Interaksi:** ${page.data.description.trim() || '-'}`);
+          if (page.data.images.length > 0) {
+            const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+            lines.push(
+              `- **Referensi Desain:** ${sorted.map((img) => `\`docs/designs/${img.filename}\``).join(', ')}`,
+            );
+          }
+          lines.push('');
+        }
+      }
+      return lines.join('\n') + '\n';
+    }
+
+    lines.push('', '## 3. Daftar Role Proyek Target');
 
     if (roles.length === 0) {
       lines.push('_Belum ada Role didefinisikan (seluruh fitur bersifat Public kecuali diatur Private)._');
@@ -172,9 +195,29 @@ export function generatePrdMarkdown(project: VcmProject): string {
     `- **Icon System (Optional):** ${designRule.iconLibrary === 'none' ? 'Optional (stack default)' : `${iconPreset.name} (${designRule.iconStyle})`}`,
     `- **Design Notes:** ${designRule.notes.trim() || '-'}`,
     `- **Full UI Rule Reference:** See \`DESIGN_SYSTEM.md\`.`,
-    '',
-    '## 3. Target Project Roles',
   ];
+
+  if (staticMode) {
+    lines.push('', '## 3. Static Pages (Browser)');
+    if (pages.length === 0) {
+      lines.push('_No pages designed yet._');
+    } else {
+      for (const page of pages) {
+        lines.push(`### ${page.data.name}`);
+        lines.push(`- **Flow & Interactions:** ${page.data.description.trim() || '-'}`);
+        if (page.data.images.length > 0) {
+          const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
+          lines.push(
+            `- **Design References:** ${sorted.map((img) => `\`docs/designs/${img.filename}\``).join(', ')}`,
+          );
+        }
+        lines.push('');
+      }
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  lines.push('', '## 3. Target Project Roles');
 
   if (roles.length === 0) {
     lines.push('_No roles defined yet (features default to Public unless set to Private)._');
@@ -221,7 +264,63 @@ export function generateAgentInstructionsMarkdown(
   fileTitle: 'GEMINI.md' | 'AGENTS.md',
 ): string {
   const lang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
   const techStack = formatTechStack(project);
+
+  if (staticMode) {
+    if (lang === 'id') {
+      return [
+        `# ${fileTitle} — Panduan AI Coding Agent`,
+        '',
+        `Proyek: **${project.prd.projectName || 'Proyek Tanpa Nama'}**`,
+        '',
+        '> File ini digenerate otomatis oleh **Carbon**. Jangan mengedit manual karena perubahan di kanvas akan menimpa file ini.',
+        '',
+        '## 1. Dokumen Wajib Dibaca Sebelum Menulis Kode',
+        '1. `PRD.md` — Ringkasan proyek, tema visual, dan deskripsi tiap halaman statis.',
+        '2. `DESIGN_SYSTEM.md` — UI System Design Rule: template visual, leveling warna `50–950`, token semantik surface/teks/border, tipografi, komponen, dan aturan ikon.',
+        '3. `ARCHITECTURE.md` — Daftar halaman statis pada layer Browser beserta referensi desainnya.',
+        '4. `docs/designs/*.png` — Referensi mockup UI (jika tersedia untuk halaman yang dikerjakan).',
+        '',
+        '## 2. Preferensi Tech Stack',
+        `- **Tech Stack:** ${techStack}`,
+        '- **Mode Arsitektur:** Static Website (`HTML + CSS + JS` — Tanpa Backend, Tanpa Database, Tanpa Role).',
+        '',
+        '## 3. Aturan Implementasi',
+        '- **Kepatuhan UI Design System (`DESIGN_SYSTEM.md`):** Wajib mengikuti template visual, leveling warna (`50–950`), token semantik Light/Dark (`--bg-canvas`, `--bg-surface`, `--primary-default`), skala radius/tipografi, dan aturan ikon (jika dipilih) secara konsisten tanpa hardcode warna acak.',
+        '- **Struktur Statis Bersih:** Bangun halaman menggunakan HTML5 semantik, CSS modular berbasis custom properties dari `DESIGN_SYSTEM.md`, dan Vanilla JavaScript yang rapi dan terstruktur.',
+        '- **Tanpa Backend / Database / Auth:** Jangan menambahkan server API, koneksi database, `.env`, atau sistem login/Role kecuali diminta eksplisit di luar arsitektur statis ini.',
+        '- **Responsif & Aksesibel:** Pastikan seluruh halaman bekerja mulus di mobile maupun desktop dengan kontras WCAG AA dan navigasi keyboard yang baik.',
+        '',
+      ].join('\n');
+    }
+
+    return [
+      `# ${fileTitle} — AI Coding Agent Instructions`,
+      '',
+      `Project: **${project.prd.projectName || 'Untitled Project'}**`,
+      '',
+      '> Auto-generated by **Carbon**. Do not edit manually as canvas changes overwrite this file.',
+      '',
+      '## 1. Mandatory Context Files',
+      '1. `PRD.md` — App summary, visual theme, and static page descriptions.',
+      '2. `DESIGN_SYSTEM.md` — UI System Design Rule: visual template, `50–950` color leveling, semantic surface/text/border tokens, typography, components, and optional icon rules.',
+      '3. `ARCHITECTURE.md` — Static Browser pages list and UI design references.',
+      '4. `docs/designs/*.png` — Visual UI mockups (when available for the target page).',
+      '',
+      '## 2. Tech Stack Preference',
+      `- **Tech Stack:** ${techStack}`,
+      '- **Architecture Mode:** Static Website (`HTML + CSS + JS` — No Backend, No Database, No Roles).',
+      '',
+      '## 3. Implementation Rules',
+      '- **Strict UI Design System (`DESIGN_SYSTEM.md`):** Follow the selected template, `50–950` color leveling scale, Light/Dark semantic tokens (`--bg-canvas`, `--bg-surface`, `--primary-default`), typography/radius rules, and icon rules (when selected) strictly across all pages without inventing arbitrary hex colors.',
+      '- **Clean Static Architecture:** Build pages using semantic HTML5, modular CSS driven by `DESIGN_SYSTEM.md` CSS custom properties, and clean Vanilla JavaScript.',
+      '- **No Backend / Database / Auth:** Do not scaffold backend APIs, database connections, `.env` files, or login/Role guards.',
+      '- **Responsive & Accessible:** Ensure responsive layouts across mobile and desktop with WCAG AA contrast and proper keyboard accessibility.',
+      '',
+    ].join('\n');
+  }
+
   const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
   const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
 
@@ -292,9 +391,71 @@ export function generateAgentInstructionsMarkdown(
 
 export function generateArchitectureMarkdown(project: VcmProject): string {
   const lang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
   const roles = project.prd.roles;
 
   const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+
+  if (staticMode) {
+    const lines: string[] =
+      lang === 'id'
+        ? [
+            `# ARCHITECTURE: ${project.prd.projectName || 'Proyek Tanpa Nama'}`,
+            '',
+            '> Arsitektur 1 lapis (**Browser — Halaman Statis HTML + CSS + JS**, tanpa backend, database, atau Role) yang digenerate otomatis oleh Carbon.',
+            '',
+            '## Lapis 1: Browser (Halaman Statis)',
+          ]
+        : [
+            `# ARCHITECTURE: ${project.prd.projectName || 'Untitled Project'}`,
+            '',
+            '> 1-Layer Architecture (**Browser — Static HTML + CSS + JS Pages**, no backend, database, or Roles) auto-generated by Carbon.',
+            '',
+            '## Layer 1: Browser (Static Pages)',
+          ];
+
+    if (pages.length === 0) {
+      lines.push(lang === 'id' ? '_Belum ada Node Page._' : '_No Page nodes defined yet._');
+    } else {
+      for (const page of pages) {
+        const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
+        lines.push(`### Page: ${page.data.name}`);
+        lines.push(
+          `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${page.data.description.trim() || '-'}`,
+        );
+        lines.push(
+          `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
+            sortedImgs.length > 0
+              ? sortedImgs.map((img) => `\`docs/designs/${img.filename}\``).join(', ')
+              : '-'
+          }`,
+        );
+        lines.push('');
+      }
+    }
+
+    const pageById = new Map(pages.map((p) => [p.id, p]));
+    const pageLinks = project.edges.filter(
+      (e): e is PageToPageEdge => e.kind === 'page_to_page',
+    );
+    if (pageLinks.length > 0) {
+      lines.push(
+        lang === 'id' ? '## Alur Navigasi Antar-Halaman' : '## Page Navigation Flow',
+      );
+      for (const link of pageLinks) {
+        const src = pageById.get(link.source);
+        const tgt = pageById.get(link.target);
+        if (!src || !tgt) continue;
+        const label = link.label?.trim();
+        lines.push(
+          `- \`${src.data.name}\` -> \`${tgt.data.name}\`${label ? ` (${label})` : ''}`,
+        );
+      }
+    }
+
+    return lines.join('\n') + '\n';
+  }
+
   const contexts = project.nodes.filter(
     (n): n is VcmNode<BoundedContextNodeData> => n.type === 'bounded_context',
   );
@@ -577,6 +738,16 @@ export function generateSchemaMarkdown(project: VcmProject): string {
 export { generateDesignSystemMarkdown } from './designSystem';
 
 export function generateAllProjectFiles(project: VcmProject): Record<string, string> {
+  if (isStaticStack(project.prd)) {
+    return {
+      'PRD.md': generatePrdMarkdown(project),
+      'DESIGN_SYSTEM.md': generateDesignSystemMarkdown(project),
+      'GEMINI.md': generateAgentInstructionsMarkdown(project, 'GEMINI.md'),
+      'AGENTS.md': generateAgentInstructionsMarkdown(project, 'AGENTS.md'),
+      'ARCHITECTURE.md': generateArchitectureMarkdown(project),
+    };
+  }
+
   return {
     'PRD.md': generatePrdMarkdown(project),
     'DESIGN_SYSTEM.md': generateDesignSystemMarkdown(project),

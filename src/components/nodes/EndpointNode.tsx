@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Globe, Lock, Server } from 'lucide-react';
 import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '../../shared/types';
@@ -19,7 +20,7 @@ const CRUD_BADGE_COLORS: Record<CrudOperation, string> = {
   delete: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
 };
 
-export function EndpointNode({ data, selected }: NodeProps) {
+export const EndpointNode = memo(function EndpointNode({ data, selected, dragging }: NodeProps) {
   const { nodeData, boundedContextName, roles, language, dimmed, highlighted } =
     data as EndpointNodeRenderData;
   const isPublic = nodeData.access.visibility === 'public';
@@ -27,7 +28,9 @@ export function EndpointNode({ data, selected }: NodeProps) {
 
   return (
     <div
-      className={`w-60 rounded-xl border bg-card p-3 shadow-md transition ${
+      className={`w-60 rounded-xl border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
+        dragging ? 'scale-[1.02] shadow-xl' : 'shadow-md'
+      } ${
         dimmed ? 'opacity-30' : 'opacity-100'
       } ${
         selected || highlighted
@@ -84,4 +87,4 @@ export function EndpointNode({ data, selected }: NodeProps) {
       </div>
     </div>
   );
-}
+});

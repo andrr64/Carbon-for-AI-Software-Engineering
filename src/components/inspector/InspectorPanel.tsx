@@ -7,6 +7,7 @@ import { DatabaseInspector } from './DatabaseInspector';
 import { DbRelationInspector } from './DbRelationInspector';
 import { EndpointInspector } from './EndpointInspector';
 import { PageInspector } from './PageInspector';
+import { PageLinkInspector } from './PageLinkInspector';
 import { SliceEdgeInspector } from './SliceEdgeInspector';
 
 export function InspectorPanel() {
@@ -49,6 +50,9 @@ export function InspectorPanel() {
         {selectedNode?.type === 'endpoint' && <EndpointInspector node={selectedNode} />}
         {selectedNode?.type === 'database' && <DatabaseInspector node={selectedNode} />}
 
+        {selectedEdge?.kind === 'page_to_page' && (
+          <PageLinkInspector edge={selectedEdge} />
+        )}
         {(selectedEdge?.kind === 'page_to_endpoint' ||
           selectedEdge?.kind === 'page_to_context') && (
           <SliceEdgeInspector edgeId={selectedEdge.id} />

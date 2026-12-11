@@ -17,13 +17,22 @@ import {
   type OnNodeDrag,
 } from '@xyflow/react';
 import {
+  Copy,
   Database,
   GripVertical,
   Monitor,
   Plus,
   Server,
+  SlidersHorizontal,
+  Trash2,
   type LucideIcon,
 } from 'lucide-react';
+import {
+  generateDesignPrompt,
+  generateFeatureSlicePrompt,
+  generatePageNavigationPrompt,
+  generateStaticPagePrompt,
+} from '../shared/prompts';
 import {
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
@@ -44,6 +53,7 @@ import {
   formatDbRelationSentence,
   resolveVerticalSlice,
 } from '../shared/validation';
+import { isStaticStack } from '../shared/stackMode';
 import {
   clampPositionToLayer,
   computeZoneMetrics,
@@ -221,10 +231,44 @@ const GHOST_PREVIEW_CLASSES: Record<VcmNodeType, { box: string; pill: string }> 
   },
 };
 
+function isSameDragPreview(
+  a: DragPreviewState | null,
+  b: DragPreviewState | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.nodeId === b.nodeId &&
+    a.nodeType === b.nodeType &&
+    a.snapPosition.x === b.snapPosition.x &&
+    a.snapPosition.y === b.snapPosition.y &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.targetContextId === b.targetContextId &&
+    a.previewContextSize?.width === b.previewContextSize?.width &&
+    a.previewContextSize?.height === b.previewContextSize?.height &&
+    a.activeSlot?.col === b.activeSlot?.col &&
+    a.activeSlot?.row === b.activeSlot?.row
+  );
+}
+
+interface CanvasContextMenuState {
+  kind: 'edge' | 'node';
+  id: string;
+  x: number;
+  y: number;
+  title: string;
+  promptText?: string;
+  promptLabel?: string;
+}
+
 function CanvasInner() {
   const { getZoom } = useReactFlow();
   const theme = useThemeStore((s) => s.theme);
   const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null);
+  const [snappingNodeId, setSnappingNodeId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasDraggedRef = useRef(false);
   const {
     project,
@@ -245,6 +289,10 @@ function CanvasInner() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isEditableElement(e.target)) return;
       if (e.key === 'Escape') {
+        if (contextMenu) {
+          setContextMenu(null);
+          return;
+        }
         if (selectedNodeId || selectedEdgeId) {
           setSelection(null, null);
         }
@@ -262,12 +310,33 @@ function CanvasInner() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedNodeId, selectedEdgeId, setSelection, deleteNode, deleteEdge]);
+  }, [contextMenu, selectedNodeId, selectedEdgeId, setSelection, deleteNode, deleteEdge]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const closeMenu = () => setContextMenu(null);
+    window.addEventListener('pointerdown', closeMenu);
+    window.addEventListener('blur', closeMenu);
+    return () => {
+      window.removeEventListener('pointerdown', closeMenu);
+      window.removeEventListener('blur', closeMenu);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    return () => {
+      if (snapTimerRef.current) {
+        clearTimeout(snapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isStatic = isStaticStack(project?.prd);
 
   const activeSlice = useMemo(() => {
-    if (!project || !selectedEdgeId) return null;
+    if (!project || !selectedEdgeId || isStatic) return null;
     return resolveVerticalSlice(project, selectedEdgeId);
-  }, [project, selectedEdgeId]);
+  }, [project, selectedEdgeId, isStatic]);
 
   const highlightedNodeIds = useMemo(() => {
     if (!activeSlice) return null;
@@ -288,13 +357,17 @@ function CanvasInner() {
 
   const rfNodes: Node[] = useMemo(() => {
     if (!project) return [];
+    const sourceNodes = isStatic
+      ? project.nodes.filter((n) => n.type === 'page')
+      : project.nodes;
+
     const contextMap = new Map(
-      project.nodes
+      sourceNodes
         .filter((n) => n.type === 'bounded_context')
         .map((n) => [n.id, (n.data as BoundedContextNodeData).name]),
     );
 
-    const sorted = [...project.nodes].sort((a, b) => {
+    const sorted = [...sourceNodes].sort((a, b) => {
       if (a.type === 'bounded_context' && b.type !== 'bounded_context') return -1;
       if (a.type !== 'bounded_context' && b.type === 'bounded_context') return 1;
       return 0;
@@ -347,6 +420,7 @@ function CanvasInner() {
           position: node.position,
           zIndex: 0,
           selected: selectedNodeId === node.id,
+          className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           style: {
             width,
             height,
@@ -372,6 +446,7 @@ function CanvasInner() {
           position: node.position,
           zIndex: 20,
           selected: selectedNodeId === node.id,
+          className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           data: {
             nodeData: epData,
             boundedContextName: epData.boundedContextId
@@ -391,24 +466,59 @@ function CanvasInner() {
         position: node.position,
         zIndex: 20,
         selected: selectedNodeId === node.id,
+        className: snappingNodeId === node.id ? 'is-snapping' : undefined,
         data: {
           nodeData: node.data,
           roles: project.prd.roles,
           language: project.prd.language,
+          isStatic,
           highlighted: isHighlighted,
           dimmed: isDimmed,
         },
       };
     });
-  }, [project, selectedNodeId, highlightedNodeIds, dragPreview]);
+  }, [project, isStatic, selectedNodeId, highlightedNodeIds, dragPreview, snappingNodeId]);
 
   const rfEdges: Edge[] = useMemo(() => {
     if (!project) return [];
     const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
+    const visibleEdges = isStatic
+      ? project.edges.filter((edge) => edge.kind === 'page_to_page')
+      : project.edges;
 
-    return project.edges.map((edge) => {
+    return visibleEdges.map((edge) => {
       const isHighlighted = highlightedEdgeIds ? highlightedEdgeIds.has(edge.id) : false;
       const isDimmed = highlightedEdgeIds ? !isHighlighted : false;
+
+      if (edge.kind === 'page_to_page') {
+        const label =
+          edge.label?.trim() || (project.prd.language === 'id' ? 'Navigasi' : 'Link');
+
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: 'page-out',
+          targetHandle: 'page-in',
+          interactionWidth: 24,
+          selected: selectedEdgeId === edge.id,
+          label,
+          labelStyle: {
+            fill: theme === 'dark' ? '#7dd3fc' : '#0369a1',
+            fontSize: 11,
+            fontWeight: 600,
+          },
+          labelBgStyle: {
+            fill: theme === 'dark' ? '#18181b' : '#ffffff',
+            fillOpacity: 0.94,
+          },
+          style: {
+            stroke: '#0ea5e9',
+            strokeWidth: selectedEdgeId === edge.id ? 3 : 2,
+            opacity: isDimmed ? 0.2 : 1,
+          },
+        };
+      }
 
       if (edge.kind === 'page_to_endpoint') {
         const page = nodeMap.get(edge.source);
@@ -487,6 +597,7 @@ function CanvasInner() {
         target: edge.target,
         sourceHandle: 'db-rel-out',
         targetHandle: 'db-rel-in',
+        interactionWidth: 24,
         selected: selectedEdgeId === edge.id,
         label,
         labelStyle: {
@@ -506,7 +617,7 @@ function CanvasInner() {
         },
       };
     });
-  }, [project, selectedEdgeId, highlightedEdgeIds, theme]);
+  }, [project, isStatic, selectedEdgeId, highlightedEdgeIds, theme]);
 
   const zones = useMemo(
     () => computeZoneMetrics(project?.layout?.zoneWidths),
@@ -529,20 +640,27 @@ function CanvasInner() {
   const lang = project.prd.language;
   const hasSelection = Boolean(selectedNodeId || selectedEdgeId);
 
-  const zoneDescriptors: ZoneDescriptor[] = [
-    {
-      key: 'browser',
-      label: lang === 'id' ? zones.browser.labelId : zones.browser.labelEn,
-    },
-    {
-      key: 'server',
-      label: lang === 'id' ? zones.server.labelId : zones.server.labelEn,
-    },
-    {
-      key: 'database',
-      label: lang === 'id' ? zones.database.labelId : zones.database.labelEn,
-    },
-  ];
+  const zoneDescriptors: ZoneDescriptor[] = isStatic
+    ? [
+        {
+          key: 'browser',
+          label: lang === 'id' ? zones.browser.labelId : zones.browser.labelEn,
+        },
+      ]
+    : [
+        {
+          key: 'browser',
+          label: lang === 'id' ? zones.browser.labelId : zones.browser.labelEn,
+        },
+        {
+          key: 'server',
+          label: lang === 'id' ? zones.server.labelId : zones.server.labelEn,
+        },
+        {
+          key: 'database',
+          label: lang === 'id' ? zones.database.labelId : zones.database.labelEn,
+        },
+      ];
 
   const handleStartZoneResize = (
     zoneKey: ZoneKey,
@@ -628,11 +746,17 @@ function CanvasInner() {
 
   const handleNodeDragStart = () => {
     hasDraggedRef.current = false;
+    if (snapTimerRef.current) {
+      clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+    setSnappingNodeId(null);
   };
 
   const handleNodeDrag: OnNodeDrag = (_e, rfNode) => {
     hasDraggedRef.current = true;
-    setDragPreview(computeDragPreview(rfNode));
+    const next = computeDragPreview(rfNode);
+    setDragPreview((prev) => (isSameDragPreview(prev, next) ? prev : next));
   };
 
   const handleNodeDragStop: OnNodeDrag = (_e, rfNode) => {
@@ -642,6 +766,14 @@ function CanvasInner() {
     if (!didDrag) return;
     const finalTarget = computeDragPreview(rfNode);
     if (!finalTarget) return;
+    setSnappingNodeId(rfNode.id);
+    if (snapTimerRef.current) {
+      clearTimeout(snapTimerRef.current);
+    }
+    snapTimerRef.current = setTimeout(() => {
+      setSnappingNodeId((curr) => (curr === rfNode.id ? null : curr));
+      snapTimerRef.current = null;
+    }, 190);
     commitNodeDrop(rfNode.id, finalTarget.snapPosition, finalTarget.targetContextId);
   };
 
@@ -651,6 +783,63 @@ function CanvasInner() {
     if (!res.ok && res.reason) {
       showToast(res.reason);
     }
+  };
+
+  const handleEdgeContextMenu = (e: React.MouseEvent, edge: Edge) => {
+    e.preventDefault();
+    const srcName = project.nodes.find((n) => n.id === edge.source)?.data.name ?? 'Asal';
+    const tgtName = project.nodes.find((n) => n.id === edge.target)?.data.name ?? 'Tujuan';
+    const storeEdge = project.edges.find((item) => item.id === edge.id);
+
+    let promptText: string | undefined;
+    let promptLabel: string | undefined;
+    if (storeEdge?.kind === 'page_to_page') {
+      promptText = generatePageNavigationPrompt(project, edge.id);
+      promptLabel = 'Salin Prompt Alur Halaman';
+    } else if (
+      storeEdge?.kind === 'page_to_endpoint' ||
+      storeEdge?.kind === 'page_to_context'
+    ) {
+      promptText = generateFeatureSlicePrompt(project, edge.id);
+      promptLabel = 'Salin Prompt Fitur';
+    }
+
+    setSelection(null, edge.id);
+    setContextMenu({
+      kind: 'edge',
+      id: edge.id,
+      x: Math.min(e.clientX, window.innerWidth - 230),
+      y: Math.min(e.clientY, window.innerHeight - 165),
+      title: `${srcName} → ${tgtName}`,
+      promptText,
+      promptLabel,
+    });
+  };
+
+  const handleNodeContextMenu = (e: React.MouseEvent, node: Node) => {
+    e.preventDefault();
+    const storeNode = project.nodes.find((n) => n.id === node.id);
+    const nodeName = storeNode?.data.name ?? 'Node';
+
+    let promptText: string | undefined;
+    let promptLabel: string | undefined;
+    if (storeNode?.type === 'page') {
+      promptText = isStatic
+        ? generateStaticPagePrompt(project, node.id)
+        : generateDesignPrompt(project, node.id, 'png');
+      promptLabel = isStatic ? 'Salin Prompt Halaman' : 'Salin Prompt Desain';
+    }
+
+    setSelection(node.id, null);
+    setContextMenu({
+      kind: 'node',
+      id: node.id,
+      x: Math.min(e.clientX, window.innerWidth - 230),
+      y: Math.min(e.clientY, window.innerHeight - 165),
+      title: nodeName,
+      promptText,
+      promptLabel,
+    });
   };
 
   return (
@@ -667,43 +856,54 @@ function CanvasInner() {
               <Plus className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Page</span>
             </button>
-            <button
-              type="button"
-              onClick={() => addNode('bounded_context')}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
-            >
-              <span className="h-2 w-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />
-              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Bounded Context</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => addNode('endpoint')}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
-            >
-              <span className="h-2 w-2 rounded-full bg-violet-500 dark:bg-violet-400" />
-              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Endpoint</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => addNode('database')}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
-            >
-              <span className="h-2 w-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Database</span>
-            </button>
+            {!isStatic && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => addNode('bounded_context')}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                >
+                  <span className="h-2 w-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />
+                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Bounded Context</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addNode('endpoint')}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                >
+                  <span className="h-2 w-2 rounded-full bg-violet-500 dark:bg-violet-400" />
+                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Endpoint</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addNode('database')}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Database</span>
+                </button>
+              </>
+            )}
           </div>
+          {isStatic && (
+            <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+              Mode Static · 1 Layer
+            </span>
+          )}
         </div>
 
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          {project.nodes.length === 0 && (
+          {rfNodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
               <div className="pointer-events-auto max-w-md rounded-2xl border border-border bg-card/95 p-6 text-center shadow-xl backdrop-blur">
                 <p className="text-sm font-semibold text-foreground">Kanvas masih kosong</p>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Mulai rancang alur aplikasi dari kiri ke kanan: buat halaman Browser, Endpoint Server, dan tabel Database.
+                  {isStatic
+                    ? 'Mode Static (HTML + CSS + JS) aktif. Tambahkan halaman Browser untuk mulai merancang tampilan dan prompt statis.'
+                    : 'Mulai rancang alur aplikasi dari kiri ke kanan: buat halaman Browser, Endpoint Server, dan tabel Database.'}
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
@@ -714,30 +914,40 @@ function CanvasInner() {
                     <Monitor className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
                     <span>+ Page</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => addNode('endpoint')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
-                  >
-                    <Server className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
-                    <span>+ Endpoint</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addNode('database')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
-                  >
-                    <Database className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-                    <span>+ Database</span>
-                  </button>
+                  {!isStatic && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => addNode('endpoint')}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                      >
+                        <Server className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
+                        <span>+ Endpoint</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addNode('database')}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                      >
+                        <Database className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
+                        <span>+ Database</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
           )}
 
-          {project.nodes.length > 0 && !hasSelection && (
+          {rfNodes.length > 0 && !hasSelection && (
             <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 py-1.5 text-[11px] text-muted-foreground shadow backdrop-blur sm:flex">
-              <span>Klik kotak atau garis untuk buka Panel Properti</span>
+              <span>
+                {isStatic
+                  ? 'Klik halaman atau garis untuk buka Panel Properti'
+                  : 'Klik kotak atau garis untuk buka Panel Properti'}
+              </span>
+              <span className="opacity-40">•</span>
+              <span>Klik kanan untuk hapus</span>
               <span className="opacity-40">•</span>
               <span>Del untuk hapus</span>
               <span className="opacity-40">•</span>
@@ -767,9 +977,21 @@ function CanvasInner() {
             onNodeDrag={handleNodeDrag}
             onNodeDragStop={handleNodeDragStop}
             onConnect={handleConnect}
-            onNodeClick={(_e, node) => setSelection(node.id, null)}
-            onEdgeClick={(_e, edge) => setSelection(null, edge.id)}
-            onPaneClick={() => setSelection(null, null)}
+            onNodeClick={(_e, node) => {
+              setContextMenu(null);
+              setSelection(node.id, null);
+            }}
+            onEdgeClick={(_e, edge) => {
+              setContextMenu(null);
+              setSelection(null, edge.id);
+            }}
+            onNodeContextMenu={handleNodeContextMenu}
+            onEdgeContextMenu={handleEdgeContextMenu}
+            onMoveStart={() => setContextMenu(null)}
+            onPaneClick={() => {
+              setContextMenu(null);
+              setSelection(null, null);
+            }}
             proOptions={{ hideAttribution: true }}
           >
             <ViewportPortal>
@@ -807,12 +1029,13 @@ function CanvasInner() {
                 <div
                   style={{
                     position: 'absolute',
-                    left: dragPreview.snapPosition.x,
-                    top: dragPreview.snapPosition.y,
+                    left: 0,
+                    top: 0,
+                    transform: `translate3d(${dragPreview.snapPosition.x}px, ${dragPreview.snapPosition.y}px, 0)`,
                     width: dragPreview.width,
                     height: dragPreview.height,
                   }}
-                  className={`pointer-events-none flex items-center justify-center rounded-2xl border-2 border-dashed shadow-sm transition-all duration-75 select-none ${
+                  className={`pointer-events-none flex items-center justify-center rounded-2xl border-2 border-dashed shadow-sm transition-transform duration-150 ease-out will-change-transform select-none ${
                     GHOST_PREVIEW_CLASSES[dragPreview.nodeType].box
                   }`}
                 >
@@ -849,6 +1072,71 @@ function CanvasInner() {
       </div>
 
       {hasSelection && <InspectorPanel />}
+
+      {contextMenu && (
+        <div
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-50 min-w-[190px] max-w-[240px] rounded-xl border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-xl backdrop-blur"
+        >
+          <div className="truncate border-b border-border px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+            {contextMenu.title}
+          </div>
+          <div className="mt-1 space-y-0.5">
+            {contextMenu.promptText && (
+              <button
+                type="button"
+                onClick={() => {
+                  const text = contextMenu.promptText;
+                  setContextMenu(null);
+                  if (text) {
+                    void window.vcmApi.copyText(text);
+                    showToast('Prompt tersalin ke clipboard');
+                  }
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-sky-700 transition hover:bg-sky-500/10 dark:text-sky-300"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>{contextMenu.promptLabel ?? 'Salin Prompt'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (contextMenu.kind === 'edge') {
+                  setSelection(null, contextMenu.id);
+                } else {
+                  setSelection(contextMenu.id, null);
+                }
+                setContextMenu(null);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground transition hover:bg-accent"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>Buka Properti</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const { kind, id } = contextMenu;
+                setContextMenu(null);
+                if (kind === 'edge') {
+                  deleteEdge(id);
+                  showToast('Garis dihapus');
+                } else {
+                  void deleteNode(id);
+                  showToast('Node dihapus');
+                }
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{contextMenu.kind === 'edge' ? 'Hapus Garis' : 'Hapus Node'}</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

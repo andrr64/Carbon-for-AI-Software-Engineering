@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Lock,
+  Monitor,
   Plus,
   Shield,
   Sparkles,
@@ -26,16 +27,9 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from '../shared/envConfig';
+import { TECH_STACK_PRESETS, isStaticStack } from '../shared/stackMode';
 import type { DatabaseConfig, DatabaseEngine } from '../shared/types';
 import { useProjectStore } from '../store/useProjectStore';
-
-const TECH_STACK_PRESETS = [
-  'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
-  'React (Vite) + Express + PostgreSQL (Drizzle)',
-  'Laravel + Blade/Inertia + MySQL',
-  'FastAPI (Python) + React + SQLite/PostgreSQL',
-  'Kustom (tulis catatan di samping)',
-];
 
 export function SetupPrdTab() {
   const {
@@ -55,6 +49,7 @@ export function SetupPrdTab() {
   if (!project) return null;
 
   const { prd } = project;
+  const isStatic = isStaticStack(prd);
   const dbConfig = normalizeDatabaseConfig(prd.databaseConfig, prd.projectName);
   const envExamplePreview = buildEnvLines(dbConfig, 'example').join('\n');
 
@@ -216,7 +211,33 @@ export function SetupPrdTab() {
           </div>
 
           <div className="space-y-5 lg:col-span-5">
-            <Card className="flex flex-col">
+            {isStatic ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Monitor className="h-4 w-4 text-sky-500 dark:text-sky-400" />
+                    <span>Mode Static (HTML + CSS + JS)</span>
+                  </CardTitle>
+                  <CardDescription>
+                    Preset statis menonaktifkan Database (<code className="font-mono text-[11px]">.env</code>), Endpoint Server, dan Role secara otomatis.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2.5 text-xs text-muted-foreground">
+                  <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-sky-900 dark:text-sky-200">
+                    Kanvas otomatis disederhanakan menjadi <strong>1 layer Browser (Pages)</strong> agar fokus merancang halaman web statis, desain UI, dan prompt HTML/CSS/JS.
+                  </div>
+                  <p>
+                    File yang disinkronkan: <code className="font-mono text-[11px]">PRD.md</code>,{' '}
+                    <code className="font-mono text-[11px]">DESIGN_SYSTEM.md</code>,{' '}
+                    <code className="font-mono text-[11px]">ARCHITECTURE.md</code>,{' '}
+                    <code className="font-mono text-[11px]">GEMINI.md</code>, dan{' '}
+                    <code className="font-mono text-[11px]">AGENTS.md</code>.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                <Card className="flex flex-col">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <Shield className="h-4 w-4 text-muted-foreground" />
@@ -452,6 +473,8 @@ export function SetupPrdTab() {
                 </details>
               </CardContent>
             </Card>
+              </>
+            )}
           </div>
         </div>
       </div>

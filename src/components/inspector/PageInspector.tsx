@@ -17,7 +17,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { generateDesignPrompt } from '../../shared/prompts';
+import { generateDesignPrompt, generateStaticPagePrompt } from '../../shared/prompts';
+import { isStaticStack } from '../../shared/stackMode';
 import type { PageNodeData, VcmNode } from '../../shared/types';
 import { useProjectStore } from '../../store/useProjectStore';
 import { AccessControlEditor } from './AccessControlEditor';
@@ -120,7 +121,9 @@ export function PageInspector({ node }: PageInspectorProps) {
 
   if (!project) return null;
 
+  const isStatic = isStaticStack(project.prd);
   const designPromptText = generateDesignPrompt(project, node.id, promptMode);
+  const staticPagePromptText = isStatic ? generateStaticPagePrompt(project, node.id) : '';
 
   const handleFiles = async (files: FileList | null) => {
     if (!files) return;
@@ -138,6 +141,15 @@ export function PageInspector({ node }: PageInspectorProps) {
       promptMode === 'png'
         ? 'Perintah Desain (PNG) tersalin'
         : 'Perintah Desain (HTML) tersalin',
+    );
+  };
+
+  const handleCopyStaticPagePrompt = async () => {
+    await window.vcmApi.copyText(staticPagePromptText);
+    showToast(
+      project.prd.language === 'id'
+        ? 'Perintah bangun halaman (HTML+CSS+JS) tersalin'
+        : 'Static page build prompt (HTML+CSS+JS) copied',
     );
   };
 
@@ -177,16 +189,22 @@ export function PageInspector({ node }: PageInspectorProps) {
       <PropertySection
         level={2}
         tag="Pengaturan"
-        title="Hak Akses & Gambar Contoh"
-        description="Tentukan siapa yang boleh membuka halaman ini dan tempel gambar referensi tampilannya."
+        title={isStatic ? 'Gambar Contoh Tampilan' : 'Hak Akses & Gambar Contoh'}
+        description={
+          isStatic
+            ? 'Tempel atau unggah gambar referensi tampilan untuk halaman statis ini.'
+            : 'Tentukan siapa yang boleh membuka halaman ini dan tempel gambar referensi tampilannya.'
+        }
       >
-        <AccessControlEditor
-          value={node.data.access}
-          roles={project.prd.roles}
-          onChange={(access) => void updatePageData(node.id, { access })}
-        />
+        {!isStatic && (
+          <AccessControlEditor
+            value={node.data.access}
+            roles={project.prd.roles}
+            onChange={(access) => void updatePageData(node.id, { access })}
+          />
+        )}
 
-        <div className="space-y-2.5 border-t border-border pt-3">
+        <div className={cn('space-y-2.5', !isStatic && 'border-t border-border pt-3')}>
           <div className="flex items-center justify-between">
             <Label>Gambar Contoh Tampilan ({sortedImages.length})</Label>
             <Button
@@ -335,6 +353,17 @@ export function PageInspector({ node }: PageInspectorProps) {
           <Copy className="h-3.5 w-3.5" />
           <span>Salin Perintah Desain</span>
         </Button>
+
+        {isStatic && (
+          <Button
+            variant="secondary"
+            onClick={() => void handleCopyStaticPagePrompt()}
+            className="w-full"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            <span>Salin Perintah Bangun Halaman (HTML+CSS+JS)</span>
+          </Button>
+        )}
 
         <button
           type="button"

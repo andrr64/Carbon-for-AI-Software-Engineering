@@ -191,7 +191,9 @@ export function isValidCanvasConnection(
   }
 
   let kind: VcmEdgeKind | null = null;
-  if (sourceNode.type === 'page' && targetNode.type === 'endpoint') {
+  if (sourceNode.type === 'page' && targetNode.type === 'page') {
+    kind = 'page_to_page';
+  } else if (sourceNode.type === 'page' && targetNode.type === 'endpoint') {
     kind = 'page_to_endpoint';
   } else if (sourceNode.type === 'page' && targetNode.type === 'bounded_context') {
     kind = 'page_to_context';
@@ -203,7 +205,7 @@ export function isValidCanvasConnection(
     return {
       valid: false,
       reason:
-        'Hanya koneksi Page → Endpoint, Page → Bounded Context, dan Database ↔ Database yang diizinkan. Pemetaan Endpoint ke Database ditangani otomatis oleh AI lewat SCHEMA.md.',
+        'Hanya koneksi Page → Page, Page → Endpoint, Page → Bounded Context, dan Database ↔ Database yang diizinkan. Pemetaan Endpoint ke Database ditangani otomatis oleh AI lewat SCHEMA.md.',
     };
   }
 

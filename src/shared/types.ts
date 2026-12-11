@@ -178,9 +178,18 @@ export type VcmNode<T extends VcmNodeData = VcmNodeData> = T extends PageNodeDat
         : never;
 
 export type VcmEdgeKind =
+  | 'page_to_page'
   | 'page_to_endpoint'
   | 'page_to_context'
   | 'database_relation';
+
+export interface PageToPageEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'page_to_page';
+  label?: string;
+}
 
 export interface PageToEndpointEdge {
   id: string;
@@ -208,6 +217,7 @@ export interface DatabaseRelationEdge {
 }
 
 export type VcmEdge =
+  | PageToPageEdge
   | PageToEndpointEdge
   | PageToContextEdge
   | DatabaseRelationEdge;

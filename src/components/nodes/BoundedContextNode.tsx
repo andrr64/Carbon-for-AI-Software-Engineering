@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
 import { Box, Plus } from 'lucide-react';
 import {
@@ -27,7 +28,7 @@ export interface BoundedContextRenderData extends Record<string, unknown> {
   dropPreview?: BoundedContextDropPreview | null;
 }
 
-export function BoundedContextNode({ id, data, selected }: NodeProps) {
+export const BoundedContextNode = memo(function BoundedContextNode({ id, data, selected }: NodeProps) {
   const {
     nodeData,
     endpointCount = 0,
@@ -144,4 +145,4 @@ export function BoundedContextNode({ id, data, selected }: NodeProps) {
       )}
     </div>
   );
-}
+});
