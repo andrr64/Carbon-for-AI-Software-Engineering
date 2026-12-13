@@ -12,24 +12,24 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { UiDesignSystemCard } from '@/components/UiDesignSystemCard';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
 import {
   DATABASE_ENGINE_LABELS,
   DEFAULT_DB_PORTS,
   DEFAULT_DB_USERS,
   buildEnvLines,
   normalizeDatabaseConfig,
-} from '../shared/envConfig';
-import { TECH_STACK_PRESETS, isStaticStack } from '../shared/stackMode';
-import type { DatabaseConfig, DatabaseEngine } from '../shared/types';
-import { useProjectStore } from '../store/useProjectStore';
+} from '@/shared/envConfig';
+import { TECH_STACK_PRESETS, isStaticStack } from '@/shared/stackMode';
+import type { DatabaseConfig, DatabaseEngine } from '@/shared/types';
+import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/store/useProjectStore';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { UiDesignSystemCard } from '@/components/UiDesignSystemCard';
 
 export function SetupPrdTab() {
   const {

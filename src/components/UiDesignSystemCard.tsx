@@ -1,11 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Layers, Palette, Sparkles, Shapes } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { cn } from '@/lib/utils';
+import { Check, Copy, Layers, Palette, Shapes, Sparkles } from 'lucide-react';
 import {
   COLOR_PALETTE_PRESETS,
   COLOR_SCALE_LEVELS,
@@ -16,7 +10,7 @@ import {
   normalizeHexColor,
   normalizeUiDesignSystem,
   resolveDesignTokens,
-} from '../shared/designSystem';
+} from '@/shared/designSystem';
 import type {
   ColorScaleLevel,
   DesignTemplateId,
@@ -24,8 +18,14 @@ import type {
   IconStyleVariant,
   UiDesignSystemRule,
   VisualThemeMode,
-} from '../shared/types';
-import { useProjectStore } from '../store/useProjectStore';
+} from '@/shared/types';
+import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/store/useProjectStore';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 const THEME_MODES: Array<{ value: VisualThemeMode; label: string }> = [
   { value: 'light', label: 'Terang' },

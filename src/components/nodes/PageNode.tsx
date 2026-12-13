@@ -1,8 +1,8 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Globe, Image as ImageIcon, Lock, Monitor } from 'lucide-react';
-import type { PageNodeData, ProjectLanguage, ProjectRole } from '../../shared/types';
-import { formatAccessSummary } from '../../shared/validation';
+import type { PageNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
+import { formatAccessSummary } from '@/shared/validation';
 
 export interface PageNodeRenderData extends Record<string, unknown> {
   nodeData: PageNodeData;

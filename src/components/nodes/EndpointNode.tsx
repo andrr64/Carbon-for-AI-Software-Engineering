@@ -1,8 +1,8 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Globe, Lock, Server } from 'lucide-react';
-import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '../../shared/types';
-import { formatAccessSummary } from '../../shared/validation';
+import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
+import { formatAccessSummary } from '@/shared/validation';
 
 export interface EndpointNodeRenderData extends Record<string, unknown> {
   nodeData: EndpointNodeData;

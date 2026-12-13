@@ -7,9 +7,9 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  ViewportPortal,
   useReactFlow,
   useViewport,
-  ViewportPortal,
   type Connection,
   type Edge,
   type Node,
@@ -28,40 +28,40 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
-  generateDesignPrompt,
-  generateFeatureSlicePrompt,
-  generatePageNavigationPrompt,
-  generateStaticPagePrompt,
-} from '../shared/prompts';
-import {
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
   NODE_DEFAULT_WIDTH,
   computeDynamicContextSize,
   resolveEndpointDragTarget,
   snapToCanvasGrid,
-} from '../shared/canvasGrid';
+} from '@/shared/canvasGrid';
+import {
+  generateDesignPrompt,
+  generateFeatureSlicePrompt,
+  generatePageNavigationPrompt,
+  generateStaticPagePrompt,
+} from '@/shared/prompts';
+import { isStaticStack } from '@/shared/stackMode';
 import type {
   BoundedContextNodeData,
   EndpointNodeData,
   PageNodeData,
   VcmNodeType,
-} from '../shared/types';
+} from '@/shared/types';
 import {
   checkContextRoleMismatch,
   checkRoleMismatch,
   formatDbRelationSentence,
   resolveVerticalSlice,
-} from '../shared/validation';
-import { isStaticStack } from '../shared/stackMode';
+} from '@/shared/validation';
 import {
   clampPositionToLayer,
   computeZoneMetrics,
   useProjectStore,
   type ZoneKey,
   type ZoneMetric,
-} from '../store/useProjectStore';
-import { useThemeStore } from '../store/useThemeStore';
+} from '@/store/useProjectStore';
+import { useThemeStore } from '@/store/useThemeStore';
 import { SliceEdge } from './edges/SliceEdge';
 import { InspectorPanel } from './inspector/InspectorPanel';
 import { BoundedContextNode } from './nodes/BoundedContextNode';

@@ -7,17 +7,17 @@ import {
   Link2,
   Trash2,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   generateDesignPrompt,
   generatePageNavigationPrompt,
   generateStaticPagePrompt,
-} from '../../shared/prompts';
-import { isStaticStack } from '../../shared/stackMode';
-import type { PageToPageEdge } from '../../shared/types';
-import { useProjectStore } from '../../store/useProjectStore';
+} from '@/shared/prompts';
+import { isStaticStack } from '@/shared/stackMode';
+import type { PageToPageEdge } from '@/shared/types';
+import { useProjectStore } from '@/store/useProjectStore';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { PropertySection } from './PropertySection';
 
 interface PageLinkInspectorProps {

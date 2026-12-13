@@ -1,17 +1,17 @@
 import { Server, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
 import type {
   BoundedContextNodeData,
   CrudOperation,
   EndpointNodeData,
   VcmNode,
-} from '../../shared/types';
-import { useProjectStore } from '../../store/useProjectStore';
+} from '@/shared/types';
+import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/store/useProjectStore';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { AccessControlEditor } from './AccessControlEditor';
 import { PropertySection } from './PropertySection';
 

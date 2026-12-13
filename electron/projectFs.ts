@@ -26,6 +26,7 @@ const LEGACY_VCM_DIR = '.vcm';
 const PROJECT_FILE = 'project.json';
 const DESIGNS_DIR = path.join('docs', 'designs');
 const MAX_RECENT_PROJECTS = 12;
+const MAX_DESIGN_IMAGE_BYTES = 25 * 1024 * 1024;
 
 async function resolveExistingProjectJson(folderPath: string): Promise<string | null> {
   const carbonPath = path.join(folderPath, CARBON_DIR, PROJECT_FILE);
@@ -45,14 +46,26 @@ async function resolveMetadataDir(folderPath: string): Promise<string> {
 
 function assertSafeFilename(filename: string): void {
   if (
+    typeof filename !== 'string' ||
     !filename ||
+    filename.includes('\0') ||
     filename.includes('/') ||
     filename.includes('\\') ||
     filename.includes('..') ||
     !filename.toLowerCase().endsWith('.png')
   ) {
-    throw new Error(`Invalid design image filename: ${filename}`);
+    throw new Error(`Invalid design image filename: ${String(filename)}`);
   }
+}
+
+function resolveDesignImagePath(folderPath: string, filename: string): string {
+  assertSafeFilename(filename);
+  const designsDir = path.resolve(folderPath, DESIGNS_DIR);
+  const target = path.resolve(designsDir, filename);
+  if (!target.startsWith(`${designsDir}${path.sep}`)) {
+    throw new Error(`Invalid design image path: ${filename}`);
+  }
+  return target;
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -357,32 +370,36 @@ export async function saveDesignImage(
   filename: string,
   pngBase64: string,
 ): Promise<void> {
-  assertSafeFilename(filename);
-  const designsDir = path.join(folderPath, DESIGNS_DIR);
-  await fs.mkdir(designsDir, { recursive: true });
+  if (typeof pngBase64 !== 'string') {
+    throw new Error('Invalid image payload.');
+  }
+  const target = resolveDesignImagePath(folderPath, filename);
+  await fs.mkdir(path.dirname(target), { recursive: true });
   const stripped = pngBase64.replace(/^data:image\/\w+;base64,/, '');
   const buffer = Buffer.from(stripped, 'base64');
-  await fs.writeFile(path.join(designsDir, filename), buffer);
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_DESIGN_IMAGE_BYTES) {
+    throw new Error(`Invalid design image size: ${buffer.byteLength} bytes`);
+  }
+  await fs.writeFile(target, buffer);
 }
 
 export async function renameDesignImages(
   folderPath: string,
   pairs: RenameImagePair[],
 ): Promise<void> {
-  const designsDir = path.join(folderPath, DESIGNS_DIR);
+  const designsDir = path.resolve(folderPath, DESIGNS_DIR);
   await fs.mkdir(designsDir, { recursive: true });
 
   const staged: Array<{ tmpPath: string; finalPath: string }> = [];
 
   for (const pair of pairs) {
     if (pair.from === pair.to) continue;
-    assertSafeFilename(pair.from);
-    assertSafeFilename(pair.to);
-    const fromPath = path.join(designsDir, pair.from);
+    const fromPath = resolveDesignImagePath(folderPath, pair.from);
+    const finalPath = resolveDesignImagePath(folderPath, pair.to);
     if (await pathExists(fromPath)) {
       const tmpPath = path.join(designsDir, `__vcm_tmp_${randomUUID()}.png`);
       await fs.rename(fromPath, tmpPath);
-      staged.push({ tmpPath, finalPath: path.join(designsDir, pair.to) });
+      staged.push({ tmpPath, finalPath });
     }
   }
 
@@ -392,8 +409,7 @@ export async function renameDesignImages(
 }
 
 export async function deleteDesignImage(folderPath: string, filename: string): Promise<void> {
-  assertSafeFilename(filename);
-  const target = path.join(folderPath, DESIGNS_DIR, filename);
+  const target = resolveDesignImagePath(folderPath, filename);
   try {
     await fs.unlink(target);
   } catch (err) {
@@ -407,8 +423,7 @@ export async function readDesignImageDataUrl(
   folderPath: string,
   filename: string,
 ): Promise<string | null> {
-  assertSafeFilename(filename);
-  const target = path.join(folderPath, DESIGNS_DIR, filename);
+  const target = resolveDesignImagePath(folderPath, filename);
   try {
     const buffer = await fs.readFile(target);
     return `data:image/png;base64,${buffer.toString('base64')}`;

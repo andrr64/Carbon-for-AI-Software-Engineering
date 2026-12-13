@@ -10,9 +10,9 @@ import {
   ENDPOINT_WIDTH,
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
-} from '../../shared/canvasGrid';
-import type { BoundedContextNodeData } from '../../shared/types';
-import { useProjectStore } from '../../store/useProjectStore';
+} from '@/shared/canvasGrid';
+import type { BoundedContextNodeData } from '@/shared/types';
+import { useProjectStore } from '@/store/useProjectStore';
 
 export interface BoundedContextDropPreview {
   activeSlot: { col: number; row: number };

@@ -1,4 +1,4 @@
-import type { VcmApi } from './shared/types';
+import type { VcmApi } from '@/shared/types';
 
 declare global {
   interface Window {

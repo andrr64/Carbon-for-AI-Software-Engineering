@@ -223,4 +223,20 @@ describe('projectFs strict local sync & image lifecycle', () => {
       expect(reopened.project.prd.databaseConfig?.databaseName).toBe('kasir_prod');
     }
   });
+
+  it('rejects unsafe design image filenames, path traversals, empty payloads, and >25 MB payloads', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'image-security');
+    await fs.mkdir(projectDir);
+    const validPayload = Buffer.from('png-valid').toString('base64');
+
+    await expect(saveDesignImage(projectDir, 'bad\0name.png', validPayload)).rejects.toThrow();
+    await expect(saveDesignImage(projectDir, '../evil.png', validPayload)).rejects.toThrow();
+    await expect(saveDesignImage(projectDir, '..\\evil.png', validPayload)).rejects.toThrow();
+    await expect(saveDesignImage(projectDir, 'script.svg', validPayload)).rejects.toThrow();
+    await expect(saveDesignImage(projectDir, 'valid.png', '')).rejects.toThrow();
+
+    const oversized = Buffer.alloc(25 * 1024 * 1024 + 1, 1).toString('base64');
+    await expect(saveDesignImage(projectDir, 'too-big.png', oversized)).rejects.toThrow();
+  });
 });

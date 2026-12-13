@@ -1,11 +1,11 @@
 import { ArrowLeftRight, Link2, Trash2 } from 'lucide-react';
+import type { DatabaseRelationEdge, DbCardinality } from '@/shared/types';
+import { formatDbRelationSentence } from '@/shared/validation';
+import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { cn } from '@/lib/utils';
-import type { DatabaseRelationEdge, DbCardinality } from '../../shared/types';
-import { formatDbRelationSentence } from '../../shared/validation';
-import { useProjectStore } from '../../store/useProjectStore';
 import { PropertySection } from './PropertySection';
 
 interface DbRelationInspectorProps {

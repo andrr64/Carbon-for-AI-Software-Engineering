@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { CanvasWorkspace } from './components/CanvasWorkspace';
-import { SetupPrdTab } from './components/SetupPrdTab';
-import { TopBar } from './components/TopBar';
-import { WelcomeScreen } from './components/WelcomeScreen';
-import { useProjectStore } from './store/useProjectStore';
-import { useThemeStore } from './store/useThemeStore';
+import { useProjectStore } from '@/store/useProjectStore';
+import { useThemeStore } from '@/store/useThemeStore';
+import { CanvasWorkspace } from '@/components/CanvasWorkspace';
+import { SetupPrdTab } from '@/components/SetupPrdTab';
+import { TopBar } from '@/components/TopBar';
+import { WelcomeScreen } from '@/components/WelcomeScreen';
 
 export function App() {
   const { project, activeTab, toastMessage, loadRecentProjects } = useProjectStore();

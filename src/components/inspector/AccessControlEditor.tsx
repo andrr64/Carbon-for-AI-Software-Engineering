@@ -1,6 +1,6 @@
 import { Globe, Lock } from 'lucide-react';
+import type { AccessControl, ProjectRole } from '@/shared/types';
 import { cn } from '@/lib/utils';
-import type { AccessControl, ProjectRole } from '../../shared/types';
 
 interface AccessControlEditorProps {
   value: AccessControl;

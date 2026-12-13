@@ -1,5 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session } from 'electron';
 import path from 'node:path';
+import { BrowserWindow, app, clipboard, dialog, ipcMain, session } from 'electron';
 import type { RenameImagePair, VcmProject } from '../src/shared/types';
 import {
   deleteDesignImage,
@@ -98,6 +98,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle('vcm:sync-project', async (_event, folderPath: string, project: VcmProject) => {
     try {
       authorizedFolders.assertAuthorized(folderPath);
+      if (!project || typeof project !== 'object' || !project.prd || !Array.isArray(project.nodes)) {
+        throw new Error('Invalid project payload.');
+      }
       await syncProjectFiles(folderPath, project, getRecentStorePath());
       return { ok: true };
     } catch (err) {
@@ -129,6 +132,9 @@ function registerIpcHandlers(): void {
     async (_event, folderPath: string, pairs: RenameImagePair[]) => {
       try {
         authorizedFolders.assertAuthorized(folderPath);
+        if (!Array.isArray(pairs)) {
+          throw new Error('Invalid rename image pairs payload.');
+        }
         await renameDesignImages(folderPath, pairs);
         return { ok: true };
       } catch (err) {
@@ -171,11 +177,16 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('vcm:remove-recent-project', async (_event, folderPath: string) => {
+    if (typeof folderPath !== 'string') {
+      return loadRecentProjects(getRecentStorePath());
+    }
     return removeRecentProject(getRecentStorePath(), folderPath);
   });
 
   ipcMain.handle('vcm:copy-text', async (_event, text: string) => {
-    clipboard.writeText(text);
+    if (typeof text === 'string') {
+      clipboard.writeText(text);
+    }
   });
 }
 

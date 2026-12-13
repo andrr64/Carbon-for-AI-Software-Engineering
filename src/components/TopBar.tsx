@@ -7,14 +7,14 @@ import {
   Layers,
   Loader2,
 } from 'lucide-react';
-import { CarbonLogo } from '@/components/CarbonLogo';
-import { ThemeToggle } from '@/components/ThemeToggle';
+import { generateBootstrapPrompt } from '@/shared/prompts';
+import { isStaticStack } from '@/shared/stackMode';
+import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/store/useProjectStore';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-import { generateBootstrapPrompt } from '../shared/prompts';
-import { isStaticStack } from '../shared/stackMode';
-import { useProjectStore } from '../store/useProjectStore';
+import { CarbonLogo } from '@/components/CarbonLogo';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 export function TopBar() {
   const {

@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Database } from 'lucide-react';
-import type { ColumnType, DatabaseNodeData } from '../../shared/types';
+import type { ColumnType, DatabaseNodeData } from '@/shared/types';
 
 export interface DatabaseNodeRenderData extends Record<string, unknown> {
   nodeData: DatabaseNodeData;

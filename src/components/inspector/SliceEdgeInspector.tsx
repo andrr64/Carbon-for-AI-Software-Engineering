@@ -8,12 +8,12 @@ import {
   GitBranch,
   Trash2,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { generateFeatureSlicePrompt } from '@/shared/prompts';
+import type { SliceStatus } from '@/shared/types';
+import { resolveVerticalSlice } from '@/shared/validation';
 import { cn } from '@/lib/utils';
-import { generateFeatureSlicePrompt } from '../../shared/prompts';
-import type { SliceStatus } from '../../shared/types';
-import { resolveVerticalSlice } from '../../shared/validation';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStore } from '@/store/useProjectStore';
+import { Button } from '@/components/ui/button';
 import { PropertySection } from './PropertySection';
 
 interface SliceEdgeInspectorProps {

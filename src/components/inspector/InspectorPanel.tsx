@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
+import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { useProjectStore } from '../../store/useProjectStore';
 import { BoundedContextInspector } from './BoundedContextInspector';
 import { DatabaseInspector } from './DatabaseInspector';
 import { DbRelationInspector } from './DbRelationInspector';

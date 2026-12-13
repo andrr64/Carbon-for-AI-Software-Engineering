@@ -5,7 +5,7 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { AlertTriangle } from 'lucide-react';
-import type { SliceStatus } from '../../shared/types';
+import type { SliceStatus } from '@/shared/types';
 
 export interface SliceEdgeRenderData extends Record<string, unknown> {
   status: SliceStatus;

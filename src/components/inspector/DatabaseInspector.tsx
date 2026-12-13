@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Database, Plus, Trash2 } from 'lucide-react';
+import type { ColumnType, DatabaseColumn, DatabaseNodeData, VcmNode } from '@/shared/types';
+import { getRelatedDbRelations } from '@/shared/validation';
+import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import type { ColumnType, DatabaseColumn, DatabaseNodeData, VcmNode } from '../../shared/types';
-import { getRelatedDbRelations } from '../../shared/validation';
-import { useProjectStore } from '../../store/useProjectStore';
 import { PropertySection } from './PropertySection';
 
 interface DatabaseInspectorProps {

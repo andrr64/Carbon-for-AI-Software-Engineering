@@ -1,9 +1,9 @@
 import { AlertTriangle, FolderOpen, History, Trash2, X } from 'lucide-react';
-import { CarbonLogo } from '@/components/CarbonLogo';
-import { ThemeToggle } from '@/components/ThemeToggle';
+import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { useProjectStore } from '../store/useProjectStore';
+import { CarbonLogo } from '@/components/CarbonLogo';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 export function WelcomeScreen() {
   const {

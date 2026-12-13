@@ -1,4 +1,17 @@
 import { create } from 'zustand';
+import {
+  CTX_PAD_BOTTOM,
+  CTX_PAD_X,
+  ENDPOINT_HEIGHT,
+  ENDPOINT_WIDTH,
+  MIN_CONTEXT_HEIGHT,
+  MIN_CONTEXT_WIDTH,
+  NODE_DEFAULT_WIDTH,
+  findNextFreeContextSlot,
+  fitAllBoundedContextsToChildren,
+  getContextSlotPosition,
+  snapToCanvasGrid,
+} from '@/shared/canvasGrid';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
@@ -15,26 +28,13 @@ import type {
   VcmNodeType,
   VcmProject,
   ZoneWidths,
-} from '../shared/types';
-import {
-  CTX_PAD_BOTTOM,
-  CTX_PAD_X,
-  ENDPOINT_HEIGHT,
-  ENDPOINT_WIDTH,
-  MIN_CONTEXT_HEIGHT,
-  MIN_CONTEXT_WIDTH,
-  NODE_DEFAULT_WIDTH,
-  findNextFreeContextSlot,
-  fitAllBoundedContextsToChildren,
-  getContextSlotPosition,
-  snapToCanvasGrid,
-} from '../shared/canvasGrid';
+} from '@/shared/types';
 import {
   buildDesignFilename,
   createDefaultAccess,
   generateUniqueSlugCode,
   isValidCanvasConnection,
-} from '../shared/validation';
+} from '@/shared/validation';
 
 export type ZoneKey = keyof ZoneWidths;
 
