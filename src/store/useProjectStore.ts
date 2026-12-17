@@ -21,6 +21,8 @@ import type {
   PageDesignImage,
   PageNodeData,
   PageSection,
+  PageSectionGridColumns,
+  PageSectionGridItem,
   ProjectPrd,
   RecentProject,
   RenameImagePair,
@@ -316,6 +318,27 @@ interface ProjectStoreState {
   ) => void;
   reorderPageSection: (pageId: string, fromIndex: number, toIndex: number) => void;
   removePageSection: (pageId: string, sectionId: string) => void;
+
+  setPageSectionGrid: (
+    pageId: string,
+    sectionId: string,
+    columns: PageSectionGridColumns,
+  ) => void;
+  removePageSectionGrid: (pageId: string, sectionId: string) => void;
+  addPageSectionGridItem: (pageId: string, sectionId: string) => string | null;
+  updatePageSectionGridItem: (
+    pageId: string,
+    sectionId: string,
+    itemId: string,
+    partial: Partial<Pick<PageSectionGridItem, 'title' | 'content'>>,
+  ) => void;
+  reorderPageSectionGridItem: (
+    pageId: string,
+    sectionId: string,
+    fromIndex: number,
+    toIndex: number,
+  ) => void;
+  removePageSectionGridItem: (pageId: string, sectionId: string, itemId: string) => void;
 }
 
 export const useProjectStore = create<ProjectStoreState>((set, get) => {
@@ -1375,6 +1398,186 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             data: {
               ...n.data,
               sections: current.filter((sec) => sec.id !== sectionId),
+            },
+          };
+        }),
+      }));
+    },
+
+    setPageSectionGrid: (pageId, sectionId, columns) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId) return sec;
+                if (sec.grid) {
+                  return { ...sec, grid: { ...sec.grid, columns } };
+                }
+                const starterCount = columns === 1 ? 2 : columns;
+                const items: PageSectionGridItem[] = Array.from(
+                  { length: starterCount },
+                  () => ({
+                    id: makeId('gitem'),
+                    title: '',
+                    content: '',
+                  }),
+                );
+                return { ...sec, grid: { columns, items } };
+              }),
+            },
+          };
+        }),
+      }));
+    },
+
+    removePageSectionGrid: (pageId, sectionId) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId) return sec;
+                const { grid: _removed, ...rest } = sec;
+                return rest;
+              }),
+            },
+          };
+        }),
+      }));
+    },
+
+    addPageSectionGridItem: (pageId, sectionId) => {
+      const proj = get().project;
+      if (!proj) return null;
+      const page = proj.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+      );
+      if (!page) return null;
+      const section = getPageSections(page.data).find((s) => s.id === sectionId);
+      if (!section) return null;
+
+      const itemId = makeId('gitem');
+      const newItem: PageSectionGridItem = { id: itemId, title: '', content: '' };
+
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId) return sec;
+                const existingGrid = sec.grid ?? { columns: 2, items: [] };
+                return {
+                  ...sec,
+                  grid: {
+                    ...existingGrid,
+                    items: [...existingGrid.items, newItem],
+                  },
+                };
+              }),
+            },
+          };
+        }),
+      }));
+
+      return itemId;
+    },
+
+    updatePageSectionGridItem: (pageId, sectionId, itemId, partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId || !sec.grid) return sec;
+                return {
+                  ...sec,
+                  grid: {
+                    ...sec.grid,
+                    items: sec.grid.items.map((item) =>
+                      item.id === itemId ? { ...item, ...partial } : item,
+                    ),
+                  },
+                };
+              }),
+            },
+          };
+        }),
+      }));
+    },
+
+    reorderPageSectionGridItem: (pageId, sectionId, fromIndex, toIndex) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId || !sec.grid) return sec;
+                const items = [...sec.grid.items];
+                if (
+                  fromIndex < 0 ||
+                  toIndex < 0 ||
+                  fromIndex >= items.length ||
+                  toIndex >= items.length ||
+                  fromIndex === toIndex
+                ) {
+                  return sec;
+                }
+                const [moved] = items.splice(fromIndex, 1);
+                items.splice(toIndex, 0, moved);
+                return { ...sec, grid: { ...sec.grid, items } };
+              }),
+            },
+          };
+        }),
+      }));
+    },
+
+    removePageSectionGridItem: (pageId, sectionId, itemId) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) => {
+                if (sec.id !== sectionId || !sec.grid) return sec;
+                return {
+                  ...sec,
+                  grid: {
+                    ...sec.grid,
+                    items: sec.grid.items.filter((item) => item.id !== itemId),
+                  },
+                };
+              }),
             },
           };
         }),

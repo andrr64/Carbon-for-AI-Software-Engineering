@@ -36,10 +36,9 @@ import {
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
 import {
-  generateDesignPrompt,
+  generateBuildPagePrompt,
   generateFeatureSlicePrompt,
   generatePageNavigationPrompt,
-  generateStaticPagePrompt,
 } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
 import type {
@@ -824,10 +823,8 @@ function CanvasInner() {
     let promptText: string | undefined;
     let promptLabel: string | undefined;
     if (storeNode?.type === 'page') {
-      promptText = isStatic
-        ? generateStaticPagePrompt(project, node.id)
-        : generateDesignPrompt(project, node.id, 'png');
-      promptLabel = isStatic ? 'Salin Prompt Halaman' : 'Salin Prompt Desain';
+      promptText = generateBuildPagePrompt(project, node.id);
+      promptLabel = 'Salin Prompt Build Halaman';
     }
 
     setSelection(node.id, null);

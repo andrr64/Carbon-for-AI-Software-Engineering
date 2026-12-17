@@ -108,10 +108,24 @@ export interface PageDesignImage {
   order: number;
 }
 
+export type PageSectionGridColumns = 1 | 2 | 3 | 4;
+
+export interface PageSectionGridItem {
+  id: string;
+  title: string;
+  content: string;
+}
+
+export interface PageSectionGrid {
+  columns: PageSectionGridColumns;
+  items: PageSectionGridItem[];
+}
+
 export interface PageSection {
   id: string;
   title: string;
   content: string;
+  grid?: PageSectionGrid;
 }
 
 export interface PageNodeData {

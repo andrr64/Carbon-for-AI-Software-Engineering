@@ -13,11 +13,16 @@ import {
   PAGE_SECTION_PRESETS,
   hasLegacySectionHeadings,
 } from '@/shared/pageSections';
-import type { PageSection } from '@/shared/types';
+import type {
+  PageSection,
+  PageSectionGridColumns,
+  PageSectionGridItem,
+} from '@/shared/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { SectionGridEditor } from './SectionGridEditor';
 
 interface PageSectionEditorProps {
   pageId: string;
@@ -28,6 +33,16 @@ interface PageSectionEditorProps {
   onUpdate: (sectionId: string, partial: Partial<Pick<PageSection, 'title' | 'content'>>) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
   onRemove: (sectionId: string) => void;
+  onSetGrid: (sectionId: string, columns: PageSectionGridColumns) => void;
+  onRemoveGrid: (sectionId: string) => void;
+  onAddGridItem: (sectionId: string) => string | null;
+  onUpdateGridItem: (
+    sectionId: string,
+    itemId: string,
+    partial: Partial<Pick<PageSectionGridItem, 'title' | 'content'>>,
+  ) => void;
+  onReorderGridItem: (sectionId: string, fromIndex: number, toIndex: number) => void;
+  onRemoveGridItem: (sectionId: string, itemId: string) => void;
   onConvertLegacy?: () => void;
 }
 
@@ -47,6 +62,12 @@ export function PageSectionEditor({
   onUpdate,
   onReorder,
   onRemove,
+  onSetGrid,
+  onRemoveGrid,
+  onAddGridItem,
+  onUpdateGridItem,
+  onReorderGridItem,
+  onRemoveGridItem,
   onConvertLegacy,
 }: PageSectionEditorProps) {
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -263,12 +284,19 @@ export function PageSectionEditor({
                         <button
                           type="button"
                           onClick={() => toggleCollapse(sec.id)}
-                          className="block w-full cursor-pointer truncate px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
                         >
-                          {sec.content.trim() || 'Section kosong — klik untuk mengisi...'}
+                          <span className="min-w-0 truncate">
+                            {sec.content.trim() || 'Section kosong — klik untuk mengisi...'}
+                          </span>
+                          {sec.grid && sec.grid.items.length > 0 && (
+                            <span className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                              Grid {sec.grid.columns}K · {sec.grid.items.length}
+                            </span>
+                          )}
                         </button>
                       ) : (
-                        <div className="p-2">
+                        <div className="space-y-2 p-2">
                           <Textarea
                             ref={(el) => {
                               contentRefs.current[sec.id] = el;
@@ -281,6 +309,21 @@ export function PageSectionEditor({
                             }}
                             placeholder={placeholder}
                             className="min-h-[76px] resize-none overflow-hidden bg-background/60 text-xs"
+                          />
+
+                          <SectionGridEditor
+                            sectionId={sec.id}
+                            grid={sec.grid}
+                            onSetGrid={(cols) => onSetGrid(sec.id, cols)}
+                            onRemoveGrid={() => onRemoveGrid(sec.id)}
+                            onAddItem={() => onAddGridItem(sec.id)}
+                            onUpdateItem={(itemId, partial) =>
+                              onUpdateGridItem(sec.id, itemId, partial)
+                            }
+                            onReorderItem={(fromIdx, toIdx) =>
+                              onReorderGridItem(sec.id, fromIdx, toIdx)
+                            }
+                            onRemoveItem={(itemId) => onRemoveGridItem(sec.id, itemId)}
                           />
                         </div>
                       )}

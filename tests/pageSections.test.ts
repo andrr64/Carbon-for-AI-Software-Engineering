@@ -210,4 +210,63 @@ describe('pageSections helpers and integration', () => {
     expect(navPromptEn).toContain('SECTION 1 (Hero):');
     expect(navPromptEn).toContain('1. SECTION 1 (Pricing): Tabel paket Pro dan Enterprise');
   });
+
+  it('formats section grid layouts and items cleanly in markdown and AI prompts', () => {
+    const gridData = makePageData({
+      sections: [
+        {
+          id: 'gsec1',
+          title: 'Keunggulan',
+          content: '',
+          grid: {
+            columns: 3,
+            items: [
+              { id: 'gi1', title: 'Cepat', content: 'Proses kurang dari 1 detik' },
+              { id: 'gi2', title: '', content: 'Aman dengan enkripsi\nBackup otomatis' },
+              { id: 'gi3', title: 'Gratis', content: '' },
+            ],
+          },
+        },
+      ],
+    });
+
+    const mdId = formatPageSectionsMarkdown(gridData, 'id');
+    expect(mdId).toEqual([
+      '- **Struktur Section Halaman (atas ke bawah):**',
+      '  1. **Section 1 — Keunggulan:**',
+      '     - **Layout Grid (3 kolom):**',
+      '       - **Item 1 (Cepat):** Proses kurang dari 1 detik',
+      '       - **Item 2:**',
+      '         Aman dengan enkripsi',
+      '         Backup otomatis',
+      '       - **Item 3 (Gratis):** -',
+    ]);
+
+    const mdEn = formatPageSectionsMarkdown(gridData, 'en', '  ');
+    expect(mdEn[1]).toBe('    1. **Section 1 — Keunggulan:**');
+    expect(mdEn[2]).toBe('       - **Grid Layout (3 columns):**');
+
+    const promptId = formatPageSectionsPromptBlock(gridData, 'id');
+    expect(promptId).toEqual([
+      'Struktur Visual Section Halaman (urut dari atas ke bawah):',
+      '  1. SECTION 1 (Keunggulan):',
+      '     - Layout Grid (3 kolom):',
+      '       - Grid 1 (Cepat): Proses kurang dari 1 detik',
+      '       - Grid 2:',
+      '         Aman dengan enkripsi',
+      '         Backup otomatis',
+      '       - Grid 3 (Gratis): -',
+    ]);
+
+    const project = makeSectionedProject('id', true);
+    const page1 = project.nodes[0];
+    if (page1.type === 'page') {
+      page1.data = gridData;
+    }
+    const files = generateAllProjectFiles(project);
+    expect(files['PRD.md']).toContain('Layout Grid (3 kolom)');
+    expect(files['ARCHITECTURE.md']).toContain('Item 1 (Cepat)');
+    expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Layout Grid (3 kolom):');
+    expect(generateStaticPagePrompt(project, 'p1')).toContain('Grid 1 (Cepat): Proses kurang dari 1 detik');
+  });
 });

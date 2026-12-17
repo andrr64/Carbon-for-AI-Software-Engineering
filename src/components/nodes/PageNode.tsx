@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Globe, Image as ImageIcon, Layers, Lock, Monitor, Plus } from 'lucide-react';
+import { Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Monitor, Plus } from 'lucide-react';
 import { getPageSections } from '@/shared/pageSections';
 import type { PageNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
 import { formatAccessSummary } from '@/shared/validation';
@@ -69,15 +69,27 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
         <div className="mt-2 space-y-1">
           {previewSections.map((sec, idx) => {
             const label = sec.title.trim() || sec.content.trim() || `Section ${idx + 1}`;
+            const gridCount = sec.grid?.items.length ?? 0;
             return (
               <div
                 key={sec.id}
-                className="flex items-center gap-1.5 rounded-md border border-sky-500/20 bg-sky-500/[0.06] px-2 py-1 text-[10px]"
+                className="flex items-center justify-between gap-1.5 rounded-md border border-sky-500/20 bg-sky-500/[0.06] px-2 py-1 text-[10px]"
               >
-                <span className="shrink-0 font-mono font-bold text-sky-700 dark:text-sky-300">
-                  S{idx + 1}
-                </span>
-                <span className="min-w-0 truncate text-foreground/85">{label}</span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 font-mono font-bold text-sky-700 dark:text-sky-300">
+                    S{idx + 1}
+                  </span>
+                  <span className="min-w-0 truncate text-foreground/85">{label}</span>
+                </div>
+                {sec.grid && gridCount > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-500/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-sky-300"
+                    title={`Grid ${sec.grid.columns} kolom · ${gridCount} item`}
+                  >
+                    <LayoutGrid className="h-2.5 w-2.5" />
+                    {sec.grid.columns}×{gridCount}
+                  </span>
+                )}
               </div>
             );
           })}

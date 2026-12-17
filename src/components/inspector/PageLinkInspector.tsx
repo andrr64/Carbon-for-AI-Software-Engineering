@@ -8,11 +8,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  generateDesignPrompt,
+  generateBuildPagePrompt,
   generatePageNavigationPrompt,
-  generateStaticPagePrompt,
 } from '@/shared/prompts';
-import { isStaticStack } from '@/shared/stackMode';
 import type { PageToPageEdge } from '@/shared/types';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
@@ -34,7 +32,6 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
   const targetNode = project.nodes.find((n) => n.id === edge.target);
   const srcName = sourceNode?.data.name ?? 'Halaman Asal';
   const tgtName = targetNode?.data.name ?? 'Halaman Tujuan';
-  const isStatic = isStaticStack(project.prd);
   const navPromptText = generatePageNavigationPrompt(project, edge.id);
 
   const handleCopyNavPrompt = async () => {
@@ -47,11 +44,9 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
   };
 
   const handleCopySinglePagePrompt = async (pageId: string, pageName: string) => {
-    const prompt = isStatic
-      ? generateStaticPagePrompt(project, pageId)
-      : generateDesignPrompt(project, pageId, 'png');
+    const prompt = generateBuildPagePrompt(project, pageId);
     await window.vcmApi.copyText(prompt);
-    showToast(`Prompt "${pageName}" tersalin`);
+    showToast(`Prompt Build "${pageName}" tersalin`);
   };
 
   const steps: PropertyStepItem[] = [

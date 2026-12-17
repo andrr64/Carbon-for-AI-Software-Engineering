@@ -22,6 +22,9 @@ import type {
   PageDesignImage,
   PageNodeData,
   PageSection,
+  PageSectionGrid,
+  PageSectionGridColumns,
+  PageSectionGridItem,
   ProjectRole,
   RecentProject,
   RenameImagePair,
@@ -168,6 +171,28 @@ const VALID_COLUMN_TYPES = new Set<ColumnType>([
 ]);
 const VALID_SLICE_STATUS = new Set<SliceStatus>(['todo', 'in_progress', 'done']);
 const VALID_CARDINALITY = new Set<DbCardinality>(['one_to_one', 'one_to_many', 'many_to_many']);
+const VALID_GRID_COLUMNS = new Set<PageSectionGridColumns>([1, 2, 3, 4]);
+
+function sanitizeSectionGrid(raw: unknown): PageSectionGrid | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const columns: PageSectionGridColumns =
+    typeof raw.columns === 'number' && VALID_GRID_COLUMNS.has(raw.columns as PageSectionGridColumns)
+      ? (raw.columns as PageSectionGridColumns)
+      : 2;
+  const items: PageSectionGridItem[] = Array.isArray(raw.items)
+    ? raw.items
+        .filter(
+          (item): item is Record<string, unknown> =>
+            isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0,
+        )
+        .map((item) => ({
+          id: item.id as string,
+          title: asString(item.title),
+          content: asString(item.content),
+        }))
+    : [];
+  return { columns, items };
+}
 
 export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
   if (!isPlainObject(raw)) return null;
@@ -244,11 +269,15 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
               (sec): sec is Record<string, unknown> =>
                 isPlainObject(sec) && typeof sec.id === 'string' && sec.id.length > 0,
             )
-            .map((sec) => ({
-              id: sec.id as string,
-              title: asString(sec.title),
-              content: asString(sec.content),
-            }))
+            .map((sec) => {
+              const grid = sanitizeSectionGrid(sec.grid);
+              return {
+                id: sec.id as string,
+                title: asString(sec.title),
+                content: asString(sec.content),
+                ...(grid ? { grid } : {}),
+              };
+            })
         : undefined;
 
       nodes.push({

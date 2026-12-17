@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   generateBootstrapPrompt,
+  generateBuildPagePrompt,
   generateDesignPrompt,
   generateFeatureSlicePrompt,
 } from '../src/shared/prompts';
+import { STATIC_STACK_PRESET } from '../src/shared/stackMode';
 import type { VcmProject } from '../src/shared/types';
 
 function createPromptProject(): VcmProject {
@@ -175,5 +177,52 @@ describe('prompt generators', () => {
     expect(prompt).toContain('Bounded Context "Laporan"');
     expect(prompt).toContain('Rancang dan implementasikan sendiri seluruh endpoint/CRUD');
     expect(prompt).toContain('Otomatis oleh AI dari SCHEMA.md');
+  });
+
+  it('generates Build Page prompts for full-stack (with sections, grids, access, and server connections) and static stacks', () => {
+    const project = createPromptProject();
+    const p1 = project.nodes.find((n) => n.id === 'p1');
+    if (p1?.type === 'page') {
+      p1.data.sections = [
+        {
+          id: 'sec1',
+          title: 'Katalog',
+          content: 'Daftar barang cepat',
+          grid: {
+            columns: 2,
+            items: [{ id: 'gi1', title: 'Produk', content: 'Kartu harga' }],
+          },
+        },
+      ];
+    }
+    project.edges.push({
+      id: 'nav1',
+      source: 'p1',
+      target: 'p_static',
+      kind: 'page_to_page',
+      label: 'Info Toko',
+    });
+
+    const fullId = generateBuildPagePrompt(project, 'p1');
+    expect(fullId).toContain('Bangun halaman "Halaman Kasir"');
+    expect(fullId).toContain('SCHEMA.md');
+    expect(fullId).toContain('Private (Kasir)');
+    expect(fullId).toContain('SECTION 1 (Katalog)');
+    expect(fullId).toContain('Layout Grid (2 kolom)');
+    expect(fullId).toContain('docs/designs/halaman-kasir-482-01.png');
+    expect(fullId).toContain('Endpoint "Buat Transaksi"');
+    expect(fullId).toContain('Bounded Context "Laporan"');
+    expect(fullId).toContain('Menuju halaman "Tentang Kami" (Info Toko)');
+
+    project.prd.language = 'en';
+    const fullEn = generateBuildPagePrompt(project, 'p1');
+    expect(fullEn).toContain('Build the "Halaman Kasir" page');
+    expect(fullEn).toContain('Connected Server Capabilities:');
+    expect(fullEn).toContain('Grid Layout (2 columns):');
+
+    project.prd.techStackPreset = STATIC_STACK_PRESET;
+    const staticEn = generateBuildPagePrompt(project, 'p1');
+    expect(staticEn).toContain('Build the static page "Halaman Kasir" using HTML + CSS + JS');
+    expect(staticEn).not.toContain('SCHEMA.md');
   });
 });

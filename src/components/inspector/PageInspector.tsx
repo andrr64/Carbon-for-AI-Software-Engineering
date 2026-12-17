@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ClipboardPaste,
   Copy,
+  Hammer,
   Maximize2,
   Monitor,
   Trash2,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { getPageSections, parseLegacySectionsText } from '@/shared/pageSections';
-import { generateDesignPrompt, generateStaticPagePrompt } from '@/shared/prompts';
+import { generateBuildPagePrompt, generateDesignPrompt } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
 import type { PageNodeData, PageSection, VcmNode } from '@/shared/types';
 import { cn } from '@/lib/utils';
@@ -64,12 +65,19 @@ export function PageInspector({ node }: PageInspectorProps) {
     updatePageSection,
     reorderPageSection,
     removePageSection,
+    setPageSectionGrid,
+    removePageSectionGrid,
+    addPageSectionGridItem,
+    updatePageSectionGridItem,
+    reorderPageSectionGridItem,
+    removePageSectionGridItem,
     showToast,
   } = useProjectStore();
 
   const [promptMode, setPromptMode] = useState<'png' | 'html'>('png');
   const [activeStep, setActiveStep] = useState(0);
-  const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [showBuildPromptPreview, setShowBuildPromptPreview] = useState(false);
+  const [showDesignPromptPreview, setShowDesignPromptPreview] = useState(false);
   const [showGeneralNotes, setShowGeneralNotes] = useState(() =>
     Boolean(node.data.description.trim()),
   );
@@ -139,8 +147,8 @@ export function PageInspector({ node }: PageInspectorProps) {
   if (!project) return null;
 
   const isStatic = isStaticStack(project.prd);
+  const buildPagePromptText = generateBuildPagePrompt(project, node.id);
   const designPromptText = generateDesignPrompt(project, node.id, promptMode);
-  const staticPagePromptText = isStatic ? generateStaticPagePrompt(project, node.id) : '';
 
   const handleFiles = async (files: FileList | null) => {
     if (!files) return;
@@ -152,21 +160,21 @@ export function PageInspector({ node }: PageInspectorProps) {
     showToast('Gambar desain ditambahkan');
   };
 
+  const handleCopyBuildPagePrompt = async () => {
+    await window.vcmApi.copyText(buildPagePromptText);
+    showToast(
+      project.prd.language === 'id'
+        ? 'Prompt Build Halaman tersalin'
+        : 'Build Page prompt copied',
+    );
+  };
+
   const handleCopyDesignPrompt = async () => {
     await window.vcmApi.copyText(designPromptText);
     showToast(
       promptMode === 'png'
         ? 'Perintah Desain (PNG) tersalin'
         : 'Perintah Desain (HTML) tersalin',
-    );
-  };
-
-  const handleCopyStaticPagePrompt = async () => {
-    await window.vcmApi.copyText(staticPagePromptText);
-    showToast(
-      project.prd.language === 'id'
-        ? 'Perintah bangun halaman (HTML+CSS+JS) tersalin'
-        : 'Static page build prompt (HTML+CSS+JS) copied',
     );
   };
 
@@ -215,6 +223,18 @@ export function PageInspector({ node }: PageInspectorProps) {
             onUpdate={(sectionId, partial) => updatePageSection(node.id, sectionId, partial)}
             onReorder={(fromIdx, toIdx) => reorderPageSection(node.id, fromIdx, toIdx)}
             onRemove={(sectionId) => removePageSection(node.id, sectionId)}
+            onSetGrid={(sectionId, cols) => setPageSectionGrid(node.id, sectionId, cols)}
+            onRemoveGrid={(sectionId) => removePageSectionGrid(node.id, sectionId)}
+            onAddGridItem={(sectionId) => addPageSectionGridItem(node.id, sectionId)}
+            onUpdateGridItem={(sectionId, itemId, partial) =>
+              updatePageSectionGridItem(node.id, sectionId, itemId, partial)
+            }
+            onReorderGridItem={(sectionId, fromIdx, toIdx) =>
+              reorderPageSectionGridItem(node.id, sectionId, fromIdx, toIdx)
+            }
+            onRemoveGridItem={(sectionId, itemId) =>
+              removePageSectionGridItem(node.id, sectionId, itemId)
+            }
             onConvertLegacy={handleConvertLegacySections}
           />
 
@@ -383,70 +403,92 @@ export function PageInspector({ node }: PageInspectorProps) {
       id: 'ai-actions',
       shortTitle: 'Aksi AI',
       tag: 'Aksi AI',
-      title: 'Minta AI Buatkan Desain',
-      description: 'Salin perintah ini lalu tempel ke Gemini / ChatGPT jika Anda belum punya gambar desain.',
+      title: 'Aksi AI Halaman',
+      description:
+        'Salin prompt untuk membangun halaman ini bersama AI Coding Agent, atau minta AI buatkan desain.',
       content: (
         <>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">Bentuk Hasil AI:</span>
-            <div className="flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setPromptMode('png')}
-                className={cn(
-                  'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
-                  promptMode === 'png' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                Gambar PNG
-              </button>
-              <button
-                type="button"
-                onClick={() => setPromptMode('html')}
-                className={cn(
-                  'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
-                  promptMode === 'html' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                Preview HTML
-              </button>
-            </div>
+          <div className="space-y-2.5">
+            <Button onClick={() => void handleCopyBuildPagePrompt()} className="w-full">
+              <Hammer className="h-3.5 w-3.5" />
+              <span>{isStatic ? 'Build Halaman (HTML+CSS+JS)' : 'Build Halaman'}</span>
+            </Button>
+
+            <button
+              type="button"
+              onClick={() => setShowBuildPromptPreview((v) => !v)}
+              className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {showBuildPromptPreview ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              <span>Lihat isi prompt Build Halaman</span>
+            </button>
+
+            {showBuildPromptPreview && (
+              <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
+                {buildPagePromptText}
+              </pre>
+            )}
           </div>
 
-          <Button onClick={() => void handleCopyDesignPrompt()} className="w-full">
-            <Copy className="h-3.5 w-3.5" />
-            <span>Salin Perintah Desain</span>
-          </Button>
+          <div className="space-y-2.5 border-t border-border pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">Minta AI Buatkan Desain:</span>
+              <div className="flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setPromptMode('png')}
+                  className={cn(
+                    'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
+                    promptMode === 'png' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
+                  )}
+                >
+                  Gambar PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPromptMode('html')}
+                  className={cn(
+                    'cursor-pointer rounded-md px-2.5 py-1 font-medium transition',
+                    promptMode === 'html' ? 'bg-secondary text-foreground' : 'text-muted-foreground',
+                  )}
+                >
+                  Preview HTML
+                </button>
+              </div>
+            </div>
 
-          {isStatic && (
             <Button
               variant="secondary"
-              onClick={() => void handleCopyStaticPagePrompt()}
+              onClick={() => void handleCopyDesignPrompt()}
               className="w-full"
             >
               <Copy className="h-3.5 w-3.5" />
-              <span>Salin Perintah Bangun Halaman (HTML+CSS+JS)</span>
+              <span>Salin Perintah Desain</span>
             </Button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setShowPromptPreview((v) => !v)}
-            className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {showPromptPreview ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
+            <button
+              type="button"
+              onClick={() => setShowDesignPromptPreview((v) => !v)}
+              className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {showDesignPromptPreview ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              <span>Lihat isi perintah desain</span>
+            </button>
+
+            {showDesignPromptPreview && (
+              <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
+                {designPromptText}
+              </pre>
             )}
-            <span>Lihat isi perintah lengkap</span>
-          </button>
-
-          {showPromptPreview && (
-            <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
-              {designPromptText}
-            </pre>
-          )}
+          </div>
         </>
       ),
     },

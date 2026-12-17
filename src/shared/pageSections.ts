@@ -1,4 +1,11 @@
-import type { PageNodeData, PageSection, ProjectLanguage } from './types';
+import type {
+  PageNodeData,
+  PageSection,
+  PageSectionGridColumns,
+  ProjectLanguage,
+} from './types';
+
+export const PAGE_SECTION_GRID_COLUMNS: readonly PageSectionGridColumns[] = [1, 2, 3, 4];
 
 export interface PageSectionPreset {
   label: string;
@@ -118,9 +125,14 @@ export function formatPageSectionsMarkdown(
     const title = sec.title.trim();
     const label = title ? `Section ${num} — ${title}` : `Section ${num}`;
     const contentLines = splitNonEmptyLines(sec.content);
+    const gridItems = sec.grid?.items ?? [];
 
     if (contentLines.length === 0) {
-      lines.push(`${indent}  ${num}. **${label}:** -`);
+      lines.push(
+        gridItems.length > 0
+          ? `${indent}  ${num}. **${label}:**`
+          : `${indent}  ${num}. **${label}:** -`,
+      );
     } else if (contentLines.length === 1) {
       lines.push(`${indent}  ${num}. **${label}:** ${contentLines[0]}`);
     } else {
@@ -128,6 +140,30 @@ export function formatPageSectionsMarkdown(
       for (const contentLine of contentLines) {
         lines.push(`${indent}     ${contentLine}`);
       }
+    }
+
+    if (sec.grid && gridItems.length > 0) {
+      lines.push(
+        language === 'id'
+          ? `${indent}     - **Layout Grid (${sec.grid.columns} kolom):**`
+          : `${indent}     - **Grid Layout (${sec.grid.columns} columns):**`,
+      );
+      gridItems.forEach((item, itemIdx) => {
+        const itemNum = itemIdx + 1;
+        const itemTitle = item.title.trim();
+        const itemLabel = itemTitle ? `Item ${itemNum} (${itemTitle})` : `Item ${itemNum}`;
+        const itemLines = splitNonEmptyLines(item.content);
+        if (itemLines.length === 0) {
+          lines.push(`${indent}       - **${itemLabel}:** -`);
+        } else if (itemLines.length === 1) {
+          lines.push(`${indent}       - **${itemLabel}:** ${itemLines[0]}`);
+        } else {
+          lines.push(`${indent}       - **${itemLabel}:**`);
+          for (const itemLine of itemLines) {
+            lines.push(`${indent}         ${itemLine}`);
+          }
+        }
+      });
     }
   });
 
@@ -158,9 +194,14 @@ export function formatPageSectionsPromptBlock(
     const title = sec.title.trim();
     const label = title ? `SECTION ${num} (${title})` : `SECTION ${num}`;
     const contentLines = splitNonEmptyLines(sec.content);
+    const gridItems = sec.grid?.items ?? [];
 
     if (contentLines.length === 0) {
-      lines.push(`${indent}  ${num}. ${label}: -`);
+      lines.push(
+        gridItems.length > 0
+          ? `${indent}  ${num}. ${label}:`
+          : `${indent}  ${num}. ${label}: -`,
+      );
     } else if (contentLines.length === 1) {
       lines.push(`${indent}  ${num}. ${label}: ${contentLines[0]}`);
     } else {
@@ -168,6 +209,30 @@ export function formatPageSectionsPromptBlock(
       for (const contentLine of contentLines) {
         lines.push(`${indent}     ${contentLine}`);
       }
+    }
+
+    if (sec.grid && gridItems.length > 0) {
+      lines.push(
+        language === 'id'
+          ? `${indent}     - Layout Grid (${sec.grid.columns} kolom):`
+          : `${indent}     - Grid Layout (${sec.grid.columns} columns):`,
+      );
+      gridItems.forEach((item, itemIdx) => {
+        const itemNum = itemIdx + 1;
+        const itemTitle = item.title.trim();
+        const itemLabel = itemTitle ? `Grid ${itemNum} (${itemTitle})` : `Grid ${itemNum}`;
+        const itemLines = splitNonEmptyLines(item.content);
+        if (itemLines.length === 0) {
+          lines.push(`${indent}       - ${itemLabel}: -`);
+        } else if (itemLines.length === 1) {
+          lines.push(`${indent}       - ${itemLabel}: ${itemLines[0]}`);
+        } else {
+          lines.push(`${indent}       - ${itemLabel}:`);
+          for (const itemLine of itemLines) {
+            lines.push(`${indent}         ${itemLine}`);
+          }
+        }
+      });
     }
   });
 

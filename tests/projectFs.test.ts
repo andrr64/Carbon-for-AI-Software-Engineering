@@ -285,7 +285,20 @@ describe('projectFs strict local sync & image lifecycle', () => {
               { id: 'bad1', filename: '../../outside.png', order: 1 },
               { id: 'good1', filename: 'home-100-01.png', order: 2 },
             ],
-            sections: [{ id: 'sec1', title: 'Hero', content: 'Safe' }],
+            sections: [
+              {
+                id: 'sec1',
+                title: 'Hero',
+                content: 'Safe',
+                grid: {
+                  columns: 99,
+                  items: [
+                    { id: 'gi1', title: 'Left', content: 'Video' },
+                    { id: '', title: 'Bad', content: 'Drop' },
+                  ],
+                },
+              },
+            ],
           },
         },
         {
@@ -321,7 +334,17 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(page?.type).toBe('page');
     if (page?.type === 'page') {
       expect(page.data.images.map((img) => img.filename)).toEqual(['home-100-01.png']);
-      expect(page.data.sections).toEqual([{ id: 'sec1', title: 'Hero', content: 'Safe' }]);
+      expect(page.data.sections).toEqual([
+        {
+          id: 'sec1',
+          title: 'Hero',
+          content: 'Safe',
+          grid: {
+            columns: 2,
+            items: [{ id: 'gi1', title: 'Left', content: 'Video' }],
+          },
+        },
+      ]);
     }
     const ctx = opened.project.nodes.find((n) => n.id === 'bc1');
     expect(ctx?.type).toBe('bounded_context');

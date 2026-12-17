@@ -754,3 +754,158 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     `2. The "${triggerLabel}" navigation from "${sourcePage.data.name}" to "${targetPage.data.name}" works cleanly with zero broken links or console errors.`,
   ].join('\n');
 }
+
+export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string): string {
+  if (isStaticStack(project.prd)) {
+    return generateStaticPagePrompt(project, pageNodeId);
+  }
+
+  const page = project.nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === pageNodeId && n.type === 'page',
+  );
+  if (!page) return '';
+
+  const lang = project.prd.language;
+  const pageAccess = formatAccessSummary(page.data.access, project.prd.roles, lang);
+  const sortedImages = [...page.data.images].sort((a, b) => a.order - b.order);
+  const pageSections = getPageSections(page.data);
+  const pageDesc = page.data.description.trim();
+  const techStack = [project.prd.techStackPreset.trim(), project.prd.techStackCustom.trim()]
+    .filter(Boolean)
+    .join(' — ');
+
+  const connectedEndpointIds = new Set(
+    project.edges
+      .filter((e) => e.kind === 'page_to_endpoint' && e.source === page.id)
+      .map((e) => e.target),
+  );
+  const connectedEndpoints = project.nodes.filter(
+    (n): n is VcmNode<EndpointNodeData> =>
+      n.type === 'endpoint' && connectedEndpointIds.has(n.id),
+  );
+
+  const connectedContextIds = new Set(
+    project.edges
+      .filter((e) => e.kind === 'page_to_context' && e.source === page.id)
+      .map((e) => e.target),
+  );
+  const connectedContexts = project.nodes.filter(
+    (n): n is VcmNode<BoundedContextNodeData> =>
+      n.type === 'bounded_context' && connectedContextIds.has(n.id),
+  );
+
+  const pageMap = new Map(
+    project.nodes
+      .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
+      .map((p) => [p.id, p]),
+  );
+  const outgoingLinks = project.edges
+    .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
+    .map((e) => ({
+      targetName: pageMap.get(e.target)?.data.name ?? '',
+      label: e.label?.trim() ?? '',
+    }))
+    .filter((item) => Boolean(item.targetName));
+
+  if (lang === 'id') {
+    const designRef =
+      sortedImages.length > 0
+        ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
+        : 'Belum ada file gambar desain (ikuti token & komponen di DESIGN_SYSTEM.md)';
+
+    const lines = [
+      `Bangun halaman "${page.data.name}" (${techStack || 'Tech Stack proyek'}).`,
+      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
+      '',
+      'Lingkup Pekerjaan:',
+      `- Halaman (Browser): "${page.data.name}" (Akses: ${pageAccess})`,
+      ...(pageDesc || pageSections.length === 0 ? [`  - Alur UI: ${pageDesc || '-'}`] : []),
+      ...formatPageSectionsPromptBlock(page.data, lang, '  '),
+      `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
+    ];
+
+    if (connectedEndpoints.length > 0 || connectedContexts.length > 0) {
+      lines.push('- Koneksi Server yang Digunakan Halaman Ini:');
+      for (const ep of connectedEndpoints) {
+        const crudText = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
+        lines.push(
+          `  - Endpoint "${ep.data.name}"${crudText}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`,
+        );
+      }
+      for (const ctx of connectedContexts) {
+        lines.push(
+          `  - Bounded Context "${ctx.data.name}"${ctx.data.description.trim() ? `: ${ctx.data.description.trim()}` : ''}`,
+        );
+      }
+    }
+
+    if (outgoingLinks.length > 0) {
+      lines.push('- Tautan Navigasi ke Halaman Lain:');
+      for (const link of outgoingLinks) {
+        lines.push(
+          `  - Menuju halaman "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+        );
+      }
+    }
+
+    lines.push(
+      '',
+      'Kriteria Selesai:',
+      '1. Tampilan, seluruh section & grid, serta token tema mengikuti DESIGN_SYSTEM.md secara ketat dan responsif di mobile maupun desktop.',
+      '2. Aturan hak akses halaman (Public/Private & Role) ditegakkan dengan benar.',
+      '3. Integrasi ke endpoint/domain terkait (atau state UI yang bersih) dan navigasi berjalan mulus tanpa error di console.',
+    );
+
+    return lines.join('\n');
+  }
+
+  const designRef =
+    sortedImages.length > 0
+      ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
+      : 'No design screenshots attached yet (follow the tokens & components in DESIGN_SYSTEM.md)';
+
+  const lines = [
+    `Build the "${page.data.name}" page (${techStack || 'project tech stack'}).`,
+    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
+    '',
+    'Scope of Work:',
+    `- Page (Browser): "${page.data.name}" (Access: ${pageAccess})`,
+    ...(pageDesc || pageSections.length === 0 ? [`  - UI Flow: ${pageDesc || '-'}`] : []),
+    ...formatPageSectionsPromptBlock(page.data, lang, '  '),
+    `  - Design References (ordered top-to-bottom): ${designRef}`,
+  ];
+
+  if (connectedEndpoints.length > 0 || connectedContexts.length > 0) {
+    lines.push('- Connected Server Capabilities:');
+    for (const ep of connectedEndpoints) {
+      const crudText = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
+      lines.push(
+        `  - Endpoint "${ep.data.name}"${crudText}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`,
+      );
+    }
+    for (const ctx of connectedContexts) {
+      lines.push(
+        `  - Bounded Context "${ctx.data.name}"${ctx.data.description.trim() ? `: ${ctx.data.description.trim()}` : ''}`,
+      );
+    }
+  }
+
+  if (outgoingLinks.length > 0) {
+    lines.push('- Navigation Links to Other Pages:');
+    for (const link of outgoingLinks) {
+      lines.push(
+        `  - Navigate to "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    'Definition of Done:',
+    '1. Layout, all sections & grids, and theme tokens strictly follow DESIGN_SYSTEM.md and adapt cleanly across mobile and desktop.',
+    '2. Page access control (Public/Private & Role guards) is properly enforced.',
+    '3. Connected API/domain integrations (or clean UI state) and page navigation links work smoothly with zero console errors.',
+  );
+
+  return lines.join('\n');
+}
