@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { AccessControlEditor } from './AccessControlEditor';
-import { PropertySection } from './PropertySection';
+import { PropertyStepDeck, type PropertyStepItem } from './PropertyStepDeck';
 
 interface EndpointInspectorProps {
   node: VcmNode<EndpointNodeData>;
@@ -68,128 +68,141 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     updateEndpointData(node.id, { crud: next });
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Server className="h-4 w-4 text-violet-500 dark:text-violet-400" />
-        <h2 className="text-sm font-semibold text-foreground">Proses Server (Endpoint)</h2>
-      </div>
-
-      <PropertySection
-        level={1}
-        tag="Wajib"
-        title="Identitas Proses"
-        description="Beri nama aksi yang dikerjakan di balik layar dan ceritakan alurnya."
-      >
-        <div>
-          <Label className="mb-1.5">Nama Aksi / Proses</Label>
-          <Input
-            value={node.data.name}
-            onChange={(e) => updateEndpointData(node.id, { name: e.target.value })}
-            placeholder="Contoh: Simpan Transaksi, Ambil Daftar Barang"
-          />
-        </div>
-
-        <div>
-          <Label className="mb-1.5">Alur & Aturan Proses</Label>
-          <Textarea
-            rows={3}
-            value={node.data.description}
-            onChange={(e) => updateEndpointData(node.id, { description: e.target.value })}
-            placeholder="Jelaskan apa yang dikerjakan sistem saat aksi ini dijalankan..."
-          />
-        </div>
-      </PropertySection>
-
-      <PropertySection
-        level={2}
-        tag="Pengaturan"
-        title="Jenis Tugas, Kelompok, & Akses"
-        description="Pilih jenis operasi datanya dan siapa saja yang diizinkan menjalankan aksi ini."
-      >
-        <div className="space-y-2">
-          <Label>Apa yang dilakukan terhadap data?</Label>
-          <div className="grid grid-cols-2 gap-2">
-            {CRUD_OPTIONS.map((opt) => {
-              const active = node.data.crud.includes(opt.value);
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => toggleCrud(opt.value)}
-                  className={cn(
-                    'flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-2 text-left transition',
-                    active
-                      ? opt.activeClass
-                      : 'border-border bg-card text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <span className="text-xs font-semibold">{opt.label}</span>
-                  <span className="text-[11px] opacity-85">{opt.meaning}</span>
-                </button>
-              );
-            })}
+  const steps: PropertyStepItem[] = [
+    {
+      id: 'identity',
+      shortTitle: 'Identitas',
+      tag: 'Wajib',
+      title: 'Identitas Proses',
+      description: 'Beri nama aksi yang dikerjakan di balik layar dan ceritakan alurnya.',
+      content: (
+        <>
+          <div>
+            <Label className="mb-1.5">Nama Aksi / Proses</Label>
+            <Input
+              value={node.data.name}
+              onChange={(e) => updateEndpointData(node.id, { name: e.target.value })}
+              placeholder="Contoh: Simpan Transaksi, Ambil Daftar Barang"
+            />
           </div>
-        </div>
 
-        <div>
-          <Label className="mb-1.5">Masuk ke Kelompok Domain (Bounded Context)</Label>
-          <Select
-            value={node.data.boundedContextId ?? ''}
-            onChange={(e) =>
-              updateEndpointData(node.id, {
-                boundedContextId: e.target.value || null,
-              })
-            }
-          >
-            <option value="">Berdiri Sendiri (Standalone)</option>
-            {contexts.map((ctx) => (
-              <option key={ctx.id} value={ctx.id}>
-                {ctx.data.name}
-              </option>
-            ))}
-          </Select>
-        </div>
+          <div>
+            <Label className="mb-1.5">Alur & Aturan Proses</Label>
+            <Textarea
+              rows={5}
+              value={node.data.description}
+              onChange={(e) => updateEndpointData(node.id, { description: e.target.value })}
+              placeholder="Jelaskan apa yang dikerjakan sistem saat aksi ini dijalankan..."
+            />
+          </div>
+        </>
+      ),
+    },
+    {
+      id: 'settings',
+      shortTitle: 'Pengaturan',
+      tag: 'Pengaturan',
+      title: 'Jenis Tugas, Kelompok, & Akses',
+      description: 'Pilih jenis operasi datanya dan siapa saja yang diizinkan menjalankan aksi ini.',
+      content: (
+        <>
+          <div className="space-y-2">
+            <Label>Apa yang dilakukan terhadap data?</Label>
+            <div className="grid grid-cols-2 gap-2">
+              {CRUD_OPTIONS.map((opt) => {
+                const active = node.data.crud.includes(opt.value);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => toggleCrud(opt.value)}
+                    className={cn(
+                      'flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-2 text-left transition',
+                      active
+                        ? opt.activeClass
+                        : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span className="text-xs font-semibold">{opt.label}</span>
+                    <span className="text-[11px] opacity-85">{opt.meaning}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-        <AccessControlEditor
-          value={node.data.access}
-          roles={project.prd.roles}
-          onChange={(access) => updateEndpointData(node.id, { access })}
-        />
-      </PropertySection>
+          <div>
+            <Label className="mb-1.5">Masuk ke Kelompok Domain (Bounded Context)</Label>
+            <Select
+              value={node.data.boundedContextId ?? ''}
+              onChange={(e) =>
+                updateEndpointData(node.id, {
+                  boundedContextId: e.target.value || null,
+                })
+              }
+            >
+              <option value="">Berdiri Sendiri (Standalone)</option>
+              {contexts.map((ctx) => (
+                <option key={ctx.id} value={ctx.id}>
+                  {ctx.data.name}
+                </option>
+              ))}
+            </Select>
+          </div>
 
-      <PropertySection
-        level={3}
-        tag="Opsional"
-        title="Syarat & Hasil Diharapkan"
-        description="Isi hanya jika ada aturan khusus yang harus dicek sebelum proses berjalan."
-        collapsible
-        defaultOpen={Boolean(node.data.validationRules.trim() || node.data.expectedResult.trim())}
-      >
-        <div>
-          <Label className="mb-1.5">Syarat / Validasi</Label>
-          <Textarea
-            rows={2}
-            value={node.data.validationRules}
-            onChange={(e) => updateEndpointData(node.id, { validationRules: e.target.value })}
-            placeholder="Contoh: Stok barang harus cukup, jumlah beli minimal 1"
-            className="min-h-[56px]"
+          <AccessControlEditor
+            value={node.data.access}
+            roles={project.prd.roles}
+            onChange={(access) => updateEndpointData(node.id, { access })}
           />
-        </div>
+        </>
+      ),
+    },
+    {
+      id: 'rules',
+      shortTitle: 'Syarat',
+      tag: 'Opsional',
+      title: 'Syarat & Hasil Diharapkan',
+      description: 'Isi hanya jika ada aturan khusus yang harus dicek sebelum proses berjalan.',
+      content: (
+        <>
+          <div>
+            <Label className="mb-1.5">Syarat / Validasi</Label>
+            <Textarea
+              rows={3}
+              value={node.data.validationRules}
+              onChange={(e) => updateEndpointData(node.id, { validationRules: e.target.value })}
+              placeholder="Contoh: Stok barang harus cukup, jumlah beli minimal 1"
+              className="min-h-[72px]"
+            />
+          </div>
 
-        <div>
-          <Label className="mb-1.5">Hasil yang Diharapkan</Label>
-          <Textarea
-            rows={2}
-            value={node.data.expectedResult}
-            onChange={(e) => updateEndpointData(node.id, { expectedResult: e.target.value })}
-            placeholder="Contoh: Nomor nota muncul dan stok barang otomatis berkurang"
-            className="min-h-[56px]"
-          />
-        </div>
-      </PropertySection>
+          <div>
+            <Label className="mb-1.5">Hasil yang Diharapkan</Label>
+            <Textarea
+              rows={3}
+              value={node.data.expectedResult}
+              onChange={(e) => updateEndpointData(node.id, { expectedResult: e.target.value })}
+              placeholder="Contoh: Nomor nota muncul dan stok barang otomatis berkurang"
+              className="min-h-[72px]"
+            />
+          </div>
+        </>
+      ),
+    },
+  ];
 
-      <div className="border-t border-border pt-3">
+  return (
+    <PropertyStepDeck
+      resetKey={node.id}
+      header={
+        <div className="flex items-center gap-2">
+          <Server className="h-4 w-4 text-violet-500 dark:text-violet-400" />
+          <h2 className="text-sm font-semibold text-foreground">Proses Server (Endpoint)</h2>
+        </div>
+      }
+      steps={steps}
+      footer={
         <Button
           variant="outline"
           onClick={() => void deleteNode(node.id)}
@@ -198,7 +211,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
           <Trash2 className="h-3.5 w-3.5" />
           <span>Hapus Proses Server Ini</span>
         </Button>
-      </div>
-    </div>
+      }
+    />
   );
 }

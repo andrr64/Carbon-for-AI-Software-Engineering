@@ -14,6 +14,12 @@ import {
 } from '../electron/projectFs';
 import type { VcmProject } from '../src/shared/types';
 
+const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function makeMockPngBase64(body: string): string {
+  return Buffer.concat([PNG_HEADER, Buffer.from(body, 'utf-8')]).toString('base64');
+}
+
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
@@ -114,8 +120,8 @@ describe('projectFs strict local sync & image lifecycle', () => {
     const initRes = await openOrInitProject(projectDir);
     if (!initRes.ok) throw new Error('Failed init');
 
-    const samplePng1 = Buffer.from('png-one').toString('base64');
-    const samplePng2 = Buffer.from('png-two').toString('base64');
+    const samplePng1 = makeMockPngBase64('png-one');
+    const samplePng2 = makeMockPngBase64('png-two');
 
     await saveDesignImage(projectDir, 'kasir-482-01.png', samplePng1);
     await saveDesignImage(projectDir, 'kasir-482-02.png', samplePng2);
@@ -228,7 +234,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     const root = await makeTempDir();
     const projectDir = path.join(root, 'image-security');
     await fs.mkdir(projectDir);
-    const validPayload = Buffer.from('png-valid').toString('base64');
+    const validPayload = makeMockPngBase64('png-valid');
 
     await expect(saveDesignImage(projectDir, 'bad\0name.png', validPayload)).rejects.toThrow();
     await expect(saveDesignImage(projectDir, '../evil.png', validPayload)).rejects.toThrow();
@@ -236,7 +242,108 @@ describe('projectFs strict local sync & image lifecycle', () => {
     await expect(saveDesignImage(projectDir, 'script.svg', validPayload)).rejects.toThrow();
     await expect(saveDesignImage(projectDir, 'valid.png', '')).rejects.toThrow();
 
-    const oversized = Buffer.alloc(25 * 1024 * 1024 + 1, 1).toString('base64');
+    const fakePng = Buffer.from('<script>alert(1)</script>', 'utf-8').toString('base64');
+    await expect(saveDesignImage(projectDir, 'fake.png', fakePng)).rejects.toThrow(
+      'Invalid PNG image header.',
+    );
+
+    const oversized = Buffer.concat([PNG_HEADER, Buffer.alloc(25 * 1024 * 1024, 1)]).toString(
+      'base64',
+    );
     await expect(saveDesignImage(projectDir, 'too-big.png', oversized)).rejects.toThrow();
+  });
+
+  it('sanitizes malicious .carbon/project.json payloads and rejects symlink escapes', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'malicious-carbon-project');
+    await fs.mkdir(path.join(projectDir, '.carbon'), { recursive: true });
+
+    const craftedJson = JSON.stringify({
+      version: 1,
+      __proto__: { polluted: true },
+      prd: {
+        projectName: 'CraftedApp',
+        description: '',
+        language: 'en',
+        techStackPreset: '',
+        techStackCustom: '',
+        visualTheme: { primaryColor: 'not-a-color;alert(1)', style: 'Modern', notes: '' },
+        roles: [{ id: 'r1', name: 'Admin', description: '' }],
+      },
+      nodes: [
+        {
+          id: 'p1',
+          type: 'page',
+          position: { x: 10, y: 20 },
+          data: {
+            kind: 'page',
+            name: 'Home',
+            slugCode: '100',
+            description: '',
+            access: { visibility: 'public', allRoles: true, roleIds: [] },
+            images: [
+              { id: 'bad1', filename: '../../outside.png', order: 1 },
+              { id: 'good1', filename: 'home-100-01.png', order: 2 },
+            ],
+            sections: [{ id: 'sec1', title: 'Hero', content: 'Safe' }],
+          },
+        },
+        {
+          id: 'bc1',
+          type: 'bounded_context',
+          position: { x: 300, y: 20 },
+          data: {
+            kind: 'bounded_context',
+            name: 'Domain',
+            description: '',
+            color: 'red; background-image: url(https://evil.test)',
+          },
+        },
+        {
+          id: 'bad_node',
+          type: 'page',
+          position: { x: 'NaN', y: 0 },
+          data: { kind: 'page', name: 'Broken' },
+        },
+      ],
+      edges: [],
+    });
+
+    await fs.writeFile(path.join(projectDir, '.carbon', 'project.json'), craftedJson, 'utf-8');
+    const opened = await openOrInitProject(projectDir);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(opened.project.prd.visualTheme.primaryColor).toBe('#2563eb');
+    expect(opened.project.nodes).toHaveLength(2);
+    const page = opened.project.nodes.find((n) => n.id === 'p1');
+    expect(page?.type).toBe('page');
+    if (page?.type === 'page') {
+      expect(page.data.images.map((img) => img.filename)).toEqual(['home-100-01.png']);
+      expect(page.data.sections).toEqual([{ id: 'sec1', title: 'Hero', content: 'Safe' }]);
+    }
+    const ctx = opened.project.nodes.find((n) => n.id === 'bc1');
+    expect(ctx?.type).toBe('bounded_context');
+    if (ctx?.type === 'bounded_context') {
+      expect(ctx.data.color).toBe('#6366f1');
+    }
+
+    // Verify symlink escapes in docs/designs are rejected (when OS allows symlinks)
+    const outsideFile = path.join(root, 'secret-outside.png');
+    await fs.writeFile(outsideFile, Buffer.concat([PNG_HEADER, Buffer.from('secret')]));
+    const linkTarget = path.join(projectDir, 'docs', 'designs', 'linked-100-01.png');
+    let symlinkCreated = false;
+    try {
+      await fs.symlink(outsideFile, linkTarget);
+      symlinkCreated = true;
+    } catch {
+      // Windows without Developer Mode may return EPERM for symlink creation
+    }
+    if (symlinkCreated) {
+      await expect(readDesignImageDataUrl(projectDir, 'linked-100-01.png')).rejects.toThrow(
+        /Symlink/,
+      );
+    }
   });
 });

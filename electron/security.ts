@@ -27,6 +27,11 @@ export class AuthorizedFolderRegistry {
     }
   }
 
+  revoke(folderPath: string): void {
+    if (!folderPath || typeof folderPath !== 'string') return;
+    this.allowed.delete(normalizeFolderKey(folderPath, this.platform));
+  }
+
   isAuthorized(folderPath: string): boolean {
     if (!folderPath || typeof folderPath !== 'string') return false;
     return this.allowed.has(normalizeFolderKey(folderPath, this.platform));
@@ -71,10 +76,46 @@ export function buildCspHeader(devServerUrl?: string): string {
   ].join('; ');
 }
 
-export function isAllowedNavigationUrl(targetUrl: string, devServerUrl?: string): boolean {
+export function safeJsonParse(raw: string): unknown {
+  return JSON.parse(raw, (key, value) => {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      return undefined;
+    }
+    return value;
+  });
+}
+
+function normalizeFilePathname(pathname: string, platform: NodeJS.Platform = process.platform): string {
+  const decoded = decodeURIComponent(pathname);
+  return platform === 'win32' ? decoded.toLowerCase() : decoded;
+}
+
+export function isAllowedNavigationUrl(
+  targetUrl: string,
+  devServerUrl?: string,
+  allowedFileUrl?: string,
+): boolean {
   try {
     const parsed = new URL(targetUrl);
     if (parsed.protocol === 'file:') {
+      const decodedRaw = decodeURIComponent(targetUrl);
+      const decodedPath = decodeURIComponent(parsed.pathname);
+      if (
+        decodedRaw.includes('\0') ||
+        decodedPath.includes('\0') ||
+        /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(decodedRaw) ||
+        decodedPath.split(/[\\/]/).some((segment) => segment === '..')
+      ) {
+        return false;
+      }
+      if (allowedFileUrl) {
+        const allowedParsed = new URL(allowedFileUrl);
+        if (allowedParsed.protocol !== 'file:') return false;
+        return (
+          parsed.origin === allowedParsed.origin &&
+          normalizeFilePathname(parsed.pathname) === normalizeFilePathname(allowedParsed.pathname)
+        );
+      }
       return true;
     }
     if (devServerUrl) {
@@ -85,4 +126,13 @@ export function isAllowedNavigationUrl(targetUrl: string, devServerUrl?: string)
   } catch {
     return false;
   }
+}
+
+export function isValidIpcSender(
+  senderUrl: string | undefined,
+  devServerUrl?: string,
+  allowedFileUrl?: string,
+): boolean {
+  if (!senderUrl || typeof senderUrl !== 'string') return false;
+  return isAllowedNavigationUrl(senderUrl, devServerUrl, allowedFileUrl);
 }

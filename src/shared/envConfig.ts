@@ -63,9 +63,37 @@ export function normalizeDatabaseConfig(
 
 function escapeEnvValue(raw: string): string {
   return raw
-    .replace(/[\r\n]+/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, '')
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"');
+}
+
+function sanitizeHost(raw: string): string {
+  const cleaned = raw.replace(/[\x00-\x1f\x7f\s@/\\?#]+/g, '').trim();
+  return cleaned || 'localhost';
+}
+
+function sanitizePort(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < 1 || num > 65535) return fallback;
+  return trimmed;
+}
+
+function sanitizeSqlitePath(raw: string): string {
+  const cleaned = raw.replace(/[\x00-\x1f\x7f]+/g, '').trim();
+  if (!cleaned) return './dev.db';
+  if (
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('\\') ||
+    /^[A-Za-z]:/.test(cleaned) ||
+    cleaned.split(/[\\/]/).some((seg) => seg === '..')
+  ) {
+    return './dev.db';
+  }
+  return cleaned;
 }
 
 function unescapeQuotedEnvValue(raw: string): string {
@@ -83,16 +111,18 @@ function unescapeQuotedEnvValue(raw: string): string {
 export function buildDatabaseUrl(config: DatabaseConfig, mode: 'real' | 'example'): string {
   if (config.engine === 'sqlite') {
     const filePath =
-      mode === 'real' ? config.sqlitePath.trim() || './dev.db' : './dev.db';
+      mode === 'real' ? sanitizeSqlitePath(config.sqlitePath) : './dev.db';
     return `file:${filePath}`;
   }
 
   const protocol = config.engine;
-  const host = mode === 'real' ? config.host.trim() || 'localhost' : 'localhost';
+  const host = mode === 'real' ? sanitizeHost(config.host) : 'localhost';
   const defaultPort = DEFAULT_DB_PORTS[config.engine];
-  const port = mode === 'real' ? config.port.trim() || defaultPort : defaultPort;
+  const port = mode === 'real' ? sanitizePort(config.port, defaultPort) : defaultPort;
   const dbName =
-    mode === 'real' ? config.databaseName.trim() || 'app_db' : 'your_database_name';
+    mode === 'real'
+      ? config.databaseName.replace(/[\x00-\x1f\x7f]+/g, '').trim() || 'app_db'
+      : 'your_database_name';
 
   let authPart = '';
   if (mode === 'example') {
@@ -123,7 +153,7 @@ export function buildDatabaseUrl(config: DatabaseConfig, mode: 'real' | 'example
 export function buildEnvLines(config: DatabaseConfig, mode: 'real' | 'example'): string[] {
   if (config.engine === 'sqlite') {
     const filePath =
-      mode === 'real' ? config.sqlitePath.trim() || './dev.db' : './dev.db';
+      mode === 'real' ? sanitizeSqlitePath(config.sqlitePath) : './dev.db';
     const url = buildDatabaseUrl(config, mode);
     return [
       `DB_ENGINE="sqlite"`,
@@ -133,10 +163,12 @@ export function buildEnvLines(config: DatabaseConfig, mode: 'real' | 'example'):
   }
 
   const defaultPort = DEFAULT_DB_PORTS[config.engine];
-  const host = mode === 'real' ? config.host.trim() || 'localhost' : 'localhost';
-  const port = mode === 'real' ? config.port.trim() || defaultPort : defaultPort;
+  const host = mode === 'real' ? sanitizeHost(config.host) : 'localhost';
+  const port = mode === 'real' ? sanitizePort(config.port, defaultPort) : defaultPort;
   const dbName =
-    mode === 'real' ? config.databaseName.trim() || 'app_db' : 'your_database_name';
+    mode === 'real'
+      ? config.databaseName.replace(/[\x00-\x1f\x7f]+/g, '').trim() || 'app_db'
+      : 'your_database_name';
   const username = mode === 'real' ? config.username : 'your_db_username';
   const password = mode === 'real' ? config.password : 'your_db_password';
   const url = buildDatabaseUrl(config, mode);

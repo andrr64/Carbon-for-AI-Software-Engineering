@@ -108,11 +108,18 @@ export interface PageDesignImage {
   order: number;
 }
 
+export interface PageSection {
+  id: string;
+  title: string;
+  content: string;
+}
+
 export interface PageNodeData {
   kind: 'page';
   name: string;
   slugCode: string;
   description: string;
+  sections?: PageSection[];
   access: AccessControl;
   images: PageDesignImage[];
 }

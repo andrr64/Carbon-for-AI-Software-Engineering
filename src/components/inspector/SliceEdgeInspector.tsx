@@ -14,7 +14,7 @@ import { resolveVerticalSlice } from '@/shared/validation';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
-import { PropertySection } from './PropertySection';
+import { PropertyStepDeck, type PropertyStepItem } from './PropertyStepDeck';
 
 interface SliceEdgeInspectorProps {
   edgeId: string;
@@ -67,29 +67,14 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
     );
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <GitBranch className="h-4 w-4 text-sky-500 dark:text-sky-400" />
-        <h2 className="text-sm font-semibold text-foreground">Jalur Fitur (Vertical Slice)</h2>
-      </div>
-
-      {slice.mismatch.hasWarning && slice.mismatch.reason && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div>
-            <p className="font-semibold">Perhatian: Hak Akses Tidak Cocok</p>
-            <p className="mt-0.5 opacity-90">{slice.mismatch.reason}</p>
-          </div>
-        </div>
-      )}
-
-      <PropertySection
-        level={1}
-        tag="Wajib"
-        title="Ringkasan Alur Fitur"
-        description="Menghubungkan layar pengguna ke proses server."
-      >
+  const steps: PropertyStepItem[] = [
+    {
+      id: 'summary',
+      shortTitle: 'Ringkasan',
+      tag: 'Wajib',
+      title: 'Ringkasan Alur Fitur',
+      description: 'Menghubungkan layar pengguna ke proses server.',
+      content: (
         <div className="space-y-2.5 text-xs">
           <div>
             <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
@@ -131,14 +116,15 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
             </span>
           </div>
         </div>
-      </PropertySection>
-
-      <PropertySection
-        level={2}
-        tag="Pengaturan"
-        title="Status Pengerjaan"
-        description="Tandai progres fitur ini supaya Anda mudah memantau apa yang sudah selesai."
-      >
+      ),
+    },
+    {
+      id: 'status',
+      shortTitle: 'Status',
+      tag: 'Pengaturan',
+      title: 'Status Pengerjaan',
+      description: 'Tandai progres fitur ini supaya Anda mudah memantau apa yang sudah selesai.',
+      content: (
         <div className="grid grid-cols-3 gap-1.5">
           {STATUS_OPTIONS.map((opt) => (
             <button
@@ -157,40 +143,67 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
             </button>
           ))}
         </div>
-      </PropertySection>
+      ),
+    },
+    {
+      id: 'ai-prompt',
+      shortTitle: 'Prompt AI',
+      tag: 'Aksi AI',
+      title: 'Perintah untuk AI Coding Agent',
+      description: 'Salin perintah ini lalu tempel ke Gemini / Codex / Claude Code untuk membangun fitur ini.',
+      content: (
+        <>
+          <Button onClick={() => void handleCopyPrompt()} className="w-full py-2.5">
+            <Copy className="h-4 w-4" />
+            <span>Salin Prompt Fitur</span>
+          </Button>
 
-      <PropertySection
-        level={3}
-        tag="Aksi AI"
-        title="Perintah untuk AI Coding Agent"
-        description="Salin perintah ini lalu tempel ke Gemini / Codex / Claude Code untuk membangun fitur ini."
-      >
-        <Button onClick={() => void handleCopyPrompt()} className="w-full py-2.5">
-          <Copy className="h-4 w-4" />
-          <span>Salin Prompt Fitur</span>
-        </Button>
+          <button
+            type="button"
+            onClick={() => setShowRawPrompt((v) => !v)}
+            className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            {showRawPrompt ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+            <span>Lihat isi perintah lengkap</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setShowRawPrompt((v) => !v)}
-          className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          {showRawPrompt ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
+          {showRawPrompt && (
+            <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-xl border border-border bg-card p-3 font-mono text-[11px] leading-relaxed text-foreground">
+              {promptText}
+            </pre>
           )}
-          <span>Lihat isi perintah lengkap</span>
-        </button>
+        </>
+      ),
+    },
+  ];
 
-        {showRawPrompt && (
-          <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-xl border border-border bg-card p-3 font-mono text-[11px] leading-relaxed text-foreground">
-            {promptText}
-          </pre>
-        )}
-      </PropertySection>
-
-      <div className="border-t border-border pt-3">
+  return (
+    <PropertyStepDeck
+      resetKey={edgeId}
+      header={
+        <div className="flex items-center gap-2">
+          <GitBranch className="h-4 w-4 text-sky-500 dark:text-sky-400" />
+          <h2 className="text-sm font-semibold text-foreground">Jalur Fitur (Vertical Slice)</h2>
+        </div>
+      }
+      banner={
+        slice.mismatch.hasWarning &&
+        slice.mismatch.reason && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div>
+              <p className="font-semibold">Perhatian: Hak Akses Tidak Cocok</p>
+              <p className="mt-0.5 opacity-90">{slice.mismatch.reason}</p>
+            </div>
+          </div>
+        )
+      }
+      steps={steps}
+      footer={
         <Button
           variant="outline"
           onClick={() => deleteEdge(edgeId)}
@@ -199,7 +212,7 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
           <Trash2 className="h-3.5 w-3.5" />
           <span>Putuskan Garis Fitur Ini</span>
         </Button>
-      </div>
-    </div>
+      }
+    />
   );
 }

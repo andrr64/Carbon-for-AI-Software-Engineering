@@ -151,4 +151,28 @@ describe('envConfig utilities & security invariants', () => {
     // Original object untouched
     expect(proj.prd.databaseConfig?.password).toBe('top_secret_password');
   });
+
+  it('sanitizes crafted host, port, sqlitePath, and control characters in env & DATABASE_URL', () => {
+    const craftedPg = normalizeDatabaseConfig({
+      engine: 'postgresql',
+      host: 'db.local/evil?sslmode=disable#frag\nFAKE=1',
+      port: '5432@attacker.com',
+      databaseName: 'app\nDB_ADMIN=1',
+      username: 'user',
+      password: 'pw',
+      ssl: true,
+    });
+    const pgUrl = buildDatabaseUrl(craftedPg, 'real');
+    expect(pgUrl).toBe('postgresql://user:pw@db.localevilsslmode=disablefragFAKE=1:5432/appDB_ADMIN%3D1?sslmode=require');
+    const pgLines = buildEnvLines(craftedPg, 'real').join('\n');
+    expect(pgLines).not.toContain('\nFAKE=1');
+    expect(pgLines).not.toContain('\nDB_ADMIN=1');
+
+    const craftedSqlite = normalizeDatabaseConfig({
+      engine: 'sqlite',
+      sqlitePath: '../../etc/passwd\0.db',
+    });
+    expect(buildDatabaseUrl(craftedSqlite, 'real')).toBe('file:./dev.db');
+    expect(buildEnvLines(craftedSqlite, 'real')).toContain('DB_FILE="./dev.db"');
+  });
 });

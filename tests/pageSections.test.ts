@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest';
+import { generateAllProjectFiles } from '../src/shared/generators';
+import {
+  formatPageSectionsMarkdown,
+  formatPageSectionsPromptBlock,
+  getPageSections,
+  hasLegacySectionHeadings,
+  parseLegacySectionsText,
+} from '../src/shared/pageSections';
+import {
+  generateDesignPrompt,
+  generateFeatureSlicePrompt,
+  generatePageNavigationPrompt,
+  generateStaticPagePrompt,
+} from '../src/shared/prompts';
+import { STATIC_STACK_PRESET } from '../src/shared/stackMode';
+import type { PageNodeData, VcmProject } from '../src/shared/types';
+
+function makePageData(overrides?: Partial<PageNodeData>): PageNodeData {
+  return {
+    kind: 'page',
+    name: 'Landing Page',
+    slugCode: '101',
+    description: '',
+    access: { visibility: 'public', allRoles: true, roleIds: [] },
+    images: [],
+    ...overrides,
+  };
+}
+
+function makeSectionedProject(language: 'id' | 'en', isStatic = false): VcmProject {
+  return {
+    version: 1,
+    createdAt: '2026-12-17T00:00:00Z',
+    updatedAt: '2026-12-17T00:00:00Z',
+    prd: {
+      projectName: 'TokoCanvas',
+      description: 'Visual landing & checkout builder',
+      language,
+      techStackPreset: isStatic ? STATIC_STACK_PRESET : 'Next.js + Prisma',
+      techStackCustom: '',
+      visualTheme: { primaryColor: '#2563eb', style: 'Modern Minimalist', notes: '' },
+      roles: [{ id: 'r1', name: 'Admin', description: '' }],
+    },
+    nodes: [
+      {
+        id: 'p1',
+        type: 'page',
+        position: { x: 40, y: 80 },
+        data: makePageData({
+          name: 'Halaman Utama',
+          description: 'Ringkasan halaman utama',
+          sections: [
+            {
+              id: 'sec1',
+              title: 'Hero',
+              content: 'Headline besar di kiri\nTombol CTA Mulai Sekarang',
+            },
+            {
+              id: 'sec2',
+              title: '',
+              content: 'Grid 3 kartu keunggulan produk',
+            },
+          ],
+        }),
+      },
+      {
+        id: 'p2',
+        type: 'page',
+        position: { x: 40, y: 300 },
+        data: makePageData({
+          name: 'Halaman Harga',
+          slugCode: '102',
+          sections: [
+            {
+              id: 'sec3',
+              title: 'Pricing',
+              content: 'Tabel paket Pro dan Enterprise',
+            },
+          ],
+        }),
+      },
+      {
+        id: 'e1',
+        type: 'endpoint',
+        position: { x: 560, y: 80 },
+        data: {
+          kind: 'endpoint',
+          name: 'Simpan Lead',
+          boundedContextId: null,
+          crud: ['create'],
+          access: { visibility: 'public', allRoles: true, roleIds: [] },
+          description: 'Simpan form kontak',
+          validationRules: 'Email valid',
+          expectedResult: 'Status tersimpan',
+        },
+      },
+    ],
+    edges: [
+      { id: 's1', source: 'p1', target: 'e1', kind: 'page_to_endpoint', status: 'todo' },
+      { id: 'nav1', source: 'p1', target: 'p2', kind: 'page_to_page', label: 'Lihat Paket' },
+    ],
+  };
+}
+
+describe('pageSections helpers and integration', () => {
+  it('safely resolves sections from undefined, empty, and populated page data', () => {
+    expect(getPageSections(makePageData())).toEqual([]);
+    expect(getPageSections(makePageData({ sections: [] }))).toEqual([]);
+    const populated = [{ id: 's1', title: 'Hero', content: 'Banner utama' }];
+    expect(getPageSections(makePageData({ sections: populated }))).toEqual(populated);
+  });
+
+  it('detects and parses legacy SECTION N text headings into structured sections', () => {
+    const rawText = [
+      'Catatan umum di atas section',
+      '',
+      'SECTION 1',
+      'Banner hero + tombol daftar',
+      'SECTION 2: Fitur Utama',
+      '3 kartu keunggulan',
+      'Bagian 3 - Footer',
+      'Copyright & tautan sosial',
+      'SECTION 4',
+      'FAQ interaktif',
+    ].join('\n');
+
+    expect(hasLegacySectionHeadings(rawText)).toBe(true);
+    expect(hasLegacySectionHeadings('Deskripsi biasa tanpa heading section')).toBe(false);
+
+    const parsed = parseLegacySectionsText(rawText);
+    expect(parsed.summary).toBe('Catatan umum di atas section');
+    expect(parsed.sections).toEqual([
+      { title: '', content: 'Banner hero + tombol daftar' },
+      { title: 'Fitur Utama', content: '3 kartu keunggulan' },
+      { title: 'Footer', content: 'Copyright & tautan sosial' },
+      { title: '', content: 'FAQ interaktif' },
+    ]);
+  });
+
+  it('formats markdown and prompt blocks in Indonesian and English including multi-line and untitled sections', () => {
+    const data = makePageData({
+      sections: [
+        { id: 'a', title: 'Hero', content: 'Baris 1\nBaris 2' },
+        { id: 'b', title: '', content: 'Konten singkat' },
+        { id: 'c', title: 'Footer', content: '' },
+      ],
+    });
+
+    const mdId = formatPageSectionsMarkdown(data, 'id');
+    expect(mdId).toEqual([
+      '- **Struktur Section Halaman (atas ke bawah):**',
+      '  1. **Section 1 — Hero:**',
+      '     Baris 1',
+      '     Baris 2',
+      '  2. **Section 2:** Konten singkat',
+      '  3. **Section 3 — Footer:** -',
+    ]);
+
+    const mdEn = formatPageSectionsMarkdown(data, 'en', '  ');
+    expect(mdEn[0]).toBe('  - **Page Sections (top to bottom):**');
+    expect(mdEn[1]).toBe('    1. **Section 1 — Hero:**');
+
+    const promptId = formatPageSectionsPromptBlock(data, 'id');
+    expect(promptId).toEqual([
+      'Struktur Visual Section Halaman (urut dari atas ke bawah):',
+      '  1. SECTION 1 (Hero):',
+      '     Baris 1',
+      '     Baris 2',
+      '  2. SECTION 2: Konten singkat',
+      '  3. SECTION 3 (Footer): -',
+    ]);
+
+    const promptEnIndented = formatPageSectionsPromptBlock(data, 'en', '  ');
+    expect(promptEnIndented[0]).toBe('  - Page Sections (top-to-bottom):');
+    expect(promptEnIndented[4]).toBe('    2. SECTION 2: Konten singkat');
+  });
+
+  it('includes visual sections in generated PRD.md and ARCHITECTURE.md for standard and static projects', () => {
+    const filesId = generateAllProjectFiles(makeSectionedProject('id', false));
+    expect(filesId['PRD.md']).toContain('Struktur Section Halaman (atas ke bawah)');
+    expect(filesId['PRD.md']).toContain('**Section 1 — Hero:**');
+    expect(filesId['PRD.md']).toContain('Grid 3 kartu keunggulan produk');
+    expect(filesId['ARCHITECTURE.md']).toContain('Struktur Section Halaman (atas ke bawah)');
+    expect(filesId['ARCHITECTURE.md']).toContain('**Section 1 — Hero:**');
+
+    const staticEn = generateAllProjectFiles(makeSectionedProject('en', true));
+    expect(staticEn['PRD.md']).toContain('Page Sections (top to bottom)');
+    expect(staticEn['PRD.md']).toContain('**Section 1 — Hero:**');
+    expect(staticEn['ARCHITECTURE.md']).toContain('Page Sections (top to bottom)');
+  });
+
+  it('includes visual sections in design, vertical slice, static page, and page navigation prompts', () => {
+    const projectId = makeSectionedProject('id', false);
+    const designId = generateDesignPrompt(projectId, 'p1', 'png');
+    expect(designId).toContain('Struktur Visual Section Halaman (urut dari atas ke bawah):');
+    expect(designId).toContain('1. SECTION 1 (Hero):');
+    expect(designId).toContain('2. SECTION 2: Grid 3 kartu keunggulan produk');
+
+    const sliceId = generateFeatureSlicePrompt(projectId, 's1');
+    expect(sliceId).toContain('- Struktur Section (atas ke bawah):');
+    expect(sliceId).toContain('SECTION 1 (Hero):');
+
+    const staticProjEn = makeSectionedProject('en', true);
+    const staticPromptEn = generateStaticPagePrompt(staticProjEn, 'p1');
+    expect(staticPromptEn).toContain('- Page Sections (top-to-bottom):');
+    expect(staticPromptEn).toContain('SECTION 1 (Hero):');
+
+    const navPromptEn = generatePageNavigationPrompt(staticProjEn, 'nav1');
+    expect(navPromptEn).toContain('SECTION 1 (Hero):');
+    expect(navPromptEn).toContain('1. SECTION 1 (Pricing): Tabel paket Pro dan Enterprise');
+  });
+});

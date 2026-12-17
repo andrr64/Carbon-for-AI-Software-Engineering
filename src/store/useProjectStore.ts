@@ -12,6 +12,7 @@ import {
   getContextSlotPosition,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
+import { getPageSections } from '@/shared/pageSections';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
@@ -19,6 +20,7 @@ import type {
   EndpointNodeData,
   PageDesignImage,
   PageNodeData,
+  PageSection,
   ProjectPrd,
   RecentProject,
   RenameImagePair,
@@ -302,6 +304,18 @@ interface ProjectStoreState {
   addPageImage: (pageId: string, pngBase64: string) => Promise<void>;
   reorderPageImage: (pageId: string, fromIndex: number, toIndex: number) => Promise<void>;
   removePageImage: (pageId: string, imageId: string) => Promise<void>;
+
+  addPageSection: (
+    pageId: string,
+    options?: { title?: string; content?: string; insertAt?: number; selectPage?: boolean },
+  ) => string | null;
+  updatePageSection: (
+    pageId: string,
+    sectionId: string,
+    partial: Partial<Pick<PageSection, 'title' | 'content'>>,
+  ) => void;
+  reorderPageSection: (pageId: string, fromIndex: number, toIndex: number) => void;
+  removePageSection: (pageId: string, sectionId: string) => void;
 }
 
 export const useProjectStore = create<ProjectStoreState>((set, get) => {
@@ -569,6 +583,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             name: `Halaman ${countInType + 1}`,
             slugCode,
             description: '',
+            sections: [],
             access: createDefaultAccess(),
             images: [],
           },
@@ -1269,6 +1284,101 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }),
         true,
       );
+    },
+
+    addPageSection: (pageId, options) => {
+      const proj = get().project;
+      if (!proj) return null;
+      const page = proj.nodes.find(
+        (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+      );
+      if (!page) return null;
+
+      const sectionId = makeId('sec');
+      const newSection: PageSection = {
+        id: sectionId,
+        title: options?.title ?? '',
+        content: options?.content ?? '',
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          const next = [...current];
+          const insertIdx =
+            typeof options?.insertAt === 'number'
+              ? Math.max(0, Math.min(current.length, options.insertAt))
+              : current.length;
+          next.splice(insertIdx, 0, newSection);
+          return { ...n, data: { ...n.data, sections: next } };
+        }),
+      }));
+
+      if (options?.selectPage) {
+        set({ selectedNodeId: pageId, selectedEdgeId: null });
+      }
+
+      return sectionId;
+    },
+
+    updatePageSection: (pageId, sectionId, partial) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.map((sec) =>
+                sec.id === sectionId ? { ...sec, ...partial } : sec,
+              ),
+            },
+          };
+        }),
+      }));
+    },
+
+    reorderPageSection: (pageId, fromIndex, toIndex) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = [...getPageSections(n.data)];
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= current.length ||
+            toIndex >= current.length ||
+            fromIndex === toIndex
+          ) {
+            return n;
+          }
+          const [moved] = current.splice(fromIndex, 1);
+          current.splice(toIndex, 0, moved);
+          return { ...n, data: { ...n.data, sections: current } };
+        }),
+      }));
+    },
+
+    removePageSection: (pageId, sectionId) => {
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (n.id !== pageId || n.type !== 'page') return n;
+          const current = getPageSections(n.data);
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              sections: current.filter((sec) => sec.id !== sectionId),
+            },
+          };
+        }),
+      }));
     },
   };
 });

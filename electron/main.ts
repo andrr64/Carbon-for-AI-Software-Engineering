@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, clipboard, dialog, ipcMain, session } from 'electron';
 import type { RenameImagePair, VcmProject } from '../src/shared/types';
 import {
@@ -15,10 +16,20 @@ import {
   AuthorizedFolderRegistry,
   buildCspHeader,
   isAllowedNavigationUrl,
+  isValidIpcSender,
 } from './security';
 
 let mainWindow: BrowserWindow | null = null;
 const authorizedFolders = new AuthorizedFolderRegistry();
+const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
+const APP_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
+const APP_INDEX_HTML_URL = pathToFileURL(APP_INDEX_HTML_PATH).href;
+
+function assertIpcSender(event: Electron.IpcMainInvokeEvent): void {
+  if (!isValidIpcSender(event.senderFrame?.url, DEV_SERVER_URL, APP_INDEX_HTML_URL)) {
+    throw new Error('Unauthorized IPC sender frame.');
+  }
+}
 
 function getRecentStorePath(): string {
   return path.join(app.getPath('userData'), 'recent-projects.json');
@@ -40,11 +51,12 @@ function createWindow(): void {
     },
   });
 
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
-
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedNavigationUrl(url, devServerUrl)) {
+    if (!isAllowedNavigationUrl(url, DEV_SERVER_URL, APP_INDEX_HTML_URL)) {
       event.preventDefault();
     }
   });
@@ -58,15 +70,16 @@ function createWindow(): void {
     console.error(`Failed to load ${validatedURL} (${errorCode}): ${errorDescription}`);
   });
 
-  if (devServerUrl) {
-    mainWindow.loadURL(devServerUrl);
+  if (DEV_SERVER_URL) {
+    mainWindow.loadURL(DEV_SERVER_URL);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    mainWindow.loadFile(APP_INDEX_HTML_PATH);
   }
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('vcm:pick-directory', async () => {
+  ipcMain.handle('vcm:pick-directory', async (event) => {
+    assertIpcSender(event);
     const targetWindow = mainWindow ?? BrowserWindow.getFocusedWindow();
     const result = targetWindow
       ? await dialog.showOpenDialog(targetWindow, {
@@ -84,7 +97,8 @@ function registerIpcHandlers(): void {
     return pickedPath;
   });
 
-  ipcMain.handle('vcm:open-or-init-project', async (_event, folderPath: string) => {
+  ipcMain.handle('vcm:open-or-init-project', async (event, folderPath: string) => {
+    assertIpcSender(event);
     if (!authorizedFolders.isAuthorized(folderPath)) {
       return {
         ok: false,
@@ -95,8 +109,9 @@ function registerIpcHandlers(): void {
     return openOrInitProject(folderPath, getRecentStorePath());
   });
 
-  ipcMain.handle('vcm:sync-project', async (_event, folderPath: string, project: VcmProject) => {
+  ipcMain.handle('vcm:sync-project', async (event, folderPath: string, project: VcmProject) => {
     try {
+      assertIpcSender(event);
       authorizedFolders.assertAuthorized(folderPath);
       if (!project || typeof project !== 'object' || !project.prd || !Array.isArray(project.nodes)) {
         throw new Error('Invalid project payload.');
@@ -113,8 +128,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'vcm:save-design-image',
-    async (_event, folderPath: string, filename: string, pngBase64: string) => {
+    async (event, folderPath: string, filename: string, pngBase64: string) => {
       try {
+        assertIpcSender(event);
         authorizedFolders.assertAuthorized(folderPath);
         await saveDesignImage(folderPath, filename, pngBase64);
         return { ok: true };
@@ -129,8 +145,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'vcm:rename-design-images',
-    async (_event, folderPath: string, pairs: RenameImagePair[]) => {
+    async (event, folderPath: string, pairs: RenameImagePair[]) => {
       try {
+        assertIpcSender(event);
         authorizedFolders.assertAuthorized(folderPath);
         if (!Array.isArray(pairs)) {
           throw new Error('Invalid rename image pairs payload.');
@@ -148,8 +165,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'vcm:delete-design-image',
-    async (_event, folderPath: string, filename: string) => {
+    async (event, folderPath: string, filename: string) => {
       try {
+        assertIpcSender(event);
         authorizedFolders.assertAuthorized(folderPath);
         await deleteDesignImage(folderPath, filename);
         return { ok: true };
@@ -164,7 +182,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'vcm:read-design-image-data-url',
-    async (_event, folderPath: string, filename: string) => {
+    async (event, folderPath: string, filename: string) => {
+      assertIpcSender(event);
       if (!authorizedFolders.isAuthorized(folderPath)) {
         return null;
       }
@@ -172,18 +191,23 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle('vcm:list-recent-projects', async () => {
+  ipcMain.handle('vcm:list-recent-projects', async (event) => {
+    assertIpcSender(event);
     return loadRecentProjects(getRecentStorePath());
   });
 
-  ipcMain.handle('vcm:remove-recent-project', async (_event, folderPath: string) => {
+  ipcMain.handle('vcm:remove-recent-project', async (event, folderPath: string) => {
+    assertIpcSender(event);
     if (typeof folderPath !== 'string') {
       return loadRecentProjects(getRecentStorePath());
     }
-    return removeRecentProject(getRecentStorePath(), folderPath);
+    const updated = await removeRecentProject(getRecentStorePath(), folderPath);
+    authorizedFolders.revoke(folderPath);
+    return updated;
   });
 
-  ipcMain.handle('vcm:copy-text', async (_event, text: string) => {
+  ipcMain.handle('vcm:copy-text', async (event, text: string) => {
+    assertIpcSender(event);
     if (typeof text === 'string') {
       clipboard.writeText(text);
     }
@@ -194,7 +218,12 @@ app.whenReady().then(async () => {
   const recents = await loadRecentProjects(getRecentStorePath());
   authorizedFolders.authorizeAll(recents.map((r) => r.folderPath));
 
-  const cspHeader = buildCspHeader(process.env.VITE_DEV_SERVER_URL);
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  const cspHeader = buildCspHeader(DEV_SERVER_URL);
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {

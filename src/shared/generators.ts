@@ -9,6 +9,7 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import { formatPageSectionsMarkdown, getPageSections } from './pageSections';
 import { isStaticStack } from './stackMode';
 import type {
   BoundedContextNodeData,
@@ -121,8 +122,15 @@ export function generatePrdMarkdown(project: VcmProject): string {
         lines.push('_Belum ada halaman dirancang._');
       } else {
         for (const page of pages) {
+          const sections = getPageSections(page.data);
+          const desc = page.data.description.trim();
           lines.push(`### ${page.data.name}`);
-          lines.push(`- **Alur & Interaksi:** ${page.data.description.trim() || '-'}`);
+          if (desc || sections.length === 0) {
+            lines.push(`- **Alur & Interaksi:** ${desc || '-'}`);
+          }
+          if (sections.length > 0) {
+            lines.push(...formatPageSectionsMarkdown(page.data, lang));
+          }
           if (page.data.images.length > 0) {
             const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
             lines.push(
@@ -151,9 +159,16 @@ export function generatePrdMarkdown(project: VcmProject): string {
     } else {
       for (const page of pages) {
         const access = formatAccessSummary(page.data.access, roles, lang);
+        const sections = getPageSections(page.data);
+        const desc = page.data.description.trim();
         lines.push(`### ${page.data.name}`);
         lines.push(`- **Hak Akses:** ${access}`);
-        lines.push(`- **Alur & Interaksi:** ${page.data.description.trim() || '-'}`);
+        if (desc || sections.length === 0) {
+          lines.push(`- **Alur & Interaksi:** ${desc || '-'}`);
+        }
+        if (sections.length > 0) {
+          lines.push(...formatPageSectionsMarkdown(page.data, lang));
+        }
         if (page.data.images.length > 0) {
           const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
           lines.push(
@@ -203,8 +218,15 @@ export function generatePrdMarkdown(project: VcmProject): string {
       lines.push('_No pages designed yet._');
     } else {
       for (const page of pages) {
+        const sections = getPageSections(page.data);
+        const desc = page.data.description.trim();
         lines.push(`### ${page.data.name}`);
-        lines.push(`- **Flow & Interactions:** ${page.data.description.trim() || '-'}`);
+        if (desc || sections.length === 0) {
+          lines.push(`- **Flow & Interactions:** ${desc || '-'}`);
+        }
+        if (sections.length > 0) {
+          lines.push(...formatPageSectionsMarkdown(page.data, lang));
+        }
         if (page.data.images.length > 0) {
           const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
           lines.push(
@@ -233,9 +255,16 @@ export function generatePrdMarkdown(project: VcmProject): string {
   } else {
     for (const page of pages) {
       const access = formatAccessSummary(page.data.access, roles, lang);
+      const sections = getPageSections(page.data);
+      const desc = page.data.description.trim();
       lines.push(`### ${page.data.name}`);
       lines.push(`- **Access:** ${access}`);
-      lines.push(`- **Flow & Interactions:** ${page.data.description.trim() || '-'}`);
+      if (desc || sections.length === 0) {
+        lines.push(`- **Flow & Interactions:** ${desc || '-'}`);
+      }
+      if (sections.length > 0) {
+        lines.push(...formatPageSectionsMarkdown(page.data, lang));
+      }
       if (page.data.images.length > 0) {
         const sorted = [...page.data.images].sort((a, b) => a.order - b.order);
         lines.push(
@@ -419,10 +448,17 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
     } else {
       for (const page of pages) {
         const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
+        const sections = getPageSections(page.data);
+        const desc = page.data.description.trim();
         lines.push(`### Page: ${page.data.name}`);
-        lines.push(
-          `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${page.data.description.trim() || '-'}`,
-        );
+        if (desc || sections.length === 0) {
+          lines.push(
+            `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${desc || '-'}`,
+          );
+        }
+        if (sections.length > 0) {
+          lines.push(...formatPageSectionsMarkdown(page.data, lang));
+        }
         lines.push(
           `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
             sortedImgs.length > 0
@@ -494,11 +530,18 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
     for (const page of pages) {
       const access = formatAccessSummary(page.data.access, roles, lang);
       const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
+      const sections = getPageSections(page.data);
+      const desc = page.data.description.trim();
       lines.push(`### Page: ${page.data.name}`);
       lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
-      lines.push(
-        `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${page.data.description.trim() || '-'}`,
-      );
+      if (desc || sections.length === 0) {
+        lines.push(
+          `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${desc || '-'}`,
+        );
+      }
+      if (sections.length > 0) {
+        lines.push(...formatPageSectionsMarkdown(page.data, lang));
+      }
       lines.push(
         `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
           sortedImgs.length > 0

@@ -4,6 +4,7 @@ import {
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { isStaticStack } from './stackMode';
 import type {
   BoundedContextNodeData,
@@ -127,10 +128,20 @@ export function generateDesignPrompt(
       '',
       `Konteks Aplikasi (${project.prd.projectName || 'Proyek Target'}): ${project.prd.description.trim() || '-'}`,
       `Tema & Warna Global: ${themeParts.length > 0 ? themeParts.join(' | ') : 'Modern, bersih, mudah dibaca'}`,
-      '',
-      'Deskripsi Alur & Interaksi Halaman:',
-      page.data.description.trim() || '(Sesuaikan tata letak standar untuk halaman ini)',
     );
+
+    const sectionsId = getPageSections(page.data);
+    const pageDescId = page.data.description.trim();
+    if (pageDescId || sectionsId.length === 0) {
+      lines.push(
+        '',
+        'Deskripsi Alur & Interaksi Halaman:',
+        pageDescId || '(Sesuaikan tata letak standar untuk halaman ini)',
+      );
+    }
+    if (sectionsId.length > 0) {
+      lines.push('', ...formatPageSectionsPromptBlock(page.data, lang));
+    }
 
     if (connectedEndpoints.length > 0 || connectedContexts.length > 0) {
       lines.push('', 'Elemen / Aksi Wajib di Halaman (ditarik dari koneksi Server):');
@@ -177,10 +188,20 @@ export function generateDesignPrompt(
     '',
     `Application Context (${project.prd.projectName || 'Target App'}): ${project.prd.description.trim() || '-'}`,
     `Global Theme & Colors: ${themeParts.length > 0 ? themeParts.join(' | ') : 'Clean, modern, high-contrast UI'}`,
-    '',
-    'Page Flow & Interaction Description:',
-    page.data.description.trim() || '(Design a clean, intuitive layout suited for this page)',
   );
+
+  const sectionsEn = getPageSections(page.data);
+  const pageDescEn = page.data.description.trim();
+  if (pageDescEn || sectionsEn.length === 0) {
+    lines.push(
+      '',
+      'Page Flow & Interaction Description:',
+      pageDescEn || '(Design a clean, intuitive layout suited for this page)',
+    );
+  }
+  if (sectionsEn.length > 0) {
+    lines.push('', ...formatPageSectionsPromptBlock(page.data, lang));
+  }
 
   if (connectedEndpoints.length > 0 || connectedContexts.length > 0) {
     lines.push('', 'Required UI Elements / Actions (derived from connected Server nodes):');
@@ -316,13 +337,19 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
           ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
           : 'Belum ada file gambar desain (gunakan deskripsi alur & tema di PRD.md)';
 
+      const pageSections = getPageSections(page.data);
+      const pageDesc = page.data.description.trim();
+
       const lines: string[] = [
         `Kerjakan vertical slice fitur "${endpoint.data.name}" dari halaman "${page.data.name}".`,
         'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
         '',
         'Lingkup Pekerjaan:',
         `- Frontend (Page): "${page.data.name}" (Akses: ${pageAccess})`,
-        `  - Alur UI: ${page.data.description.trim() || '-'}`,
+        ...(pageDesc || pageSections.length === 0
+          ? [`  - Alur UI: ${pageDesc || '-'}`]
+          : []),
+        ...formatPageSectionsPromptBlock(page.data, lang, '  '),
         `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
         `- Backend (Endpoint): "${endpoint.data.name}" pada ${domainLabel}`,
         `  - Operasi CRUD: ${crudText} (tentukan HTTP method & URL route yang paling idiomatik sesuai framework)`,
@@ -358,13 +385,19 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
         : 'No design screenshots attached yet (follow the page flow and global theme in PRD.md)';
 
+    const pageSectionsEn = getPageSections(page.data);
+    const pageDescEn = page.data.description.trim();
+
     const lines: string[] = [
       `Implement the vertical slice for feature "${endpoint.data.name}" triggered from page "${page.data.name}".`,
       'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
       '',
       'Scope of Work:',
       `- Frontend (Page): "${page.data.name}" (Access: ${pageAccess})`,
-      `  - UI Flow: ${page.data.description.trim() || '-'}`,
+      ...(pageDescEn || pageSectionsEn.length === 0
+        ? [`  - UI Flow: ${pageDescEn || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(page.data, lang, '  '),
       `  - Design References (ordered top-to-bottom): ${designRef}`,
       `- Backend (Endpoint): "${endpoint.data.name}" in ${domainLabel}`,
       `  - CRUD Operations: ${crudText} (choose the most idiomatic HTTP method & route path for the stack)`,
@@ -400,13 +433,19 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
         : 'Belum ada file gambar desain (gunakan deskripsi alur & tema di PRD.md)';
 
+    const pageSections = getPageSections(page.data);
+    const pageDesc = page.data.description.trim();
+
     const lines: string[] = [
       `Kerjakan vertical slice antara halaman "${page.data.name}" dan Bounded Context "${boundedContext.data.name}".`,
       'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
       '',
       'Lingkup Pekerjaan:',
       `- Frontend (Page): "${page.data.name}" (Akses: ${pageAccess})`,
-      `  - Alur UI: ${page.data.description.trim() || '-'}`,
+      ...(pageDesc || pageSections.length === 0
+        ? [`  - Alur UI: ${pageDesc || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(page.data, lang, '  '),
       `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
       `- Backend (Bounded Context): "${boundedContext.data.name}"`,
       `  - Deskripsi Domain: ${boundedContext.data.description.trim() || '-'}`,
@@ -452,13 +491,19 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
       : 'No design screenshots attached yet (follow the page flow and global theme in PRD.md)';
 
+  const pageSectionsEn = getPageSections(page.data);
+  const pageDescEn = page.data.description.trim();
+
   const lines: string[] = [
     `Implement the vertical slice connecting page "${page.data.name}" to Bounded Context "${boundedContext.data.name}".`,
     'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
     '',
     'Scope of Work:',
     `- Frontend (Page): "${page.data.name}" (Access: ${pageAccess})`,
-    `  - UI Flow: ${page.data.description.trim() || '-'}`,
+    ...(pageDescEn || pageSectionsEn.length === 0
+      ? [`  - UI Flow: ${pageDescEn || '-'}`]
+      : []),
+    ...formatPageSectionsPromptBlock(page.data, lang, '  '),
     `  - Design References (ordered top-to-bottom): ${designRef}`,
     `- Backend (Bounded Context): "${boundedContext.data.name}"`,
     `  - Domain Responsibility: ${boundedContext.data.description.trim() || '-'}`,
@@ -526,13 +571,19 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
         : 'Belum ada file gambar desain (gunakan deskripsi alur & token di DESIGN_SYSTEM.md)';
 
+    const pageSections = getPageSections(page.data);
+    const pageDesc = page.data.description.trim();
+
     const lines = [
       `Bangun halaman statis "${page.data.name}" menggunakan HTML + CSS + JS.`,
       'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md.',
       '',
       'Lingkup Pekerjaan:',
       `- Halaman (Browser): "${page.data.name}"`,
-      `  - Alur & Interaksi UI: ${page.data.description.trim() || '-'}`,
+      ...(pageDesc || pageSections.length === 0
+        ? [`  - Alur & Interaksi UI: ${pageDesc || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(page.data, lang, '  '),
       `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
       '- Stack: HTML5 semantik + CSS modular (token DESIGN_SYSTEM.md) + Vanilla JavaScript (tanpa backend, tanpa database, tanpa Role).',
     ];
@@ -562,13 +613,19 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
       : 'No design screenshots attached yet (follow the page flow and tokens in DESIGN_SYSTEM.md)';
 
+  const pageSectionsEn = getPageSections(page.data);
+  const pageDescEn = page.data.description.trim();
+
   const lines = [
     `Build the static page "${page.data.name}" using HTML + CSS + JS.`,
     'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md.',
     '',
     'Scope of Work:',
     `- Page (Browser): "${page.data.name}"`,
-    `  - UI Flow & Interactions: ${page.data.description.trim() || '-'}`,
+    ...(pageDescEn || pageSectionsEn.length === 0
+      ? [`  - UI Flow & Interactions: ${pageDescEn || '-'}`]
+      : []),
+    ...formatPageSectionsPromptBlock(page.data, lang, '  '),
     `  - Design References (ordered top-to-bottom): ${designRef}`,
     '- Stack: Semantic HTML5 + modular CSS (DESIGN_SYSTEM.md tokens) + Vanilla JavaScript (no backend, no database, no Roles).',
   ];
@@ -631,17 +688,28 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
       ? 'PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md'
       : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md';
 
+    const sourceSections = getPageSections(sourcePage.data);
+    const sourceDesc = sourcePage.data.description.trim();
+    const targetSections = getPageSections(targetPage.data);
+    const targetDesc = targetPage.data.description.trim();
+
     return [
       `Bangun dan hubungkan alur navigasi dari halaman "${sourcePage.data.name}" ke halaman "${targetPage.data.name}" (${stackDesc}).`,
       `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${contextFiles}.`,
       '',
       'Lingkup Pekerjaan:',
       `- Halaman Asal: "${sourcePage.data.name}"`,
-      `  - Alur & Interaksi UI: ${sourcePage.data.description.trim() || '-'}`,
+      ...(sourceDesc || sourceSections.length === 0
+        ? [`  - Alur & Interaksi UI: ${sourceDesc || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(sourcePage.data, lang, '  '),
       `  - Referensi Desain: ${formatImages(sourcePage)}`,
       `- Pemicu Navigasi / Aksi: ${triggerLabel}`,
       `- Halaman Tujuan: "${targetPage.data.name}"`,
-      `  - Alur & Interaksi UI: ${targetPage.data.description.trim() || '-'}`,
+      ...(targetDesc || targetSections.length === 0
+        ? [`  - Alur & Interaksi UI: ${targetDesc || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(targetPage.data, lang, '  '),
       `  - Referensi Desain: ${formatImages(targetPage)}`,
       '',
       'Kriteria Selesai:',
@@ -657,17 +725,28 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     ? 'PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md'
     : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md';
 
+  const sourceSectionsEn = getPageSections(sourcePage.data);
+  const sourceDescEn = sourcePage.data.description.trim();
+  const targetSectionsEn = getPageSections(targetPage.data);
+  const targetDescEn = targetPage.data.description.trim();
+
   return [
     `Build and wire the page navigation flow from "${sourcePage.data.name}" to "${targetPage.data.name}" (${stackDesc}).`,
     `Read project rules in GEMINI.md / AGENTS.md and full context in ${contextFiles}.`,
     '',
     'Scope of Work:',
     `- Source Page: "${sourcePage.data.name}"`,
-    `  - UI Flow & Interactions: ${sourcePage.data.description.trim() || '-'}`,
+    ...(sourceDescEn || sourceSectionsEn.length === 0
+      ? [`  - UI Flow & Interactions: ${sourceDescEn || '-'}`]
+      : []),
+    ...formatPageSectionsPromptBlock(sourcePage.data, lang, '  '),
     `  - Design References: ${formatImages(sourcePage)}`,
     `- Navigation Trigger / Action: ${triggerLabel}`,
     `- Target Page: "${targetPage.data.name}"`,
-    `  - UI Flow & Interactions: ${targetPage.data.description.trim() || '-'}`,
+    ...(targetDescEn || targetSectionsEn.length === 0
+      ? [`  - UI Flow & Interactions: ${targetDescEn || '-'}`]
+      : []),
+    ...formatPageSectionsPromptBlock(targetPage.data, lang, '  '),
     `  - Design References: ${formatImages(targetPage)}`,
     '',
     'Definition of Done:',

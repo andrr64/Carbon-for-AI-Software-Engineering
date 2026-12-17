@@ -4,7 +4,9 @@ import {
   AuthorizedFolderRegistry,
   buildCspHeader,
   isAllowedNavigationUrl,
+  isValidIpcSender,
   normalizeFolderKey,
+  safeJsonParse,
 } from '../electron/security';
 
 describe('electron security hardening', () => {
@@ -28,6 +30,10 @@ describe('electron security hardening', () => {
     expect(normalizeFolderKey('/tmp/project-a/../project-a', 'linux')).toBe(
       path.resolve('/tmp/project-a'),
     );
+
+    posixRegistry.revoke('/tmp/project-a');
+    expect(posixRegistry.isAuthorized('/tmp/project-a')).toBe(false);
+    expect(posixRegistry.isAuthorized('/tmp/project-b')).toBe(true);
   });
 
   it('builds strict production CSP and dev-server-aware CSP', () => {
@@ -56,5 +62,47 @@ describe('electron security hardening', () => {
     expect(
       isAllowedNavigationUrl('https://127.0.0.1:5173/index.html', 'http://127.0.0.1:5173'),
     ).toBe(false);
+    expect(isAllowedNavigationUrl('file:///D:/app/dist/../../Windows/win.ini')).toBe(false);
+    expect(
+      isAllowedNavigationUrl(
+        'file:///D:/app/dist/index.html',
+        undefined,
+        'file:///D:/app/dist/index.html',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedNavigationUrl(
+        'file:///C:/evil/index.html',
+        undefined,
+        'file:///D:/app/dist/index.html',
+      ),
+    ).toBe(false);
+  });
+
+  it('strips prototype-pollution keys during JSON parsing and validates IPC sender frames', () => {
+    const maliciousJson =
+      '{"version":1,"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"hack":"no"}},"nested":{"prototype":{"x":1},"ok":true}}';
+    const parsed = safeJsonParse(maliciousJson) as Record<string, unknown>;
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(parsed, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed, 'constructor')).toBe(false);
+    const nested = parsed.nested as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(nested, 'prototype')).toBe(false);
+    expect(nested.ok).toBe(true);
+
+    expect(isValidIpcSender(undefined, undefined, 'file:///D:/app/dist/index.html')).toBe(false);
+    expect(
+      isValidIpcSender(
+        'file:///D:/app/dist/index.html',
+        undefined,
+        'file:///D:/app/dist/index.html',
+      ),
+    ).toBe(true);
+    expect(
+      isValidIpcSender('https://evil.example.com', 'http://127.0.0.1:5173', 'file:///D:/app/dist/index.html'),
+    ).toBe(false);
+    expect(
+      isValidIpcSender('http://127.0.0.1:5173/', 'http://127.0.0.1:5173', 'file:///D:/app/dist/index.html'),
+    ).toBe(true);
   });
 });

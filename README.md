@@ -24,7 +24,7 @@ Design your screens, server actions, and database tables on one calm canvas, and
 ---
 
 > [!NOTE]
-> **Public Beta (`v0.2.0-beta`)**: Carbon is a local-first desktop app with no login and no API keys required. Core visual planning, automatic spec syncing, UI design rules, safe `.env` handling, and prompt generation are ready to test today. Feedback and bug reports are welcome.
+> **Public Beta (`v0.3.0-beta`)**: Carbon is a local-first desktop app with no login and no API keys required. Core visual planning, automatic spec syncing, UI design rules, safe `.env` handling, and prompt generation are ready to test today. Feedback and bug reports are welcome.
 
 ---
 

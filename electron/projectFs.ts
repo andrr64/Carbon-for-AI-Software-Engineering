@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { normalizeUiDesignSystem } from '../src/shared/designSystem';
+import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
 import {
   buildEnvManagedBlock,
   ensureGitignoreEnvRules,
@@ -13,13 +13,24 @@ import {
 import { generateAllProjectFiles } from '../src/shared/generators';
 import { isStaticStack } from '../src/shared/stackMode';
 import type {
+  AccessControl,
+  ColumnType,
+  CrudOperation,
+  DatabaseColumn,
+  DbCardinality,
   OpenProjectResult,
+  PageDesignImage,
   PageNodeData,
+  PageSection,
+  ProjectRole,
   RecentProject,
   RenameImagePair,
+  SliceStatus,
+  VcmEdge,
   VcmNode,
   VcmProject,
 } from '../src/shared/types';
+import { safeJsonParse } from './security';
 
 const CARBON_DIR = '.carbon';
 const LEGACY_VCM_DIR = '.vcm';
@@ -27,12 +38,72 @@ const PROJECT_FILE = 'project.json';
 const DESIGNS_DIR = path.join('docs', 'designs');
 const MAX_RECENT_PROJECTS = 12;
 const MAX_DESIGN_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_PROJECT_JSON_BYTES = 10 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function isWithinDirectory(rootAbs: string, targetAbs: string): boolean {
+  const rel = path.relative(rootAbs, targetAbs);
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+async function assertNoSymlinkEscape(rootDir: string, targetPath: string): Promise<void> {
+  const rootAbs = path.resolve(rootDir);
+  const targetAbs = path.resolve(targetPath);
+  if (!isWithinDirectory(rootAbs, targetAbs)) {
+    throw new Error('Path traversal outside project folder denied.');
+  }
+
+  const rootStat = await fs.lstat(rootAbs);
+  if (rootStat.isSymbolicLink()) {
+    throw new Error('Symlink project root access denied.');
+  }
+  const rootReal = await fs.realpath(rootAbs);
+
+  const rel = path.relative(rootAbs, targetAbs);
+  const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let current = rootAbs;
+  let deepestExistingReal = rootReal;
+
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    try {
+      const stat = await fs.lstat(current);
+      if (stat.isSymbolicLink()) {
+        throw new Error('Symlink path access denied.');
+      }
+      deepestExistingReal = await fs.realpath(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+  }
+
+  if (!isWithinDirectory(rootReal, deepestExistingReal)) {
+    throw new Error('Symlink path escape denied.');
+  }
+}
 
 async function resolveExistingProjectJson(folderPath: string): Promise<string | null> {
   const carbonPath = path.join(folderPath, CARBON_DIR, PROJECT_FILE);
-  if (await pathExists(carbonPath)) return carbonPath;
+  if (await pathExists(carbonPath)) {
+    await assertNoSymlinkEscape(folderPath, carbonPath);
+    return carbonPath;
+  }
   const legacyPath = path.join(folderPath, LEGACY_VCM_DIR, PROJECT_FILE);
-  if (await pathExists(legacyPath)) return legacyPath;
+  if (await pathExists(legacyPath)) {
+    await assertNoSymlinkEscape(folderPath, legacyPath);
+    return legacyPath;
+  }
   return null;
 }
 
@@ -44,16 +115,20 @@ async function resolveMetadataDir(folderPath: string): Promise<string> {
   return CARBON_DIR;
 }
 
+export function isSafeDesignFilename(filename: unknown): filename is string {
+  return (
+    typeof filename === 'string' &&
+    filename.length > 0 &&
+    !filename.includes('\0') &&
+    !filename.includes('/') &&
+    !filename.includes('\\') &&
+    !filename.includes('..') &&
+    filename.toLowerCase().endsWith('.png')
+  );
+}
+
 function assertSafeFilename(filename: string): void {
-  if (
-    typeof filename !== 'string' ||
-    !filename ||
-    filename.includes('\0') ||
-    filename.includes('/') ||
-    filename.includes('\\') ||
-    filename.includes('..') ||
-    !filename.toLowerCase().endsWith('.png')
-  ) {
+  if (!isSafeDesignFilename(filename)) {
     throw new Error(`Invalid design image filename: ${String(filename)}`);
   }
 }
@@ -62,10 +137,305 @@ function resolveDesignImagePath(folderPath: string, filename: string): string {
   assertSafeFilename(filename);
   const designsDir = path.resolve(folderPath, DESIGNS_DIR);
   const target = path.resolve(designsDir, filename);
-  if (!target.startsWith(`${designsDir}${path.sep}`)) {
+  if (!isWithinDirectory(designsDir, target)) {
     throw new Error(`Invalid design image path: ${filename}`);
   }
   return target;
+}
+
+function sanitizeAccessControl(raw: unknown): AccessControl {
+  if (!isPlainObject(raw)) {
+    return { visibility: 'public', allRoles: true, roleIds: [] };
+  }
+  return {
+    visibility: raw.visibility === 'private' ? 'private' : 'public',
+    allRoles: typeof raw.allRoles === 'boolean' ? raw.allRoles : true,
+    roleIds: Array.isArray(raw.roleIds)
+      ? raw.roleIds.filter((id): id is string => typeof id === 'string')
+      : [],
+  };
+}
+
+const VALID_CRUD_OPS = new Set<CrudOperation>(['create', 'read', 'update', 'delete']);
+const VALID_COLUMN_TYPES = new Set<ColumnType>([
+  'text',
+  'number',
+  'decimal',
+  'datetime',
+  'boolean',
+  'enum',
+  'file_url',
+]);
+const VALID_SLICE_STATUS = new Set<SliceStatus>(['todo', 'in_progress', 'done']);
+const VALID_CARDINALITY = new Set<DbCardinality>(['one_to_one', 'one_to_many', 'many_to_many']);
+
+export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
+  if (!isPlainObject(raw)) return null;
+  if (raw.version !== 1 || !isPlainObject(raw.prd) || !Array.isArray(raw.nodes)) {
+    return null;
+  }
+  if (raw.edges !== undefined && !Array.isArray(raw.edges)) {
+    return null;
+  }
+
+  const rawPrd = raw.prd;
+  const rawVisual = isPlainObject(rawPrd.visualTheme) ? rawPrd.visualTheme : {};
+  const roles: ProjectRole[] = Array.isArray(rawPrd.roles)
+    ? rawPrd.roles
+        .filter((r): r is Record<string, unknown> => isPlainObject(r) && typeof r.id === 'string' && typeof r.name === 'string')
+        .map((r) => ({
+          id: r.id as string,
+          name: r.name as string,
+          description: asString(r.description),
+        }))
+    : [];
+
+  const nodes: VcmNode[] = [];
+  for (const rawNode of raw.nodes) {
+    if (!isPlainObject(rawNode) || typeof rawNode.id !== 'string' || !rawNode.id) continue;
+    if (!isPlainObject(rawNode.position)) continue;
+    const x = rawNode.position.x;
+    const y = rawNode.position.y;
+    if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+      continue;
+    }
+    if (!isPlainObject(rawNode.data)) continue;
+    const d = rawNode.data;
+
+    const size =
+      isPlainObject(rawNode.size) &&
+      typeof rawNode.size.width === 'number' &&
+      Number.isFinite(rawNode.size.width) &&
+      typeof rawNode.size.height === 'number' &&
+      Number.isFinite(rawNode.size.height)
+        ? { width: rawNode.size.width, height: rawNode.size.height }
+        : undefined;
+
+    const manualSize =
+      isPlainObject(rawNode.manualSize) &&
+      typeof rawNode.manualSize.width === 'number' &&
+      Number.isFinite(rawNode.manualSize.width) &&
+      typeof rawNode.manualSize.height === 'number' &&
+      Number.isFinite(rawNode.manualSize.height)
+        ? { width: rawNode.manualSize.width, height: rawNode.manualSize.height }
+        : undefined;
+
+    if (rawNode.type === 'page') {
+      const images: PageDesignImage[] = Array.isArray(d.images)
+        ? d.images
+            .filter(
+              (img): img is Record<string, unknown> =>
+                isPlainObject(img) &&
+                typeof img.id === 'string' &&
+                isSafeDesignFilename(img.filename) &&
+                typeof img.order === 'number' &&
+                Number.isFinite(img.order),
+            )
+            .map((img) => ({
+              id: img.id as string,
+              filename: img.filename as string,
+              order: img.order as number,
+            }))
+        : [];
+
+      const sections: PageSection[] | undefined = Array.isArray(d.sections)
+        ? d.sections
+            .filter(
+              (sec): sec is Record<string, unknown> =>
+                isPlainObject(sec) && typeof sec.id === 'string' && sec.id.length > 0,
+            )
+            .map((sec) => ({
+              id: sec.id as string,
+              title: asString(sec.title),
+              content: asString(sec.content),
+            }))
+        : undefined;
+
+      nodes.push({
+        id: rawNode.id,
+        type: 'page',
+        position: { x, y },
+        ...(size ? { size } : {}),
+        ...(manualSize ? { manualSize } : {}),
+        data: {
+          kind: 'page',
+          name: asString(d.name, 'Halaman'),
+          slugCode: asString(d.slugCode, '100'),
+          description: asString(d.description),
+          ...(sections !== undefined ? { sections } : {}),
+          access: sanitizeAccessControl(d.access),
+          images,
+        },
+      });
+    } else if (rawNode.type === 'bounded_context') {
+      nodes.push({
+        id: rawNode.id,
+        type: 'bounded_context',
+        position: { x, y },
+        ...(size ? { size } : {}),
+        ...(manualSize ? { manualSize } : {}),
+        data: {
+          kind: 'bounded_context',
+          name: asString(d.name, 'Bounded Context'),
+          description: asString(d.description),
+          color: normalizeHexColor(asString(d.color, '#6366f1'), '#6366f1'),
+        },
+      });
+    } else if (rawNode.type === 'endpoint') {
+      const crud = Array.isArray(d.crud)
+        ? d.crud.filter((op): op is CrudOperation => typeof op === 'string' && VALID_CRUD_OPS.has(op as CrudOperation))
+        : [];
+      nodes.push({
+        id: rawNode.id,
+        type: 'endpoint',
+        position: { x, y },
+        ...(size ? { size } : {}),
+        ...(manualSize ? { manualSize } : {}),
+        data: {
+          kind: 'endpoint',
+          name: asString(d.name, 'Endpoint'),
+          boundedContextId: typeof d.boundedContextId === 'string' ? d.boundedContextId : null,
+          crud,
+          access: sanitizeAccessControl(d.access),
+          description: asString(d.description),
+          validationRules: asString(d.validationRules),
+          expectedResult: asString(d.expectedResult),
+        },
+      });
+    } else if (rawNode.type === 'database') {
+      const columns: DatabaseColumn[] = Array.isArray(d.columns)
+        ? d.columns
+            .filter(
+              (col): col is Record<string, unknown> =>
+                isPlainObject(col) && typeof col.id === 'string' && typeof col.name === 'string',
+            )
+            .map((col) => ({
+              id: col.id as string,
+              name: col.name as string,
+              type:
+                typeof col.type === 'string' && VALID_COLUMN_TYPES.has(col.type as ColumnType)
+                  ? (col.type as ColumnType)
+                  : 'text',
+              required: Boolean(col.required),
+              notes: asString(col.notes),
+            }))
+        : [];
+      nodes.push({
+        id: rawNode.id,
+        type: 'database',
+        position: { x, y },
+        ...(size ? { size } : {}),
+        ...(manualSize ? { manualSize } : {}),
+        data: {
+          kind: 'database',
+          name: asString(d.name, 'table'),
+          description: asString(d.description),
+          columns,
+        },
+      });
+    }
+  }
+
+  const edges: VcmEdge[] = [];
+  if (Array.isArray(raw.edges)) {
+    for (const rawEdge of raw.edges) {
+      if (
+        !isPlainObject(rawEdge) ||
+        typeof rawEdge.id !== 'string' ||
+        typeof rawEdge.source !== 'string' ||
+        typeof rawEdge.target !== 'string'
+      ) {
+        continue;
+      }
+      if (rawEdge.kind === 'page_to_page') {
+        edges.push({
+          id: rawEdge.id,
+          source: rawEdge.source,
+          target: rawEdge.target,
+          kind: 'page_to_page',
+          ...(typeof rawEdge.label === 'string' ? { label: rawEdge.label } : {}),
+        });
+      } else if (rawEdge.kind === 'page_to_endpoint' || rawEdge.kind === 'page_to_context') {
+        const status: SliceStatus =
+          typeof rawEdge.status === 'string' && VALID_SLICE_STATUS.has(rawEdge.status as SliceStatus)
+            ? (rawEdge.status as SliceStatus)
+            : 'todo';
+        edges.push({
+          id: rawEdge.id,
+          source: rawEdge.source,
+          target: rawEdge.target,
+          kind: rawEdge.kind,
+          status,
+        });
+      } else if (rawEdge.kind === 'database_relation') {
+        const cardinality: DbCardinality =
+          typeof rawEdge.cardinality === 'string' &&
+          VALID_CARDINALITY.has(rawEdge.cardinality as DbCardinality)
+            ? (rawEdge.cardinality as DbCardinality)
+            : 'one_to_many';
+        edges.push({
+          id: rawEdge.id,
+          source: rawEdge.source,
+          target: rawEdge.target,
+          kind: 'database_relation',
+          cardinality,
+          ...(typeof rawEdge.label === 'string' ? { label: rawEdge.label } : {}),
+        });
+      }
+    }
+  }
+
+  let layout: VcmProject['layout'];
+  if (isPlainObject(raw.layout) && isPlainObject(raw.layout.zoneWidths)) {
+    const zw = raw.layout.zoneWidths;
+    if (
+      typeof zw.browser === 'number' &&
+      Number.isFinite(zw.browser) &&
+      typeof zw.server === 'number' &&
+      Number.isFinite(zw.server) &&
+      typeof zw.database === 'number' &&
+      Number.isFinite(zw.database)
+    ) {
+      layout = {
+        zoneWidths: {
+          browser: zw.browser,
+          server: zw.server,
+          database: zw.database,
+        },
+      };
+    }
+  }
+
+  return {
+    version: 1,
+    createdAt: asString(raw.createdAt, new Date().toISOString()),
+    updatedAt: asString(raw.updatedAt, new Date().toISOString()),
+    ...(layout ? { layout } : {}),
+    prd: {
+      projectName: asString(rawPrd.projectName),
+      description: asString(rawPrd.description),
+      language: rawPrd.language === 'en' ? 'en' : 'id',
+      techStackPreset: asString(rawPrd.techStackPreset),
+      techStackCustom: asString(rawPrd.techStackCustom),
+      visualTheme: {
+        primaryColor: normalizeHexColor(asString(rawVisual.primaryColor, '#2563eb'), '#2563eb'),
+        style: asString(rawVisual.style, 'Modern Minimalist'),
+        ...(rawVisual.mode === 'light' || rawVisual.mode === 'dark' || rawVisual.mode === 'both'
+          ? { mode: rawVisual.mode }
+          : {}),
+        notes: asString(rawVisual.notes),
+      },
+      ...(isPlainObject(rawPrd.uiDesignSystem)
+        ? { uiDesignSystem: rawPrd.uiDesignSystem as unknown as VcmProject['prd']['uiDesignSystem'] }
+        : {}),
+      roles,
+      ...(isPlainObject(rawPrd.databaseConfig)
+        ? { databaseConfig: rawPrd.databaseConfig as unknown as VcmProject['prd']['databaseConfig'] }
+        : {}),
+    },
+    nodes,
+    edges,
+  };
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -120,7 +490,7 @@ export function createInitialProject(folderPath: string): VcmProject {
 export async function loadRecentProjects(recentStorePath: string): Promise<RecentProject[]> {
   try {
     const raw = await fs.readFile(recentStorePath, 'utf-8');
-    const parsed = JSON.parse(raw);
+    const parsed = safeJsonParse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (item): item is RecentProject =>
@@ -177,8 +547,12 @@ export async function syncProjectFiles(
   const metaDirName = await resolveMetadataDir(folderPath);
   const metaDir = path.join(folderPath, metaDirName);
   const designsDir = path.join(folderPath, DESIGNS_DIR);
+  const projectJsonFile = path.join(metaDir, PROJECT_FILE);
+  await assertNoSymlinkEscape(folderPath, metaDir);
+  await assertNoSymlinkEscape(folderPath, designsDir);
   await fs.mkdir(metaDir, { recursive: true });
   await fs.mkdir(designsDir, { recursive: true });
+  await assertNoSymlinkEscape(folderPath, projectJsonFile);
 
   const dbConfig = normalizeDatabaseConfig(
     project.prd.databaseConfig,
@@ -201,13 +575,17 @@ export async function syncProjectFiles(
   // Persist project.json WITHOUT real database username/password secrets
   const sanitizedForDisk = stripDatabaseSecrets(normalizedProject);
   await fs.writeFile(
-    path.join(metaDir, PROJECT_FILE),
+    projectJsonFile,
     JSON.stringify(sanitizedForDisk, null, 2),
     'utf-8',
   );
 
   const docs = generateAllProjectFiles(normalizedProject);
   const staticMode = isStaticStack(normalizedProject.prd);
+
+  for (const filename of Object.keys(docs)) {
+    await assertNoSymlinkEscape(folderPath, path.join(folderPath, filename));
+  }
 
   if (staticMode) {
     await Promise.all(
@@ -219,6 +597,12 @@ export async function syncProjectFiles(
     const envPath = path.join(folderPath, '.env');
     const envExamplePath = path.join(folderPath, '.env.example');
     const gitignorePath = path.join(folderPath, '.gitignore');
+
+    await Promise.all([
+      assertNoSymlinkEscape(folderPath, envPath),
+      assertNoSymlinkEscape(folderPath, envExamplePath),
+      assertNoSymlinkEscape(folderPath, gitignorePath),
+    ]);
 
     const [existingEnv, existingEnvExample, existingGitignore] = await Promise.all([
       readTextIfExists(envPath),
@@ -262,7 +646,12 @@ export async function syncProjectFiles(
     await Promise.all(
       existingFiles
         .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
-        .map((orphan) => fs.unlink(path.join(designsDir, orphan)).catch(() => undefined)),
+        .map(async (orphan) => {
+          const orphanPath = path.join(designsDir, orphan);
+          const stat = await fs.lstat(orphanPath).catch(() => null);
+          if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
+          await fs.unlink(orphanPath).catch(() => undefined);
+        }),
     );
   } catch {
     // Ignore if designs directory cannot be listed
@@ -279,8 +668,8 @@ export async function openOrInitProject(
 ): Promise<OpenProjectResult> {
   try {
     const resolved = path.resolve(folderPath);
-    const stat = await fs.stat(resolved).catch(() => null);
-    if (!stat || !stat.isDirectory()) {
+    const stat = await fs.lstat(resolved).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
       return {
         ok: false,
         code: 'IO_ERROR',
@@ -291,16 +680,26 @@ export async function openOrInitProject(
     const projectJsonPath = await resolveExistingProjectJson(resolved);
     if (projectJsonPath) {
       try {
+        const jsonStat = await fs.stat(projectJsonPath);
+        if (jsonStat.size > MAX_PROJECT_JSON_BYTES) {
+          return {
+            ok: false,
+            code: 'INVALID_PROJECT',
+            message: 'Ukuran file project.json melebihi batas aman (10 MB).',
+          };
+        }
         const raw = await fs.readFile(projectJsonPath, 'utf-8');
-        const parsed = JSON.parse(raw) as VcmProject;
-        if (!parsed || parsed.version !== 1 || !parsed.prd || !Array.isArray(parsed.nodes)) {
+        const parsed = sanitizeLoadedProject(safeJsonParse(raw));
+        if (!parsed) {
           return {
             ok: false,
             code: 'INVALID_PROJECT',
             message: 'File project.json proyek Carbon rusak atau formatnya tidak dikenali.',
           };
         }
-        const existingEnv = await readTextIfExists(path.join(resolved, '.env'));
+        const envFilePath = path.join(resolved, '.env');
+        await assertNoSymlinkEscape(resolved, envFilePath);
+        const existingEnv = await readTextIfExists(envFilePath);
         const creds = existingEnv ? parseCredentialsFromEnv(existingEnv) : {};
         const hydratedDbConfig = normalizeDatabaseConfig(
           {
@@ -374,11 +773,15 @@ export async function saveDesignImage(
     throw new Error('Invalid image payload.');
   }
   const target = resolveDesignImagePath(folderPath, filename);
+  await assertNoSymlinkEscape(folderPath, target);
   await fs.mkdir(path.dirname(target), { recursive: true });
   const stripped = pngBase64.replace(/^data:image\/\w+;base64,/, '');
   const buffer = Buffer.from(stripped, 'base64');
   if (buffer.byteLength === 0 || buffer.byteLength > MAX_DESIGN_IMAGE_BYTES) {
     throw new Error(`Invalid design image size: ${buffer.byteLength} bytes`);
+  }
+  if (buffer.byteLength < PNG_SIGNATURE.byteLength || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error('Invalid PNG image header.');
   }
   await fs.writeFile(target, buffer);
 }
@@ -388,6 +791,7 @@ export async function renameDesignImages(
   pairs: RenameImagePair[],
 ): Promise<void> {
   const designsDir = path.resolve(folderPath, DESIGNS_DIR);
+  await assertNoSymlinkEscape(folderPath, designsDir);
   await fs.mkdir(designsDir, { recursive: true });
 
   const staged: Array<{ tmpPath: string; finalPath: string }> = [];
@@ -396,6 +800,8 @@ export async function renameDesignImages(
     if (pair.from === pair.to) continue;
     const fromPath = resolveDesignImagePath(folderPath, pair.from);
     const finalPath = resolveDesignImagePath(folderPath, pair.to);
+    await assertNoSymlinkEscape(folderPath, fromPath);
+    await assertNoSymlinkEscape(folderPath, finalPath);
     if (await pathExists(fromPath)) {
       const tmpPath = path.join(designsDir, `__vcm_tmp_${randomUUID()}.png`);
       await fs.rename(fromPath, tmpPath);
@@ -410,6 +816,7 @@ export async function renameDesignImages(
 
 export async function deleteDesignImage(folderPath: string, filename: string): Promise<void> {
   const target = resolveDesignImagePath(folderPath, filename);
+  await assertNoSymlinkEscape(folderPath, target);
   try {
     await fs.unlink(target);
   } catch (err) {
@@ -424,6 +831,7 @@ export async function readDesignImageDataUrl(
   filename: string,
 ): Promise<string | null> {
   const target = resolveDesignImagePath(folderPath, filename);
+  await assertNoSymlinkEscape(folderPath, target);
   try {
     const buffer = await fs.readFile(target);
     return `data:image/png;base64,${buffer.toString('base64')}`;
