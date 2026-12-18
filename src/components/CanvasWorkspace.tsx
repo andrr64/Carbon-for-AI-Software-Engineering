@@ -17,6 +17,7 @@ import {
   type OnNodeDrag,
 } from '@xyflow/react';
 import {
+  Box,
   Copy,
   Database,
   GripVertical,
@@ -122,16 +123,24 @@ interface ZoneDescriptor {
   label: string;
 }
 
+const ZONE_QUICK_ADD: Record<ZoneKey, { type: VcmNodeType; label: string; title: string }> = {
+  browser: { type: 'page', label: 'Halaman', title: 'Tambah Halaman baru di layer Browser' },
+  server: { type: 'endpoint', label: 'Proses', title: 'Tambah Proses Server baru di layer Server' },
+  database: { type: 'database', label: 'Tabel', title: 'Tambah Tabel Data baru di layer Database' },
+};
+
 interface StickyZoneHeadersProps {
   descriptors: ZoneDescriptor[];
   zones: Record<ZoneKey, ZoneMetric>;
   onStartResize: (zoneKey: ZoneKey, e: React.PointerEvent<HTMLDivElement>) => void;
+  onAddNode: (type: VcmNodeType) => void;
 }
 
 function StickyZoneHeaders({
   descriptors,
   zones,
   onStartResize,
+  onAddNode,
 }: StickyZoneHeadersProps) {
   const { x: viewportX, zoom } = useViewport();
 
@@ -145,8 +154,10 @@ function StickyZoneHeaders({
           const metric = zones[item.key];
           const visual = ZONE_VISUALS[item.key];
           const Icon = visual.Icon;
+          const quickAdd = ZONE_QUICK_ADD[item.key];
           const scaledWidth = metric.width * zoom;
           const showWidthHandle = scaledWidth >= 150;
+          const showQuickAdd = scaledWidth >= 230;
 
           return (
             <div
@@ -158,7 +169,7 @@ function StickyZoneHeaders({
                 width: scaledWidth,
                 height: 40,
               }}
-              className={`flex items-center justify-between border-x border-b px-3.5 backdrop-blur-sm ${visual.headerClass}`}
+              className={`flex items-center justify-between gap-2 border-x border-b px-3.5 backdrop-blur-sm ${visual.headerClass}`}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Icon className={`h-3.5 w-3.5 shrink-0 ${visual.iconClass}`} />
@@ -167,17 +178,35 @@ function StickyZoneHeaders({
                 </span>
               </span>
 
-              {showWidthHandle && (
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  title="Seret untuk memperlebar atau mempersempit layer"
-                  onPointerDown={(e) => onStartResize(item.key, e)}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="pointer-events-auto flex shrink-0 cursor-col-resize items-center gap-1 rounded px-1.5 py-1 font-mono text-[10px] opacity-75 transition hover:bg-background/40 hover:opacity-100"
-                >
-                  <span>{metric.width}px</span>
-                  <GripVertical className="h-3 w-3" />
+              {(showQuickAdd || showWidthHandle) && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {showQuickAdd && (
+                    <button
+                      type="button"
+                      onClick={() => onAddNode(quickAdd.type)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      title={quickAdd.title}
+                      className="pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card/90 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-2xs transition-colors hover:bg-card"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>{quickAdd.label}</span>
+                    </button>
+                  )}
+
+                  {showWidthHandle && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="Seret untuk memperlebar atau mempersempit layer"
+                      onPointerDown={(e) => onStartResize(item.key, e)}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="pointer-events-auto flex shrink-0 cursor-col-resize items-center gap-1 rounded px-1.5 py-1 font-mono text-[10px] opacity-75 transition hover:bg-background/40 hover:opacity-100"
+                    >
+                      <span>{metric.width}px</span>
+                      <GripVertical className="h-3 w-3" />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -842,45 +871,48 @@ function CanvasInner() {
   return (
     <div className="flex h-full w-full overflow-hidden">
       <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/95 px-4 py-2">
-          <div className="flex flex-wrap items-center gap-1">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
+              Tambah:
+            </span>
             <button
               type="button"
               onClick={() => addNode('page')}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+              title="Tambah Halaman / Layar Aplikasi (Browser)"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-900 shadow-2xs transition-colors hover:border-sky-500/60 hover:bg-sky-500/15 dark:text-sky-100"
             >
-              <span className="h-2 w-2 rounded-full bg-sky-500 dark:bg-sky-400" />
-              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Page</span>
+              <Monitor className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              <span>+ Halaman</span>
             </button>
             {!isStatic && (
               <>
                 <button
                   type="button"
-                  onClick={() => addNode('bounded_context')}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                  onClick={() => addNode('endpoint')}
+                  title="Tambah Proses Server (Endpoint)"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-900 shadow-2xs transition-colors hover:border-violet-500/60 hover:bg-violet-500/15 dark:text-violet-100"
                 >
-                  <span className="h-2 w-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />
-                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Bounded Context</span>
+                  <Server className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                  <span>+ Proses Server</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => addNode('endpoint')}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                  onClick={() => addNode('bounded_context')}
+                  title="Tambah Kelompok Domain (Bounded Context)"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-900 shadow-2xs transition-colors hover:border-indigo-500/60 hover:bg-indigo-500/15 dark:text-indigo-100"
                 >
-                  <span className="h-2 w-2 rounded-full bg-violet-500 dark:bg-violet-400" />
-                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Endpoint</span>
+                  <Box className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>+ Kelompok</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => addNode('database')}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent"
+                  title="Tambah Tabel Penyimpanan Data (Database)"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-900 shadow-2xs transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15 dark:text-emerald-100"
                 >
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Database</span>
+                  <Database className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>+ Tabel Data</span>
                 </button>
               </>
             )}
@@ -906,28 +938,28 @@ function CanvasInner() {
                   <button
                     type="button"
                     onClick={() => addNode('page')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-900 shadow-2xs transition-colors hover:border-sky-500/60 hover:bg-sky-500/15 dark:text-sky-100"
                   >
-                    <Monitor className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
-                    <span>+ Page</span>
+                    <Monitor className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    <span>+ Halaman</span>
                   </button>
                   {!isStatic && (
                     <>
                       <button
                         type="button"
                         onClick={() => addNode('endpoint')}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-900 shadow-2xs transition-colors hover:border-violet-500/60 hover:bg-violet-500/15 dark:text-violet-100"
                       >
-                        <Server className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
-                        <span>+ Endpoint</span>
+                        <Server className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                        <span>+ Proses Server</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => addNode('database')}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-900 shadow-2xs transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15 dark:text-emerald-100"
                       >
-                        <Database className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-                        <span>+ Database</span>
+                        <Database className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>+ Tabel Data</span>
                       </button>
                     </>
                   )}
@@ -956,6 +988,7 @@ function CanvasInner() {
             descriptors={zoneDescriptors}
             zones={zones}
             onStartResize={handleStartZoneResize}
+            onAddNode={addNode}
           />
 
           <ReactFlow
