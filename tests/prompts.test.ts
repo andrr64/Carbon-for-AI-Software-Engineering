@@ -225,4 +225,18 @@ describe('prompt generators', () => {
     expect(staticEn).toContain('Build the static page "Halaman Kasir" using HTML + CSS + JS');
     expect(staticEn).not.toContain('SCHEMA.md');
   });
+
+  it('includes indirect prompt-injection data boundary guardrails in both id and en prompts', () => {
+    const project = createPromptProject();
+    expect(generateBootstrapPrompt(project)).toContain('Catatan Keamanan:');
+    expect(generateFeatureSlicePrompt(project, 's1')).toContain('Catatan Keamanan:');
+    expect(generateBuildPagePrompt(project, 'p1')).toContain('Catatan Keamanan:');
+    expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Catatan Keamanan:');
+
+    project.prd.language = 'en';
+    expect(generateBootstrapPrompt(project)).toContain('Security Note:');
+    expect(generateFeatureSlicePrompt(project, 's1')).toContain('Security Note:');
+    expect(generateBuildPagePrompt(project, 'p1')).toContain('Security Note:');
+    expect(generateDesignPrompt(project, 'p1', 'html')).toContain('Security Note:');
+  });
 });

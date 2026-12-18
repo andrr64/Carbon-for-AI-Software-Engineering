@@ -9,6 +9,7 @@ import {
   readDesignImageDataUrl,
   removeRecentProject,
   renameDesignImages,
+  sanitizeLoadedProject,
   saveDesignImage,
   syncProjectFiles,
 } from './projectFs';
@@ -24,6 +25,7 @@ const authorizedFolders = new AuthorizedFolderRegistry();
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const APP_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
 const APP_INDEX_HTML_URL = pathToFileURL(APP_INDEX_HTML_PATH).href;
+const MAX_CLIPBOARD_TEXT_CHARS = 500_000;
 
 function assertIpcSender(event: Electron.IpcMainInvokeEvent): void {
   if (!isValidIpcSender(event.senderFrame?.url, DEV_SERVER_URL, APP_INDEX_HTML_URL)) {
@@ -113,10 +115,11 @@ function registerIpcHandlers(): void {
     try {
       assertIpcSender(event);
       authorizedFolders.assertAuthorized(folderPath);
-      if (!project || typeof project !== 'object' || !project.prd || !Array.isArray(project.nodes)) {
+      const sanitized = sanitizeLoadedProject(project);
+      if (!sanitized) {
         throw new Error('Invalid project payload.');
       }
-      await syncProjectFiles(folderPath, project, getRecentStorePath());
+      await syncProjectFiles(folderPath, sanitized, getRecentStorePath());
       return { ok: true };
     } catch (err) {
       return {
@@ -209,7 +212,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('vcm:copy-text', async (event, text: string) => {
     assertIpcSender(event);
     if (typeof text === 'string') {
-      clipboard.writeText(text);
+      clipboard.writeText(text.slice(0, MAX_CLIPBOARD_TEXT_CHARS));
     }
   });
 }

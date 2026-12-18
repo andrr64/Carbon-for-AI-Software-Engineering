@@ -9,6 +9,7 @@ import {
   readDesignImageDataUrl,
   removeRecentProject,
   renameDesignImages,
+  sanitizeLoadedProject,
   saveDesignImage,
   syncProjectFiles,
 } from '../electron/projectFs';
@@ -368,5 +369,94 @@ describe('projectFs strict local sync & image lifecycle', () => {
         /Symlink/,
       );
     }
+  });
+
+  it('enforces entity/string bounds, writes project.json atomically, and preserves unreferenced PNGs on openOrInitProject', async () => {
+    const oversizedRaw = {
+      version: 1,
+      prd: {
+        projectName: `App\0${'X'.repeat(500)}`,
+        description: `Desc\0${'Y'.repeat(12_000)}`,
+        language: 'id',
+        techStackPreset: 'Next.js',
+        techStackCustom: '',
+        visualTheme: { primaryColor: '#2563eb', style: 'Modern', notes: '' },
+        roles: Array.from({ length: 80 }, (_, idx) => ({
+          id: `r_${idx}`,
+          name: `Role ${idx}`,
+          description: '',
+        })),
+      },
+      nodes: Array.from({ length: 600 }, (_, idx) => ({
+        id: `n_${idx}`,
+        type: 'database',
+        position: { x: idx * 10, y: 0 },
+        data: {
+          kind: 'database',
+          name: `tbl_${idx}`,
+          description: '',
+          columns:
+            idx === 0
+              ? Array.from({ length: 150 }, (__, cIdx) => ({
+                  id: `c_${cIdx}`,
+                  name: `col_${cIdx}`,
+                  type: 'text',
+                  required: true,
+                  notes: 'Z'.repeat(12_000),
+                }))
+              : [],
+        },
+      })),
+      edges: Array.from({ length: 1700 }, (_, idx) => ({
+        id: `e_${idx}`,
+        source: 'n_0',
+        target: 'n_1',
+        kind: 'database_relation',
+        cardinality: 'one_to_many',
+      })),
+    };
+
+    const sanitized = sanitizeLoadedProject(oversizedRaw);
+    expect(sanitized).not.toBeNull();
+    if (!sanitized) return;
+
+    expect(sanitized.prd.projectName).toHaveLength(200);
+    expect(sanitized.prd.projectName).not.toContain('\0');
+    expect(sanitized.prd.description).toHaveLength(10_000);
+    expect(sanitized.prd.description).not.toContain('\0');
+    expect(sanitized.prd.roles).toHaveLength(50);
+    expect(sanitized.nodes).toHaveLength(500);
+    expect(sanitized.edges).toHaveLength(1500);
+    const firstDb = sanitized.nodes[0];
+    expect(firstDb.type).toBe('database');
+    if (firstDb.type === 'database') {
+      expect(firstDb.data.columns).toHaveLength(120);
+      expect(firstDb.data.columns[0].notes).toHaveLength(10_000);
+    }
+
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'non-destructive-open');
+    await fs.mkdir(projectDir);
+    const initRes = await openOrInitProject(projectDir);
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok) return;
+
+    const samplePng = makeMockPngBase64('keep-on-open');
+    await saveDesignImage(projectDir, 'unindexed-100-01.png', samplePng);
+
+    // Reopening an existing project must NOT destructively remove unreferenced PNGs
+    const reopened = await openOrInitProject(projectDir);
+    expect(reopened.ok).toBe(true);
+    const afterOpenFiles = await fs.readdir(path.join(projectDir, 'docs', 'designs'));
+    expect(afterOpenFiles).toContain('unindexed-100-01.png');
+
+    // No atomic temp files left behind in .carbon/
+    const carbonEntries = await fs.readdir(path.join(projectDir, '.carbon'));
+    expect(carbonEntries).toEqual(['project.json']);
+
+    // Explicit syncProjectFiles (from active UI save) cleans up orphan PNGs
+    await syncProjectFiles(projectDir, initRes.project);
+    const afterSyncFiles = await fs.readdir(path.join(projectDir, 'docs', 'designs'));
+    expect(afterSyncFiles).toEqual([]);
   });
 });

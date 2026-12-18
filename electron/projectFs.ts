@@ -40,16 +40,41 @@ const LEGACY_VCM_DIR = '.vcm';
 const PROJECT_FILE = 'project.json';
 const DESIGNS_DIR = path.join('docs', 'designs');
 const MAX_RECENT_PROJECTS = 12;
+const MAX_RECENT_JSON_BYTES = 1 * 1024 * 1024;
 const MAX_DESIGN_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 10 * 1024 * 1024;
+const MAX_NODES = 500;
+const MAX_EDGES = 1500;
+const MAX_ROLES = 50;
+const MAX_SECTIONS_PER_PAGE = 60;
+const MAX_GRID_ITEMS_PER_SECTION = 48;
+const MAX_IMAGES_PER_PAGE = 30;
+const MAX_COLUMNS_PER_TABLE = 120;
+const MAX_SHORT_TEXT = 200;
+const MAX_LONG_TEXT = 10_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
+function asBoundedString(value: unknown, maxLen: number, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.replace(/\0/g, '').slice(0, maxLen);
+}
+
+async function writeFileAtomic(targetPath: string, content: string, mode?: number): Promise<void> {
+  const tmpPath = `${targetPath}.tmp-${randomUUID()}`;
+  try {
+    await fs.writeFile(tmpPath, content, {
+      encoding: 'utf-8',
+      ...(mode !== undefined ? { mode } : {}),
+    });
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw err;
+  }
 }
 
 function isWithinDirectory(rootAbs: string, targetAbs: string): boolean {
@@ -185,10 +210,11 @@ function sanitizeSectionGrid(raw: unknown): PageSectionGrid | undefined {
           (item): item is Record<string, unknown> =>
             isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0,
         )
+        .slice(0, MAX_GRID_ITEMS_PER_SECTION)
         .map((item) => ({
-          id: item.id as string,
-          title: asString(item.title),
-          content: asString(item.content),
+          id: asBoundedString(item.id, MAX_SHORT_TEXT),
+          title: asBoundedString(item.title, MAX_SHORT_TEXT),
+          content: asBoundedString(item.content, MAX_LONG_TEXT),
         }))
     : [];
   return { columns, items };
@@ -207,17 +233,23 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
   const rawVisual = isPlainObject(rawPrd.visualTheme) ? rawPrd.visualTheme : {};
   const roles: ProjectRole[] = Array.isArray(rawPrd.roles)
     ? rawPrd.roles
-        .filter((r): r is Record<string, unknown> => isPlainObject(r) && typeof r.id === 'string' && typeof r.name === 'string')
+        .filter(
+          (r): r is Record<string, unknown> =>
+            isPlainObject(r) && typeof r.id === 'string' && r.id.length > 0 && typeof r.name === 'string',
+        )
+        .slice(0, MAX_ROLES)
         .map((r) => ({
-          id: r.id as string,
-          name: r.name as string,
-          description: asString(r.description),
+          id: asBoundedString(r.id, MAX_SHORT_TEXT),
+          name: asBoundedString(r.name, MAX_SHORT_TEXT),
+          description: asBoundedString(r.description, MAX_LONG_TEXT),
         }))
     : [];
 
   const nodes: VcmNode[] = [];
-  for (const rawNode of raw.nodes) {
+  for (const rawNode of raw.nodes.slice(0, MAX_NODES)) {
     if (!isPlainObject(rawNode) || typeof rawNode.id !== 'string' || !rawNode.id) continue;
+    const nodeId = asBoundedString(rawNode.id, MAX_SHORT_TEXT);
+    if (!nodeId) continue;
     if (!isPlainObject(rawNode.position)) continue;
     const x = rawNode.position.x;
     const y = rawNode.position.y;
@@ -256,9 +288,10 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
                 typeof img.order === 'number' &&
                 Number.isFinite(img.order),
             )
+            .slice(0, MAX_IMAGES_PER_PAGE)
             .map((img) => ({
-              id: img.id as string,
-              filename: img.filename as string,
+              id: asBoundedString(img.id, MAX_SHORT_TEXT),
+              filename: asBoundedString(img.filename, MAX_SHORT_TEXT),
               order: img.order as number,
             }))
         : [];
@@ -269,28 +302,29 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
               (sec): sec is Record<string, unknown> =>
                 isPlainObject(sec) && typeof sec.id === 'string' && sec.id.length > 0,
             )
+            .slice(0, MAX_SECTIONS_PER_PAGE)
             .map((sec) => {
               const grid = sanitizeSectionGrid(sec.grid);
               return {
-                id: sec.id as string,
-                title: asString(sec.title),
-                content: asString(sec.content),
+                id: asBoundedString(sec.id, MAX_SHORT_TEXT),
+                title: asBoundedString(sec.title, MAX_SHORT_TEXT),
+                content: asBoundedString(sec.content, MAX_LONG_TEXT),
                 ...(grid ? { grid } : {}),
               };
             })
         : undefined;
 
       nodes.push({
-        id: rawNode.id,
+        id: nodeId,
         type: 'page',
         position: { x, y },
         ...(size ? { size } : {}),
         ...(manualSize ? { manualSize } : {}),
         data: {
           kind: 'page',
-          name: asString(d.name, 'Halaman'),
-          slugCode: asString(d.slugCode, '100'),
-          description: asString(d.description),
+          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Halaman'),
+          slugCode: asBoundedString(d.slugCode, 32, '100'),
+          description: asBoundedString(d.description, MAX_LONG_TEXT),
           ...(sections !== undefined ? { sections } : {}),
           access: sanitizeAccessControl(d.access),
           images,
@@ -298,16 +332,16 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
       });
     } else if (rawNode.type === 'bounded_context') {
       nodes.push({
-        id: rawNode.id,
+        id: nodeId,
         type: 'bounded_context',
         position: { x, y },
         ...(size ? { size } : {}),
         ...(manualSize ? { manualSize } : {}),
         data: {
           kind: 'bounded_context',
-          name: asString(d.name, 'Bounded Context'),
-          description: asString(d.description),
-          color: normalizeHexColor(asString(d.color, '#6366f1'), '#6366f1'),
+          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Bounded Context'),
+          description: asBoundedString(d.description, MAX_LONG_TEXT),
+          color: normalizeHexColor(asBoundedString(d.color, 32, '#6366f1'), '#6366f1'),
         },
       });
     } else if (rawNode.type === 'endpoint') {
@@ -315,20 +349,23 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         ? d.crud.filter((op): op is CrudOperation => typeof op === 'string' && VALID_CRUD_OPS.has(op as CrudOperation))
         : [];
       nodes.push({
-        id: rawNode.id,
+        id: nodeId,
         type: 'endpoint',
         position: { x, y },
         ...(size ? { size } : {}),
         ...(manualSize ? { manualSize } : {}),
         data: {
           kind: 'endpoint',
-          name: asString(d.name, 'Endpoint'),
-          boundedContextId: typeof d.boundedContextId === 'string' ? d.boundedContextId : null,
+          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
+          boundedContextId:
+            typeof d.boundedContextId === 'string' && d.boundedContextId.length > 0
+              ? asBoundedString(d.boundedContextId, MAX_SHORT_TEXT)
+              : null,
           crud,
           access: sanitizeAccessControl(d.access),
-          description: asString(d.description),
-          validationRules: asString(d.validationRules),
-          expectedResult: asString(d.expectedResult),
+          description: asBoundedString(d.description, MAX_LONG_TEXT),
+          validationRules: asBoundedString(d.validationRules, MAX_LONG_TEXT),
+          expectedResult: asBoundedString(d.expectedResult, MAX_LONG_TEXT),
         },
       });
     } else if (rawNode.type === 'database') {
@@ -338,27 +375,28 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
               (col): col is Record<string, unknown> =>
                 isPlainObject(col) && typeof col.id === 'string' && typeof col.name === 'string',
             )
+            .slice(0, MAX_COLUMNS_PER_TABLE)
             .map((col) => ({
-              id: col.id as string,
-              name: col.name as string,
+              id: asBoundedString(col.id, MAX_SHORT_TEXT),
+              name: asBoundedString(col.name, MAX_SHORT_TEXT),
               type:
                 typeof col.type === 'string' && VALID_COLUMN_TYPES.has(col.type as ColumnType)
                   ? (col.type as ColumnType)
                   : 'text',
               required: Boolean(col.required),
-              notes: asString(col.notes),
+              notes: asBoundedString(col.notes, MAX_LONG_TEXT),
             }))
         : [];
       nodes.push({
-        id: rawNode.id,
+        id: nodeId,
         type: 'database',
         position: { x, y },
         ...(size ? { size } : {}),
         ...(manualSize ? { manualSize } : {}),
         data: {
           kind: 'database',
-          name: asString(d.name, 'table'),
-          description: asString(d.description),
+          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'table'),
+          description: asBoundedString(d.description, MAX_LONG_TEXT),
           columns,
         },
       });
@@ -367,7 +405,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
 
   const edges: VcmEdge[] = [];
   if (Array.isArray(raw.edges)) {
-    for (const rawEdge of raw.edges) {
+    for (const rawEdge of raw.edges.slice(0, MAX_EDGES)) {
       if (
         !isPlainObject(rawEdge) ||
         typeof rawEdge.id !== 'string' ||
@@ -376,13 +414,20 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
       ) {
         continue;
       }
+      const edgeId = asBoundedString(rawEdge.id, MAX_SHORT_TEXT);
+      const source = asBoundedString(rawEdge.source, MAX_SHORT_TEXT);
+      const target = asBoundedString(rawEdge.target, MAX_SHORT_TEXT);
+      if (!edgeId || !source || !target) continue;
+
       if (rawEdge.kind === 'page_to_page') {
         edges.push({
-          id: rawEdge.id,
-          source: rawEdge.source,
-          target: rawEdge.target,
+          id: edgeId,
+          source,
+          target,
           kind: 'page_to_page',
-          ...(typeof rawEdge.label === 'string' ? { label: rawEdge.label } : {}),
+          ...(typeof rawEdge.label === 'string'
+            ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
+            : {}),
         });
       } else if (rawEdge.kind === 'page_to_endpoint' || rawEdge.kind === 'page_to_context') {
         const status: SliceStatus =
@@ -390,9 +435,9 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
             ? (rawEdge.status as SliceStatus)
             : 'todo';
         edges.push({
-          id: rawEdge.id,
-          source: rawEdge.source,
-          target: rawEdge.target,
+          id: edgeId,
+          source,
+          target,
           kind: rawEdge.kind,
           status,
         });
@@ -403,12 +448,14 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
             ? (rawEdge.cardinality as DbCardinality)
             : 'one_to_many';
         edges.push({
-          id: rawEdge.id,
-          source: rawEdge.source,
-          target: rawEdge.target,
+          id: edgeId,
+          source,
+          target,
           kind: 'database_relation',
           cardinality,
-          ...(typeof rawEdge.label === 'string' ? { label: rawEdge.label } : {}),
+          ...(typeof rawEdge.label === 'string'
+            ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
+            : {}),
         });
       }
     }
@@ -437,22 +484,25 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
 
   return {
     version: 1,
-    createdAt: asString(raw.createdAt, new Date().toISOString()),
-    updatedAt: asString(raw.updatedAt, new Date().toISOString()),
+    createdAt: asBoundedString(raw.createdAt, 64, new Date().toISOString()),
+    updatedAt: asBoundedString(raw.updatedAt, 64, new Date().toISOString()),
     ...(layout ? { layout } : {}),
     prd: {
-      projectName: asString(rawPrd.projectName),
-      description: asString(rawPrd.description),
+      projectName: asBoundedString(rawPrd.projectName, MAX_SHORT_TEXT),
+      description: asBoundedString(rawPrd.description, MAX_LONG_TEXT),
       language: rawPrd.language === 'en' ? 'en' : 'id',
-      techStackPreset: asString(rawPrd.techStackPreset),
-      techStackCustom: asString(rawPrd.techStackCustom),
+      techStackPreset: asBoundedString(rawPrd.techStackPreset, MAX_SHORT_TEXT),
+      techStackCustom: asBoundedString(rawPrd.techStackCustom, MAX_SHORT_TEXT),
       visualTheme: {
-        primaryColor: normalizeHexColor(asString(rawVisual.primaryColor, '#2563eb'), '#2563eb'),
-        style: asString(rawVisual.style, 'Modern Minimalist'),
+        primaryColor: normalizeHexColor(
+          asBoundedString(rawVisual.primaryColor, 32, '#2563eb'),
+          '#2563eb',
+        ),
+        style: asBoundedString(rawVisual.style, MAX_SHORT_TEXT, 'Modern Minimalist'),
         ...(rawVisual.mode === 'light' || rawVisual.mode === 'dark' || rawVisual.mode === 'both'
           ? { mode: rawVisual.mode }
           : {}),
-        notes: asString(rawVisual.notes),
+        notes: asBoundedString(rawVisual.notes, MAX_LONG_TEXT),
       },
       ...(isPlainObject(rawPrd.uiDesignSystem)
         ? { uiDesignSystem: rawPrd.uiDesignSystem as unknown as VcmProject['prd']['uiDesignSystem'] }
@@ -518,13 +568,17 @@ export function createInitialProject(folderPath: string): VcmProject {
 
 export async function loadRecentProjects(recentStorePath: string): Promise<RecentProject[]> {
   try {
+    const stat = await fs.stat(recentStorePath);
+    if (stat.size > MAX_RECENT_JSON_BYTES) return [];
     const raw = await fs.readFile(recentStorePath, 'utf-8');
     const parsed = safeJsonParse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is RecentProject =>
-        Boolean(item && typeof item.folderPath === 'string' && typeof item.projectName === 'string'),
-    );
+    return parsed
+      .filter(
+        (item): item is RecentProject =>
+          Boolean(item && typeof item.folderPath === 'string' && typeof item.projectName === 'string'),
+      )
+      .slice(0, MAX_RECENT_PROJECTS);
   } catch {
     return [];
   }
@@ -535,7 +589,7 @@ async function saveRecentProjects(
   items: RecentProject[],
 ): Promise<RecentProject[]> {
   await fs.mkdir(path.dirname(recentStorePath), { recursive: true });
-  await fs.writeFile(recentStorePath, JSON.stringify(items, null, 2), 'utf-8');
+  await writeFileAtomic(recentStorePath, JSON.stringify(items, null, 2));
   return items;
 }
 
@@ -572,7 +626,9 @@ export async function syncProjectFiles(
   folderPath: string,
   project: VcmProject,
   recentStorePath?: string,
+  options?: { cleanOrphanImages?: boolean },
 ): Promise<void> {
+  const cleanOrphanImages = options?.cleanOrphanImages ?? true;
   const metaDirName = await resolveMetadataDir(folderPath);
   const metaDir = path.join(folderPath, metaDirName);
   const designsDir = path.join(folderPath, DESIGNS_DIR);
@@ -601,13 +657,9 @@ export async function syncProjectFiles(
     updatedAt: new Date().toISOString(),
   };
 
-  // Persist project.json WITHOUT real database username/password secrets
+  // Persist project.json WITHOUT real database username/password secrets (atomically)
   const sanitizedForDisk = stripDatabaseSecrets(normalizedProject);
-  await fs.writeFile(
-    projectJsonFile,
-    JSON.stringify(sanitizedForDisk, null, 2),
-    'utf-8',
-  );
+  await writeFileAtomic(projectJsonFile, JSON.stringify(sanitizedForDisk, null, 2));
 
   const docs = generateAllProjectFiles(normalizedProject);
   const staticMode = isStaticStack(normalizedProject.prd);
@@ -653,37 +705,40 @@ export async function syncProjectFiles(
       ...Object.entries(docs).map(([filename, content]) =>
         fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
       ),
-      fs.writeFile(envPath, nextEnvContent, 'utf-8'),
+      fs.writeFile(envPath, nextEnvContent, { encoding: 'utf-8', mode: 0o600 }),
       fs.writeFile(envExamplePath, nextEnvExampleContent, 'utf-8'),
       fs.writeFile(gitignorePath, nextGitignoreContent, 'utf-8'),
     ]);
+    await fs.chmod(envPath, 0o600).catch(() => undefined);
   }
 
-  // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode
-  const referenced = new Set<string>();
-  for (const node of normalizedProject.nodes) {
-    if (node.type === 'page') {
-      const pageNode = node as VcmNode<PageNodeData>;
-      for (const img of pageNode.data.images) {
-        referenced.add(img.filename);
+  // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode (only on active sync)
+  if (cleanOrphanImages) {
+    const referenced = new Set<string>();
+    for (const node of normalizedProject.nodes) {
+      if (node.type === 'page') {
+        const pageNode = node as VcmNode<PageNodeData>;
+        for (const img of pageNode.data.images) {
+          referenced.add(img.filename);
+        }
       }
     }
-  }
 
-  try {
-    const existingFiles = await fs.readdir(designsDir);
-    await Promise.all(
-      existingFiles
-        .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
-        .map(async (orphan) => {
-          const orphanPath = path.join(designsDir, orphan);
-          const stat = await fs.lstat(orphanPath).catch(() => null);
-          if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
-          await fs.unlink(orphanPath).catch(() => undefined);
-        }),
-    );
-  } catch {
-    // Ignore if designs directory cannot be listed
+    try {
+      const existingFiles = await fs.readdir(designsDir);
+      await Promise.all(
+        existingFiles
+          .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
+          .map(async (orphan) => {
+            const orphanPath = path.join(designsDir, orphan);
+            const stat = await fs.lstat(orphanPath).catch(() => null);
+            if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
+            await fs.unlink(orphanPath).catch(() => undefined);
+          }),
+      );
+    } catch {
+      // Ignore if designs directory cannot be listed
+    }
   }
 
   if (recentStorePath) {
@@ -750,7 +805,9 @@ export async function openOrInitProject(
           },
         };
 
-        await syncProjectFiles(resolved, hydratedProject, recentStorePath);
+        await syncProjectFiles(resolved, hydratedProject, recentStorePath, {
+          cleanOrphanImages: false,
+        });
         return {
           ok: true,
           folderPath: resolved,
