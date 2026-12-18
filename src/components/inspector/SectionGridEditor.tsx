@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, LayoutGrid, X } from 'lucide-react';
 import { PAGE_SECTION_GRID_COLUMNS } from '@/shared/pageSections';
 import type {
   PageSectionGrid,
@@ -37,6 +37,16 @@ function syncTextareaHeight(el: HTMLTextAreaElement | null): void {
   el.style.height = '0px';
   const borderHeight = el.offsetHeight - el.clientHeight;
   el.style.height = `${el.scrollHeight + borderHeight}px`;
+}
+
+function ColumnGlyph({ count }: { count: number }) {
+  return (
+    <span aria-hidden="true" className="inline-flex items-center gap-[2px]">
+      {Array.from({ length: count }).map((_, i) => (
+        <span key={i} className="h-2.5 w-[3px] rounded-[1px] bg-current opacity-75" />
+      ))}
+    </span>
+  );
 }
 
 export function SectionGridEditor({
@@ -88,10 +98,10 @@ export function SectionGridEditor({
 
   if (!grid) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-dashed border-border/90 bg-secondary/20 px-2.5 py-1.5">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <LayoutGrid className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
-          <span>Detail Grid</span>
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+          <span>Grid</span>
         </span>
         <div className="flex flex-wrap items-center gap-1">
           {([2, 3, 4] as PageSectionGridColumns[]).map((cols) => (
@@ -99,10 +109,11 @@ export function SectionGridEditor({
               key={cols}
               type="button"
               onClick={() => onSetGrid(cols)}
-              className="inline-flex cursor-pointer items-center gap-0.5 rounded-md border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-foreground transition hover:border-sky-500/60 hover:bg-sky-500/10 hover:text-sky-700 dark:hover:text-sky-300"
+              title={`${cols} kolom`}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
             >
-              <Plus className="h-2.5 w-2.5 text-sky-500 dark:text-sky-400" />
-              <span>{cols} Kolom</span>
+              <ColumnGlyph count={cols} />
+              <span>{cols}K</span>
             </button>
           ))}
         </div>
@@ -118,15 +129,15 @@ export function SectionGridEditor({
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-sky-500/25 bg-sky-500/[0.03] p-2">
-      <div className="flex items-center justify-between gap-1.5">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-          <LayoutGrid className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-          <span>Grid ({grid.items.length} item)</span>
+    <div className="space-y-2 rounded-lg border border-border bg-card/70 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+          <span>Grid · {grid.items.length} item</span>
         </span>
 
-        <div className="flex items-center gap-1">
-          <div className="flex rounded-md border border-border bg-card p-0.5">
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-md border border-border bg-background p-0.5">
             {PAGE_SECTION_GRID_COLUMNS.map((cols) => (
               <button
                 key={cols}
@@ -134,7 +145,7 @@ export function SectionGridEditor({
                 onClick={() => onSetGrid(cols)}
                 title={`${cols} kolom`}
                 className={cn(
-                  'cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold transition',
+                  'cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
                   grid.columns === cols
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -145,16 +156,13 @@ export function SectionGridEditor({
             ))}
           </div>
 
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon"
             onClick={onRemoveGrid}
-            className="h-6 w-6 hover:bg-rose-500/15 hover:text-rose-500"
-            title="Hapus grid dari section ini"
+            className="cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-destructive"
           >
-            <Trash2 className="h-3 w-3" />
-          </Button>
+            Hapus
+          </button>
         </div>
       </div>
 
@@ -168,16 +176,14 @@ export function SectionGridEditor({
               type="button"
               onClick={() => setSelectedItemId(item.id)}
               className={cn(
-                'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition',
+                'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors',
                 isSelected
-                  ? 'border-sky-500 bg-sky-500/12 text-foreground ring-1 ring-sky-500/30'
-                  : 'border-border bg-card text-muted-foreground hover:border-sky-500/50 hover:text-foreground',
+                  ? 'border-foreground bg-secondary text-foreground'
+                  : 'border-border bg-background/60 text-muted-foreground hover:border-ring hover:text-foreground',
               )}
             >
-              <span className="font-mono text-[9px] font-bold text-sky-700 dark:text-sky-300">
-                #{idx + 1}
-              </span>
-              <span className="w-full truncate text-[10px] font-medium">{tileLabel}</span>
+              <span className="font-mono text-[9px] text-muted-foreground">#{idx + 1}</span>
+              <span className="w-full truncate text-[11px] font-medium">{tileLabel}</span>
             </button>
           );
         })}
@@ -185,18 +191,17 @@ export function SectionGridEditor({
         <button
           type="button"
           onClick={handleAddTile}
-          className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-sky-500/45 bg-sky-500/[0.04] px-2 py-1.5 text-[10px] font-medium text-sky-700 transition hover:border-sky-500/75 hover:bg-sky-500/10 dark:text-sky-300"
+          className="flex min-h-[42px] cursor-pointer items-center justify-center rounded-md border border-dashed border-border bg-background/40 px-2 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
           title="Tambah kotak item ke dalam grid"
         >
-          <Plus className="h-3 w-3 shrink-0" />
-          <span>Item</span>
+          + Item
         </button>
       </div>
 
       {selectedItem && (
-        <div className="space-y-1.5 rounded-md border border-border bg-card p-2">
+        <div className="space-y-1.5 rounded-md border border-border bg-background/70 p-2">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[10px] font-semibold text-muted-foreground">
+            <span className="text-[11px] font-medium text-muted-foreground">
               Item #{selectedIndex + 1} dari {grid.items.length}
             </span>
             <div className="flex items-center gap-0.5">
@@ -207,6 +212,7 @@ export function SectionGridEditor({
                 disabled={selectedIndex <= 0}
                 onClick={() => onReorderItem(selectedIndex, selectedIndex - 1)}
                 className="h-6 w-6"
+                aria-label="Geser item ke kiri"
                 title="Geser item ke kiri"
               >
                 <ArrowLeft className="h-3 w-3" />
@@ -218,6 +224,7 @@ export function SectionGridEditor({
                 disabled={selectedIndex >= grid.items.length - 1}
                 onClick={() => onReorderItem(selectedIndex, selectedIndex + 1)}
                 className="h-6 w-6"
+                aria-label="Geser item ke kanan"
                 title="Geser item ke kanan"
               >
                 <ArrowRight className="h-3 w-3" />
@@ -227,10 +234,11 @@ export function SectionGridEditor({
                 variant="ghost"
                 size="icon"
                 onClick={() => onRemoveItem(selectedItem.id)}
-                className="h-6 w-6 hover:bg-rose-500/15 hover:text-rose-500"
+                className="h-6 w-6 hover:bg-destructive/10 hover:text-destructive"
+                aria-label="Hapus item grid"
                 title="Hapus item grid"
               >
-                <Trash2 className="h-3 w-3" />
+                <X className="h-3 w-3" />
               </Button>
             </div>
           </div>
@@ -240,7 +248,7 @@ export function SectionGridEditor({
             value={selectedItem.title}
             onChange={(e) => onUpdateItem(selectedItem.id, { title: e.target.value })}
             placeholder="Judul item grid (mis. Kolom Kiri, Fitur 1)..."
-            className="h-7 bg-background/80 px-2 text-xs font-medium"
+            className="h-7 bg-card px-2 text-xs font-medium"
           />
 
           <Textarea
@@ -251,8 +259,8 @@ export function SectionGridEditor({
               syncTextareaHeight(e.currentTarget);
               onUpdateItem(selectedItem.id, { content: e.target.value });
             }}
-            placeholder="Jelaskan isi, ikon, gambar, atau aksi di kotak grid ini..."
-            className="min-h-[56px] resize-none overflow-hidden bg-background/60 text-xs"
+            placeholder="Jelaskan isi, komponen, atau aksi di kotak grid ini..."
+            className="min-h-[56px] resize-none overflow-hidden bg-card text-xs"
           />
         </div>
       )}
