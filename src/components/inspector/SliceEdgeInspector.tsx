@@ -115,7 +115,7 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
         )}
 
         <p className="text-[11px] text-muted-foreground">
-          {dbCount} tabel di <code className="text-foreground">SCHEMA.md</code> dipilih otomatis oleh AI.
+          {dbCount} tabel di <code className="text-foreground">docs/specs/SCHEMA.md</code> dipilih otomatis oleh AI.
         </p>
       </div>
 

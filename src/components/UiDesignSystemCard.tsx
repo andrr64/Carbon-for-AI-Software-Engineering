@@ -118,8 +118,8 @@ export function UiDesignSystemCard() {
     await window.vcmApi.copyText(designSystemMarkdown);
     showToast(
       prd.language === 'id'
-        ? 'DESIGN_SYSTEM.md tersalin ke clipboard'
-        : 'DESIGN_SYSTEM.md copied to clipboard',
+        ? 'docs/specs/DESIGN_SYSTEM.md tersalin ke clipboard'
+        : 'docs/specs/DESIGN_SYSTEM.md copied to clipboard',
     );
   };
 
@@ -133,11 +133,11 @@ export function UiDesignSystemCard() {
               <span>UI System Design Rule</span>
             </CardTitle>
             <CardDescription className="mt-1">
-              Pilih template desain &amp; warna utama — Carbon otomatis menyusun leveling warna <code className="font-mono text-[11px]">50–950</code>, token surface, dan aturan UI ke <code className="font-mono text-[11px]">DESIGN_SYSTEM.md</code>.
+              Pilih template desain &amp; warna utama — Carbon otomatis menyusun leveling warna <code className="font-mono text-[11px]">50–950</code>, token surface, dan aturan UI ke <code className="font-mono text-[11px]">docs/specs/DESIGN_SYSTEM.md</code>.
             </CardDescription>
           </div>
           <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
-            DESIGN_SYSTEM.md
+            docs/specs/DESIGN_SYSTEM.md
           </Badge>
         </div>
       </CardHeader>

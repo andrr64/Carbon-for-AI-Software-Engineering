@@ -167,7 +167,7 @@ describe('prompt generators', () => {
     );
     expect(prompt).toContain('Bounded Context "Transaksi"');
     expect(prompt).toContain('create, update');
-    expect(prompt).toContain('Otomatis oleh AI dari SCHEMA.md');
+    expect(prompt).toContain('Otomatis oleh AI dari docs/specs/SCHEMA.md');
     expect(prompt).toContain('orders, products');
     expect(prompt).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
   });
@@ -176,7 +176,7 @@ describe('prompt generators', () => {
     const prompt = generateFeatureSlicePrompt(createPromptProject(), 's_ctx');
     expect(prompt).toContain('Bounded Context "Laporan"');
     expect(prompt).toContain('Rancang dan implementasikan sendiri seluruh endpoint/CRUD');
-    expect(prompt).toContain('Otomatis oleh AI dari SCHEMA.md');
+    expect(prompt).toContain('Otomatis oleh AI dari docs/specs/SCHEMA.md');
   });
 
   it('generates Build Page prompts for full-stack (with sections, grids, access, and server connections) and static stacks', () => {
@@ -226,15 +226,17 @@ describe('prompt generators', () => {
     expect(staticEn).not.toContain('SCHEMA.md');
   });
 
-  it('includes indirect prompt-injection data boundary guardrails in both id and en prompts', () => {
+  it('includes indirect prompt-injection data boundary guardrails and docs/specs/ paths in both id and en prompts', () => {
     const project = createPromptProject();
     expect(generateBootstrapPrompt(project)).toContain('Catatan Keamanan:');
+    expect(generateBootstrapPrompt(project)).toContain('docs/specs/PRD.md');
     expect(generateFeatureSlicePrompt(project, 's1')).toContain('Catatan Keamanan:');
     expect(generateBuildPagePrompt(project, 'p1')).toContain('Catatan Keamanan:');
     expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Catatan Keamanan:');
 
     project.prd.language = 'en';
     expect(generateBootstrapPrompt(project)).toContain('Security Note:');
+    expect(generateBootstrapPrompt(project)).toContain('docs/specs/SCHEMA.md');
     expect(generateFeatureSlicePrompt(project, 's1')).toContain('Security Note:');
     expect(generateBuildPagePrompt(project, 'p1')).toContain('Security Note:');
     expect(generateDesignPrompt(project, 'p1', 'html')).toContain('Security Note:');

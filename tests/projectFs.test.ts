@@ -71,15 +71,19 @@ describe('projectFs strict local sync & image lifecycle', () => {
         '.env',
         '.env.example',
         '.gitignore',
-        'PRD.md',
-        'DESIGN_SYSTEM.md',
-        'GEMINI.md',
         'AGENTS.md',
-        'ARCHITECTURE.md',
-        'SCHEMA.md',
+        'GEMINI.md',
         'docs',
       ]),
     );
+    const specFiles = await fs.readdir(path.join(projectDir, 'docs', 'specs'));
+    expect(specFiles.sort()).toEqual([
+      'ARCHITECTURE.md',
+      'DESIGN_SYSTEM.md',
+      'PRD.md',
+      'SCHEMA.md',
+    ]);
+    expect(initRes.project.version).toBe(2);
 
     const gitignoreContent = await fs.readFile(path.join(projectDir, '.gitignore'), 'utf-8');
     expect(gitignoreContent).toContain('.env');
@@ -458,5 +462,124 @@ describe('projectFs strict local sync & image lifecycle', () => {
     await syncProjectFiles(projectDir, initRes.project);
     const afterSyncFiles = await fs.readdir(path.join(projectDir, 'docs', 'designs'));
     expect(afterSyncFiles).toEqual([]);
+  });
+
+  it('migrates v1 projects to schema v2 and cleans up legacy Carbon-managed root specs while preserving manual user files', async () => {
+    const root = await makeTempDir();
+    const legacyDir = path.join(root, 'v1-migration');
+    await fs.mkdir(path.join(legacyDir, '.carbon'), { recursive: true });
+
+    const v1Json = {
+      version: 1,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      prd: {
+        projectName: 'LegacyApp',
+        description: 'Migrated app',
+        language: 'id',
+        techStackPreset: 'Next.js',
+        techStackCustom: '',
+        visualTheme: {
+          primaryColor: '#059669',
+          style: 'Modern Minimalist',
+          mode: 'dark',
+          notes: 'Emerald dark UI',
+        },
+        roles: [],
+      },
+      nodes: [],
+      edges: [],
+    };
+    await fs.writeFile(
+      path.join(legacyDir, '.carbon', 'project.json'),
+      JSON.stringify(v1Json, null, 2),
+      'utf-8',
+    );
+    // Legacy Carbon-managed root spec -> should be cleaned up
+    await fs.writeFile(
+      path.join(legacyDir, 'PRD.md'),
+      '# PRD: LegacyApp\n\n> File ini digenerate otomatis oleh **Carbon** (Sinkronisasi 1 Arah).\n',
+      'utf-8',
+    );
+    // Manually authored root ARCHITECTURE.md (no Carbon marker) -> MUST NOT be deleted
+    await fs.writeFile(
+      path.join(legacyDir, 'ARCHITECTURE.md'),
+      '# Custom Architecture Notes\nHand-written by developer.\n',
+      'utf-8',
+    );
+
+    const opened = await openOrInitProject(legacyDir);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+
+    expect(opened.project.version).toBe(2);
+    expect(opened.project.prd.uiDesignSystem?.primaryColor).toBe('#059669');
+    expect(opened.project.prd.uiDesignSystem?.mode).toBe('dark');
+    expect(opened.project.prd.visualTheme.primaryColor).toBe('#059669');
+
+    const rootFiles = await fs.readdir(legacyDir);
+    expect(rootFiles).not.toContain('PRD.md');
+    expect(rootFiles).toContain('ARCHITECTURE.md');
+    expect(rootFiles).toContain('AGENTS.md');
+    expect(rootFiles).toContain('GEMINI.md');
+
+    const specs = await fs.readdir(path.join(legacyDir, 'docs', 'specs'));
+    expect(specs.sort()).toEqual([
+      'ARCHITECTURE.md',
+      'DESIGN_SYSTEM.md',
+      'PRD.md',
+      'SCHEMA.md',
+    ]);
+  });
+
+  it('hardens OWASP 2025 edge cases: pre-validates renameDesignImages, filters invalid recent-projects paths, and only matches Carbon marker in file header', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'owasp-2025');
+    await fs.mkdir(projectDir);
+    const initRes = await openOrInitProject(projectDir);
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok) return;
+
+    // 1. Pre-validation prevents partial renames / stranded __vcm_tmp_*.png files
+    const png1 = makeMockPngBase64('img-alpha');
+    const png2 = makeMockPngBase64('img-beta');
+    await saveDesignImage(projectDir, 'alpha-100-01.png', png1);
+    await saveDesignImage(projectDir, 'beta-100-01.png', png2);
+
+    await expect(
+      renameDesignImages(projectDir, [
+        { from: 'alpha-100-01.png', to: 'beta-100-01.png' },
+        { from: 'beta-100-01.png', to: '../escape.png' },
+      ]),
+    ).rejects.toThrow();
+
+    const designFiles = await fs.readdir(path.join(projectDir, 'docs', 'designs'));
+    expect(designFiles.sort()).toEqual(['alpha-100-01.png', 'beta-100-01.png']);
+    expect(await readDesignImageDataUrl(projectDir, 'alpha-100-01.png')).toBe(
+      `data:image/png;base64,${png1}`,
+    );
+
+    // 2. loadRecentProjects rejects relative and null-byte paths
+    const recentPath = path.join(root, 'recent-crafted.json');
+    const validAbs = path.resolve(projectDir);
+    await fs.writeFile(
+      recentPath,
+      JSON.stringify([
+        { folderPath: 'relative/path', projectName: 'BadRel', lastOpenedAt: '' },
+        { folderPath: `${validAbs}\0evil`, projectName: 'BadNull', lastOpenedAt: '' },
+        { folderPath: validAbs, projectName: 'ValidApp', lastOpenedAt: '2026-12-20T00:00:00Z' },
+      ]),
+      'utf-8',
+    );
+    const recents = await loadRecentProjects(recentPath);
+    expect(recents).toHaveLength(1);
+    expect(recents[0].folderPath).toBe(validAbs);
+
+    // 3. Manual PRD.md quoting Carbon phrase past header (400+ chars) is preserved
+    const manualBody = `# My Custom Product Spec\n\n${'Background notes. '.repeat(30)}\nQuote: Auto-generated by **Carbon** was mentioned here.\n`;
+    await fs.writeFile(path.join(projectDir, 'PRD.md'), manualBody, 'utf-8');
+    await syncProjectFiles(projectDir, initRes.project);
+    const rootAfterSync = await fs.readdir(projectDir);
+    expect(rootAfterSync).toContain('PRD.md');
   });
 });

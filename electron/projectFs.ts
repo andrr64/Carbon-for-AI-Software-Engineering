@@ -11,6 +11,13 @@ import {
   stripDatabaseSecrets,
 } from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import { migrateProjectToLatest } from '../src/shared/projectMigration';
+import {
+  ALL_MANAGED_MARKDOWN_PATHS,
+  CURRENT_PROJECT_SCHEMA_VERSION,
+  LEGACY_ROOT_SPEC_FILES,
+  isCarbonManagedMarkdown,
+} from '../src/shared/projectStructure';
 import { isStaticStack } from '../src/shared/stackMode';
 import type {
   AccessControl,
@@ -222,7 +229,7 @@ function sanitizeSectionGrid(raw: unknown): PageSectionGrid | undefined {
 
 export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
   if (!isPlainObject(raw)) return null;
-  if (raw.version !== 1 || !isPlainObject(raw.prd) || !Array.isArray(raw.nodes)) {
+  if ((raw.version !== 1 && raw.version !== 2) || !isPlainObject(raw.prd) || !Array.isArray(raw.nodes)) {
     return null;
   }
   if (raw.edges !== undefined && !Array.isArray(raw.edges)) {
@@ -482,8 +489,8 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     }
   }
 
-  return {
-    version: 1,
+  return migrateProjectToLatest({
+    version: raw.version as 1 | 2,
     createdAt: asBoundedString(raw.createdAt, 64, new Date().toISOString()),
     updatedAt: asBoundedString(raw.updatedAt, 64, new Date().toISOString()),
     ...(layout ? { layout } : {}),
@@ -514,7 +521,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     },
     nodes,
     edges,
-  };
+  });
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -547,7 +554,7 @@ export function createInitialProject(folderPath: string): VcmProject {
     notes: '',
   };
   return {
-    version: 1,
+    version: CURRENT_PROJECT_SCHEMA_VERSION,
     createdAt: now,
     updatedAt: now,
     prd: {
@@ -573,12 +580,27 @@ export async function loadRecentProjects(recentStorePath: string): Promise<Recen
     const raw = await fs.readFile(recentStorePath, 'utf-8');
     const parsed = safeJsonParse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is RecentProject =>
-          Boolean(item && typeof item.folderPath === 'string' && typeof item.projectName === 'string'),
-      )
-      .slice(0, MAX_RECENT_PROJECTS);
+    const valid: RecentProject[] = [];
+    for (const item of parsed) {
+      if (!isPlainObject(item)) continue;
+      if (
+        typeof item.folderPath !== 'string' ||
+        item.folderPath.length === 0 ||
+        item.folderPath.length > 4096 ||
+        item.folderPath.includes('\0') ||
+        !path.isAbsolute(item.folderPath)
+      ) {
+        continue;
+      }
+      if (typeof item.projectName !== 'string') continue;
+      valid.push({
+        folderPath: item.folderPath,
+        projectName: asBoundedString(item.projectName, MAX_SHORT_TEXT),
+        lastOpenedAt: asBoundedString(item.lastOpenedAt, 64),
+      });
+      if (valid.length >= MAX_RECENT_PROJECTS) break;
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -639,21 +661,10 @@ export async function syncProjectFiles(
   await fs.mkdir(designsDir, { recursive: true });
   await assertNoSymlinkEscape(folderPath, projectJsonFile);
 
-  const dbConfig = normalizeDatabaseConfig(
-    project.prd.databaseConfig,
-    project.prd.projectName,
-  );
-  const uiDesignSystem = normalizeUiDesignSystem(
-    project.prd.uiDesignSystem,
-    project.prd.visualTheme,
-  );
+  const migrated = migrateProjectToLatest(project);
+  const dbConfig = migrated.prd.databaseConfig ?? normalizeDatabaseConfig(undefined, migrated.prd.projectName);
   const normalizedProject: VcmProject = {
-    ...project,
-    prd: {
-      ...project.prd,
-      uiDesignSystem,
-      databaseConfig: dbConfig,
-    },
+    ...migrated,
     updatedAt: new Date().toISOString(),
   };
 
@@ -665,7 +676,9 @@ export async function syncProjectFiles(
   const staticMode = isStaticStack(normalizedProject.prd);
 
   for (const filename of Object.keys(docs)) {
-    await assertNoSymlinkEscape(folderPath, path.join(folderPath, filename));
+    const targetPath = path.join(folderPath, filename);
+    await assertNoSymlinkEscape(folderPath, targetPath);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
   }
 
   if (staticMode) {
@@ -711,6 +724,28 @@ export async function syncProjectFiles(
     ]);
     await fs.chmod(envPath, 0o600).catch(() => undefined);
   }
+
+  // Safely clean up stale Carbon-managed specs (e.g., SCHEMA.md in static mode or legacy root specs)
+  const staleCandidates = [
+    ...ALL_MANAGED_MARKDOWN_PATHS.filter((relPath) => !(relPath in docs)),
+    ...LEGACY_ROOT_SPEC_FILES,
+  ];
+  await Promise.all(
+    staleCandidates.map(async (relPath) => {
+      const candidatePath = path.join(folderPath, relPath);
+      try {
+        await assertNoSymlinkEscape(folderPath, candidatePath);
+        const stat = await fs.lstat(candidatePath);
+        if (stat.isSymbolicLink() || !stat.isFile()) return;
+        const content = await fs.readFile(candidatePath, 'utf-8');
+        if (isCarbonManagedMarkdown(content)) {
+          await fs.unlink(candidatePath);
+        }
+      } catch {
+        // Missing or unreadable candidate — skip safely
+      }
+    }),
+  );
 
   // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode (only on active sync)
   if (cleanOrphanImages) {
@@ -880,23 +915,42 @@ export async function renameDesignImages(
   await assertNoSymlinkEscape(folderPath, designsDir);
   await fs.mkdir(designsDir, { recursive: true });
 
-  const staged: Array<{ tmpPath: string; finalPath: string }> = [];
-
+  // Pre-validate all pairs before performing any filesystem mutations
+  const validated: Array<{ fromPath: string; finalPath: string }> = [];
   for (const pair of pairs) {
     if (pair.from === pair.to) continue;
     const fromPath = resolveDesignImagePath(folderPath, pair.from);
     const finalPath = resolveDesignImagePath(folderPath, pair.to);
     await assertNoSymlinkEscape(folderPath, fromPath);
     await assertNoSymlinkEscape(folderPath, finalPath);
-    if (await pathExists(fromPath)) {
-      const tmpPath = path.join(designsDir, `__vcm_tmp_${randomUUID()}.png`);
-      await fs.rename(fromPath, tmpPath);
-      staged.push({ tmpPath, finalPath });
-    }
+    validated.push({ fromPath, finalPath });
   }
 
-  for (const item of staged) {
-    await fs.rename(item.tmpPath, item.finalPath);
+  const staged: Array<{ fromPath: string; tmpPath: string; finalPath: string }> = [];
+  const committed: Array<{ fromPath: string; tmpPath: string; finalPath: string }> = [];
+
+  try {
+    for (const entry of validated) {
+      if (await pathExists(entry.fromPath)) {
+        const tmpPath = path.join(designsDir, `__vcm_tmp_${randomUUID()}.png`);
+        await fs.rename(entry.fromPath, tmpPath);
+        staged.push({ fromPath: entry.fromPath, tmpPath, finalPath: entry.finalPath });
+      }
+    }
+
+    for (const item of staged) {
+      await fs.rename(item.tmpPath, item.finalPath);
+      committed.push(item);
+    }
+  } catch (err) {
+    // Best-effort rollback in reverse order so no images are stranded as __vcm_tmp_*.png
+    for (const item of [...committed].reverse()) {
+      await fs.rename(item.finalPath, item.tmpPath).catch(() => undefined);
+    }
+    for (const item of [...staged].reverse()) {
+      await fs.rename(item.tmpPath, item.fromPath).catch(() => undefined);
+    }
+    throw err;
   }
 }
 

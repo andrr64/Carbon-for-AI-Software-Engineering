@@ -227,11 +227,11 @@ export function SetupPrdTab() {
                     Kanvas otomatis disederhanakan menjadi <strong>1 layer Browser (Pages)</strong> agar fokus merancang halaman web statis, desain UI, dan prompt HTML/CSS/JS.
                   </div>
                   <p>
-                    File yang disinkronkan: <code className="font-mono text-[11px]">PRD.md</code>,{' '}
-                    <code className="font-mono text-[11px]">DESIGN_SYSTEM.md</code>,{' '}
-                    <code className="font-mono text-[11px]">ARCHITECTURE.md</code>,{' '}
-                    <code className="font-mono text-[11px]">GEMINI.md</code>, dan{' '}
-                    <code className="font-mono text-[11px]">AGENTS.md</code>.
+                    File yang disinkronkan: <code className="font-mono text-[11px]">docs/specs/PRD.md</code>,{' '}
+                    <code className="font-mono text-[11px]">docs/specs/DESIGN_SYSTEM.md</code>,{' '}
+                    <code className="font-mono text-[11px]">docs/specs/ARCHITECTURE.md</code>,{' '}
+                    <code className="font-mono text-[11px]">AGENTS.md</code>, dan{' '}
+                    <code className="font-mono text-[11px]">GEMINI.md</code>.
                   </p>
                 </CardContent>
               </Card>

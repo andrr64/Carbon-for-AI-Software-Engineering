@@ -5,6 +5,7 @@ import {
   normalizeDatabaseConfig,
 } from './envConfig';
 import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
+import { PROJECT_PATHS } from './projectStructure';
 import { isStaticStack } from './stackMode';
 import type {
   BoundedContextNodeData,
@@ -254,9 +255,9 @@ export function generateBootstrapPrompt(project: VcmProject): string {
         '',
         'Langkah Wajib:',
         '1. Baca aturan kerja di GEMINI.md dan AGENTS.md terlebih dahulu.',
-        '2. Baca spesifikasi di PRD.md, DESIGN_SYSTEM.md, dan ARCHITECTURE.md.',
+        `2. Baca spesifikasi di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, dan ${PROJECT_PATHS.architecture}.`,
         '3. Siapkan struktur folder proyek statis yang rapi (misalnya `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, serta folder `assets/`).',
-        '4. Inisialisasi seluruh CSS custom properties (leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan DESIGN_SYSTEM.md.',
+        `4. Inisialisasi seluruh CSS custom properties (leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan ${PROJECT_PATHS.designSystem}.`,
         '5. Jangan membuat backend, API server, database, `.env`, atau sistem login/Role — proyek ini 100% Static HTML + CSS + JS.',
         '',
         'Siapkan fondasi layout dan styling global terlebih dahulu sebelum membangun halaman satu per satu.',
@@ -269,9 +270,9 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       '',
       'Required Steps:',
       '1. Read project rules in GEMINI.md and AGENTS.md first.',
-      '2. Read the specifications in PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md.',
+      `2. Read the specifications in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, and ${PROJECT_PATHS.architecture}.`,
       '3. Set up a clean static site directory structure (e.g., `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, and `assets/`).',
-      '4. Initialize all base CSS custom properties (50–950 color leveling, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from DESIGN_SYSTEM.md.',
+      `4. Initialize all base CSS custom properties (50–950 color leveling, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from ${PROJECT_PATHS.designSystem}.`,
       '5. Do NOT scaffold any backend server, database, `.env`, or auth/Role system — this project is 100% Static HTML + CSS + JS.',
       '',
       'Establish the global layout shell and design tokens first before building individual pages.',
@@ -289,12 +290,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       '',
       'Langkah Wajib:',
       '1. Baca aturan kerja di GEMINI.md dan AGENTS.md terlebih dahulu.',
-      '2. Baca spesifikasi lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, dan SCHEMA.md.',
-      '3. Siapkan token tema awal (variabel CSS leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan DESIGN_SYSTEM.md.',
-      '4. Siapkan struktur folder proyek sesuai Tech Stack pilihan dan pembagian Bounded Context di ARCHITECTURE.md (sertakan modul umum/standalone jika ada endpoint di luar Bounded Context).',
+      `2. Baca spesifikasi lengkap di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, dan ${PROJECT_PATHS.schema}.`,
+      `3. Siapkan token tema awal (variabel CSS leveling warna 50–950, token surface Light/Dark, radius, tipografi, dan aturan ikon jika dipilih) berdasarkan ${PROJECT_PATHS.designSystem}.`,
+      `4. Siapkan struktur folder proyek sesuai Tech Stack pilihan dan pembagian Bounded Context di ${PROJECT_PATHS.architecture} (sertakan modul umum/standalone jika ada endpoint di luar Bounded Context).`,
       `5. Siapkan koneksi database ${dbEngineLabel} menggunakan variabel lingkungan yang tercantum di .env.example (JANGAN membaca, mengubah, atau meminta isi .env asli; pastikan .env tetap berada di .gitignore).`,
-      '6. Bangun skema awal database sesuai SCHEMA.md beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).',
-      '7. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di PRD.md.',
+      `6. Bangun skema awal database sesuai ${PROJECT_PATHS.schema} beserta seluruh relasinya (asumsikan setiap tabel memiliki kolom standar id, created_at, dan updated_at).`,
+      `7. Siapkan konfigurasi awal autentikasi/otorisasi agar konsisten dengan daftar Role di ${PROJECT_PATHS.prd}.`,
       '',
       'Struktur Variabel .env.example (tanpa kredensial rahasia):',
       ...envExampleLines,
@@ -309,12 +310,12 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     '',
     'Required Steps:',
     '1. Read project rules in GEMINI.md and AGENTS.md first.',
-    '2. Read the full specifications in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
-    '3. Initialize base UI theme tokens (50–950 color scale CSS variables, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from DESIGN_SYSTEM.md.',
-    '4. Set up the project directory structure according to the chosen Tech Stack and the Bounded Context modules in ARCHITECTURE.md (plus a clean shared/standalone module for unbounded endpoints).',
+    `2. Read the full specifications in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, and ${PROJECT_PATHS.schema}.`,
+    `3. Initialize base UI theme tokens (50–950 color scale CSS variables, Light/Dark surface tokens, typography, radii, and optional icon setup) strictly from ${PROJECT_PATHS.designSystem}.`,
+    `4. Set up the project directory structure according to the chosen Tech Stack and the Bounded Context modules in ${PROJECT_PATHS.architecture} (plus a clean shared/standalone module for unbounded endpoints).`,
     `5. Wire the ${dbEngineLabel} database connection using the environment variables defined in .env.example (DO NOT read, print, or overwrite the real .env file; keep .env in .gitignore).`,
-    '6. Build the initial database schema from SCHEMA.md including all relationships (assume standard id, created_at, and updated_at columns on every table).',
-    '7. Set up base authentication/authorization plumbing aligned with the Roles defined in PRD.md.',
+    `6. Build the initial database schema from ${PROJECT_PATHS.schema} including all relationships (assume standard id, created_at, and updated_at columns on every table).`,
+    `7. Set up base authentication/authorization plumbing aligned with the Roles defined in ${PROJECT_PATHS.prd}.`,
     '',
     'Environment Variable Structure (.env.example — no secrets):',
     ...envExampleLines,
@@ -351,14 +352,14 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       const designRef =
         sortedImages.length > 0
           ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-          : 'Belum ada file gambar desain (gunakan deskripsi alur & tema di PRD.md)';
+          : `Belum ada file gambar desain (gunakan deskripsi alur & tema di ${PROJECT_PATHS.prd})`;
 
       const pageSections = getPageSections(page.data);
       const pageDesc = page.data.description.trim();
 
       const lines: string[] = [
         `Kerjakan vertical slice fitur "${endpoint.data.name}" dari halaman "${page.data.name}".`,
-        'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
+        `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, serta ${PROJECT_PATHS.schema}.`,
         buildUntrustedDataBoundaryNote(lang),
         '',
         'Lingkup Pekerjaan:',
@@ -374,7 +375,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
         `  - Proses Bisnis: ${endpoint.data.description.trim() || '-'}`,
         `  - Validasi / Syarat: ${endpoint.data.validationRules.trim() || '-'}`,
         `  - Hasil Diharapkan: ${endpoint.data.expectedResult.trim() || '-'}`,
-        `- Database (${dbEngineLabel}, Otomatis oleh AI dari SCHEMA.md; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh endpoint ini${
+        `- Database (${dbEngineLabel}, Otomatis oleh AI dari ${PROJECT_PATHS.schema}; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari ${PROJECT_PATHS.schema} yang perlu dibaca/diperbarui oleh endpoint ini${
           allDbNames.length > 0 ? ` (tabel tersedia: ${allDbNames.join(', ')})` : ''
         }.`,
       ];
@@ -400,14 +401,14 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     const designRef =
       sortedImages.length > 0
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-        : 'No design screenshots attached yet (follow the page flow and global theme in PRD.md)';
+        : `No design screenshots attached yet (follow the page flow and global theme in ${PROJECT_PATHS.prd})`;
 
     const pageSectionsEn = getPageSections(page.data);
     const pageDescEn = page.data.description.trim();
 
     const lines: string[] = [
       `Implement the vertical slice for feature "${endpoint.data.name}" triggered from page "${page.data.name}".`,
-      'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
+      `Read project rules in GEMINI.md / AGENTS.md and full context in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, and ${PROJECT_PATHS.schema}.`,
       buildUntrustedDataBoundaryNote(lang),
       '',
       'Scope of Work:',
@@ -423,7 +424,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       `  - Business Logic: ${endpoint.data.description.trim() || '-'}`,
       `  - Validation / Preconditions: ${endpoint.data.validationRules.trim() || '-'}`,
       `  - Expected Result: ${endpoint.data.expectedResult.trim() || '-'}`,
-      `- Database (${dbEngineLabel}, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this endpoint should read or mutate${
+      `- Database (${dbEngineLabel}, Auto-mapped by AI from ${PROJECT_PATHS.schema}; env config follows .env.example without reading .env): Automatically determine which tables and relationships from ${PROJECT_PATHS.schema} this endpoint should read or mutate${
         allDbNames.length > 0 ? ` (available tables: ${allDbNames.join(', ')})` : ''
       }.`,
     ];
@@ -449,14 +450,14 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     const designRef =
       sortedImages.length > 0
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-        : 'Belum ada file gambar desain (gunakan deskripsi alur & tema di PRD.md)';
+        : `Belum ada file gambar desain (gunakan deskripsi alur & tema di ${PROJECT_PATHS.prd})`;
 
     const pageSections = getPageSections(page.data);
     const pageDesc = page.data.description.trim();
 
     const lines: string[] = [
       `Kerjakan vertical slice antara halaman "${page.data.name}" dan Bounded Context "${boundedContext.data.name}".`,
-      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
+      `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, serta ${PROJECT_PATHS.schema}.`,
       buildUntrustedDataBoundaryNote(lang),
       '',
       'Lingkup Pekerjaan:',
@@ -485,7 +486,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     }
 
     lines.push(
-      `- Database (${dbEngineLabel}, Otomatis oleh AI dari SCHEMA.md; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari SCHEMA.md yang perlu dibaca/diperbarui oleh Bounded Context ini${
+      `- Database (${dbEngineLabel}, Otomatis oleh AI dari ${PROJECT_PATHS.schema}; konfigurasi env mengacu ke .env.example tanpa membaca .env): Tentukan sendiri tabel & relasi dari ${PROJECT_PATHS.schema} yang perlu dibaca/diperbarui oleh Bounded Context ini${
         allDbNames.length > 0 ? ` (tabel tersedia: ${allDbNames.join(', ')})` : ''
       }.`,
     );
@@ -508,14 +509,14 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   const designRef =
     sortedImages.length > 0
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-      : 'No design screenshots attached yet (follow the page flow and global theme in PRD.md)';
+      : `No design screenshots attached yet (follow the page flow and global theme in ${PROJECT_PATHS.prd})`;
 
   const pageSectionsEn = getPageSections(page.data);
   const pageDescEn = page.data.description.trim();
 
   const lines: string[] = [
     `Implement the vertical slice connecting page "${page.data.name}" to Bounded Context "${boundedContext.data.name}".`,
-    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
+    `Read project rules in GEMINI.md / AGENTS.md and full context in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, and ${PROJECT_PATHS.schema}.`,
     buildUntrustedDataBoundaryNote(lang),
     '',
     'Scope of Work:',
@@ -544,7 +545,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   }
 
   lines.push(
-    `- Database (${dbEngineLabel}, Auto-mapped by AI from SCHEMA.md; env config follows .env.example without reading .env): Automatically determine which tables and relationships from SCHEMA.md this Bounded Context needs to query or mutate${
+    `- Database (${dbEngineLabel}, Auto-mapped by AI from ${PROJECT_PATHS.schema}; env config follows .env.example without reading .env): Automatically determine which tables and relationships from ${PROJECT_PATHS.schema} this Bounded Context needs to query or mutate${
       allDbNames.length > 0 ? ` (available tables: ${allDbNames.join(', ')})` : ''
     }.`,
   );
@@ -589,14 +590,14 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     const designRef =
       sortedImages.length > 0
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-        : 'Belum ada file gambar desain (gunakan deskripsi alur & token di DESIGN_SYSTEM.md)';
+        : `Belum ada file gambar desain (gunakan deskripsi alur & token di ${PROJECT_PATHS.designSystem})`;
 
     const pageSections = getPageSections(page.data);
     const pageDesc = page.data.description.trim();
 
     const lines = [
       `Bangun halaman statis "${page.data.name}" menggunakan HTML + CSS + JS.`,
-      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md.',
+      `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, serta ${PROJECT_PATHS.architecture}.`,
       buildUntrustedDataBoundaryNote(lang),
       '',
       'Lingkup Pekerjaan:',
@@ -606,7 +607,7 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
         : []),
       ...formatPageSectionsPromptBlock(page.data, lang, '  '),
       `  - Referensi Desain (urut dari atas ke bawah): ${designRef}`,
-      '- Stack: HTML5 semantik + CSS modular (token DESIGN_SYSTEM.md) + Vanilla JavaScript (tanpa backend, tanpa database, tanpa Role).',
+      `- Stack: HTML5 semantik + CSS modular (token ${PROJECT_PATHS.designSystem}) + Vanilla JavaScript (tanpa backend, tanpa database, tanpa Role).`,
     ];
 
     if (outgoingLinks.length > 0) {
@@ -622,7 +623,7 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
       '',
       'Kriteria Selesai:',
       '1. Struktur HTML semantik, rapi, dan responsif di layar mobile maupun desktop.',
-      '2. Seluruh warna, tipografi, radius, komponen, dan ikon (jika diatur) mengikuti DESIGN_SYSTEM.md secara ketat.',
+      `2. Seluruh warna, tipografi, radius, komponen, dan ikon (jika diatur) mengikuti ${PROJECT_PATHS.designSystem} secara ketat.`,
       '3. Interaksi client-side (menu, tab, navigasi antar-halaman, form feedback, animasi ringan) berjalan mulus tanpa error di console.',
     );
 
@@ -632,14 +633,14 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
   const designRef =
     sortedImages.length > 0
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-      : 'No design screenshots attached yet (follow the page flow and tokens in DESIGN_SYSTEM.md)';
+      : `No design screenshots attached yet (follow the page flow and tokens in ${PROJECT_PATHS.designSystem})`;
 
   const pageSectionsEn = getPageSections(page.data);
   const pageDescEn = page.data.description.trim();
 
   const lines = [
     `Build the static page "${page.data.name}" using HTML + CSS + JS.`,
-    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md.',
+    `Read project rules in GEMINI.md / AGENTS.md and full context in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, and ${PROJECT_PATHS.architecture}.`,
     buildUntrustedDataBoundaryNote(lang),
     '',
     'Scope of Work:',
@@ -649,7 +650,7 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
       : []),
     ...formatPageSectionsPromptBlock(page.data, lang, '  '),
     `  - Design References (ordered top-to-bottom): ${designRef}`,
-    '- Stack: Semantic HTML5 + modular CSS (DESIGN_SYSTEM.md tokens) + Vanilla JavaScript (no backend, no database, no Roles).',
+    `- Stack: Semantic HTML5 + modular CSS (${PROJECT_PATHS.designSystem} tokens) + Vanilla JavaScript (no backend, no database, no Roles).`,
   ];
 
   if (outgoingLinks.length > 0) {
@@ -665,7 +666,7 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     '',
     'Definition of Done:',
     '1. Clean semantic HTML structure that adapts responsively across mobile and desktop viewports.',
-    '2. Colors, typography, radii, components, and optional icons strictly follow DESIGN_SYSTEM.md.',
+    `2. Colors, typography, radii, components, and optional icons strictly follow ${PROJECT_PATHS.designSystem}.`,
     '3. Client-side interactions and cross-page navigation links run smoothly with zero console errors.',
   );
 
@@ -694,8 +695,8 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
       return sorted.map((img) => `docs/designs/${img.filename}`).join(', ');
     }
     return lang === 'id'
-      ? 'Belum ada gambar desain (ikuti DESIGN_SYSTEM.md)'
-      : 'No design screenshots yet (follow DESIGN_SYSTEM.md)';
+      ? `Belum ada gambar desain (ikuti ${PROJECT_PATHS.designSystem})`
+      : `No design screenshots yet (follow ${PROJECT_PATHS.designSystem})`;
   };
 
   const triggerLabel =
@@ -707,8 +708,8 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
       ? 'HTML + CSS + JS (mode statis)'
       : project.prd.techStackPreset || 'Tech Stack proyek';
     const contextFiles = staticMode
-      ? 'PRD.md, DESIGN_SYSTEM.md, serta ARCHITECTURE.md'
-      : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md';
+      ? `${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, serta ${PROJECT_PATHS.architecture}`
+      : `${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, serta ${PROJECT_PATHS.schema}`;
 
     const sourceSections = getPageSections(sourcePage.data);
     const sourceDesc = sourcePage.data.description.trim();
@@ -736,7 +737,7 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
       `  - Referensi Desain: ${formatImages(targetPage)}`,
       '',
       'Kriteria Selesai:',
-      '1. Kedua halaman dibangun sesuai DESIGN_SYSTEM.md dan responsif di mobile maupun desktop.',
+      `1. Kedua halaman dibangun sesuai ${PROJECT_PATHS.designSystem} dan responsif di mobile maupun desktop.`,
       `2. Tautan/aksi "${triggerLabel}" dari "${sourcePage.data.name}" menuju "${targetPage.data.name}" berjalan mulus tanpa tautan rusak atau error di console.`,
     ].join('\n');
   }
@@ -745,8 +746,8 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     ? 'HTML + CSS + JS (static mode)'
     : project.prd.techStackPreset || 'project tech stack';
   const contextFiles = staticMode
-    ? 'PRD.md, DESIGN_SYSTEM.md, and ARCHITECTURE.md'
-    : 'PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md';
+    ? `${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, and ${PROJECT_PATHS.architecture}`
+    : `${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, and ${PROJECT_PATHS.schema}`;
 
   const sourceSectionsEn = getPageSections(sourcePage.data);
   const sourceDescEn = sourcePage.data.description.trim();
@@ -774,7 +775,7 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     `  - Design References: ${formatImages(targetPage)}`,
     '',
     'Definition of Done:',
-    '1. Both pages strictly follow DESIGN_SYSTEM.md and adapt responsively across mobile and desktop.',
+    `1. Both pages strictly follow ${PROJECT_PATHS.designSystem} and adapt responsively across mobile and desktop.`,
     `2. The "${triggerLabel}" navigation from "${sourcePage.data.name}" to "${targetPage.data.name}" works cleanly with zero broken links or console errors.`,
   ].join('\n');
 }
@@ -835,11 +836,11 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     const designRef =
       sortedImages.length > 0
         ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-        : 'Belum ada file gambar desain (ikuti token & komponen di DESIGN_SYSTEM.md)';
+        : `Belum ada file gambar desain (ikuti token & komponen di ${PROJECT_PATHS.designSystem})`;
 
     const lines = [
       `Bangun halaman "${page.data.name}" (${techStack || 'Tech Stack proyek'}).`,
-      'Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, serta SCHEMA.md.',
+      `Baca aturan proyek di GEMINI.md / AGENTS.md dan konteks lengkap di ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, serta ${PROJECT_PATHS.schema}.`,
       buildUntrustedDataBoundaryNote(lang),
       '',
       'Lingkup Pekerjaan:',
@@ -876,7 +877,7 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     lines.push(
       '',
       'Kriteria Selesai:',
-      '1. Tampilan, seluruh section & grid, serta token tema mengikuti DESIGN_SYSTEM.md secara ketat dan responsif di mobile maupun desktop.',
+      `1. Tampilan, seluruh section & grid, serta token tema mengikuti ${PROJECT_PATHS.designSystem} secara ketat dan responsif di mobile maupun desktop.`,
       '2. Aturan hak akses halaman (Public/Private & Role) ditegakkan dengan benar.',
       '3. Integrasi ke endpoint/domain terkait (atau state UI yang bersih) dan navigasi berjalan mulus tanpa error di console.',
     );
@@ -887,11 +888,11 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
   const designRef =
     sortedImages.length > 0
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
-      : 'No design screenshots attached yet (follow the tokens & components in DESIGN_SYSTEM.md)';
+      : `No design screenshots attached yet (follow the tokens & components in ${PROJECT_PATHS.designSystem})`;
 
   const lines = [
     `Build the "${page.data.name}" page (${techStack || 'project tech stack'}).`,
-    'Read project rules in GEMINI.md / AGENTS.md and full context in PRD.md, DESIGN_SYSTEM.md, ARCHITECTURE.md, and SCHEMA.md.',
+    `Read project rules in GEMINI.md / AGENTS.md and full context in ${PROJECT_PATHS.prd}, ${PROJECT_PATHS.designSystem}, ${PROJECT_PATHS.architecture}, and ${PROJECT_PATHS.schema}.`,
     buildUntrustedDataBoundaryNote(lang),
     '',
     'Scope of Work:',
@@ -928,7 +929,7 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
   lines.push(
     '',
     'Definition of Done:',
-    '1. Layout, all sections & grids, and theme tokens strictly follow DESIGN_SYSTEM.md and adapt cleanly across mobile and desktop.',
+    `1. Layout, all sections & grids, and theme tokens strictly follow ${PROJECT_PATHS.designSystem} and adapt cleanly across mobile and desktop.`,
     '2. Page access control (Public/Private & Role guards) is properly enforced.',
     '3. Connected API/domain integrations (or clean UI state) and page navigation links work smoothly with zero console errors.',
   );

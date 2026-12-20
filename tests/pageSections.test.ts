@@ -178,16 +178,16 @@ describe('pageSections helpers and integration', () => {
 
   it('includes visual sections in generated PRD.md and ARCHITECTURE.md for standard and static projects', () => {
     const filesId = generateAllProjectFiles(makeSectionedProject('id', false));
-    expect(filesId['PRD.md']).toContain('Struktur Section Halaman (atas ke bawah)');
-    expect(filesId['PRD.md']).toContain('**Section 1 — Hero:**');
-    expect(filesId['PRD.md']).toContain('Grid 3 kartu keunggulan produk');
-    expect(filesId['ARCHITECTURE.md']).toContain('Struktur Section Halaman (atas ke bawah)');
-    expect(filesId['ARCHITECTURE.md']).toContain('**Section 1 — Hero:**');
+    expect(filesId['docs/specs/PRD.md']).toContain('Struktur Section Halaman (atas ke bawah)');
+    expect(filesId['docs/specs/PRD.md']).toContain('**Section 1 — Hero:**');
+    expect(filesId['docs/specs/PRD.md']).toContain('Grid 3 kartu keunggulan produk');
+    expect(filesId['docs/specs/ARCHITECTURE.md']).toContain('Struktur Section Halaman (atas ke bawah)');
+    expect(filesId['docs/specs/ARCHITECTURE.md']).toContain('**Section 1 — Hero:**');
 
     const staticEn = generateAllProjectFiles(makeSectionedProject('en', true));
-    expect(staticEn['PRD.md']).toContain('Page Sections (top to bottom)');
-    expect(staticEn['PRD.md']).toContain('**Section 1 — Hero:**');
-    expect(staticEn['ARCHITECTURE.md']).toContain('Page Sections (top to bottom)');
+    expect(staticEn['docs/specs/PRD.md']).toContain('Page Sections (top to bottom)');
+    expect(staticEn['docs/specs/PRD.md']).toContain('**Section 1 — Hero:**');
+    expect(staticEn['docs/specs/ARCHITECTURE.md']).toContain('Page Sections (top to bottom)');
   });
 
   it('includes visual sections in design, vertical slice, static page, and page navigation prompts', () => {
@@ -264,8 +264,8 @@ describe('pageSections helpers and integration', () => {
       page1.data = gridData;
     }
     const files = generateAllProjectFiles(project);
-    expect(files['PRD.md']).toContain('Layout Grid (3 kolom)');
-    expect(files['ARCHITECTURE.md']).toContain('Item 1 (Cepat)');
+    expect(files['docs/specs/PRD.md']).toContain('Layout Grid (3 kolom)');
+    expect(files['docs/specs/ARCHITECTURE.md']).toContain('Item 1 (Cepat)');
     expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Layout Grid (3 kolom):');
     expect(generateStaticPagePrompt(project, 'p1')).toContain('Grid 1 (Cepat): Proses kurang dari 1 detik');
   });

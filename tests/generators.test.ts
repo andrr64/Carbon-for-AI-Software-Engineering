@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import { CARBON_MANAGED_MARKER, PROJECT_PATHS } from '../src/shared/projectStructure';
 import type { VcmProject } from '../src/shared/types';
 
 function makeSampleProject(language: 'id' | 'en'): VcmProject {
@@ -120,49 +121,55 @@ function makeSampleProject(language: 'id' | 'en'): VcmProject {
 }
 
 describe('markdown generators', () => {
-  it('generates all 6 required files including DESIGN_SYSTEM.md, AGENTS.md, Bounded Context slices, and auto SCHEMA.md guidance', () => {
+  it('generates all 6 required files under docs/specs/ + AGENTS.md + GEMINI.md stub with CARBON-MANAGED markers', () => {
     const filesId = generateAllProjectFiles(makeSampleProject('id'));
     expect(Object.keys(filesId).sort()).toEqual([
       'AGENTS.md',
-      'ARCHITECTURE.md',
-      'DESIGN_SYSTEM.md',
       'GEMINI.md',
-      'PRD.md',
-      'SCHEMA.md',
+      'docs/specs/ARCHITECTURE.md',
+      'docs/specs/DESIGN_SYSTEM.md',
+      'docs/specs/PRD.md',
+      'docs/specs/SCHEMA.md',
     ]);
 
     for (const content of Object.values(filesId)) {
+      expect(content.startsWith(CARBON_MANAGED_MARKER)).toBe(true);
       expect(content.toLowerCase()).not.toContain('kementerian');
       expect(content).not.toContain('secret_db_user');
       expect(content).not.toContain('UltraSecretPassword123!');
     }
 
-    expect(filesId['PRD.md']).toContain('DESIGN_SYSTEM.md');
-    expect(filesId['DESIGN_SYSTEM.md']).toContain('Leveling Warna Utama');
-    expect(filesId['DESIGN_SYSTEM.md']).toContain('--color-primary-600');
-    expect(filesId['GEMINI.md']).toContain('DESIGN_SYSTEM.md');
-    expect(filesId['GEMINI.md']).toContain('.env.example');
-    expect(filesId['AGENTS.md']).toContain('DESIGN_SYSTEM.md');
-    expect(filesId['AGENTS.md']).toContain('PostgreSQL');
-    expect(filesId['SCHEMA.md']).toContain('DATABASE_URL');
-    expect(filesId['ARCHITECTURE.md']).toContain('Bounded Context: Orders');
-    expect(filesId['ARCHITECTURE.md']).toContain('Standalone / Di Luar Bounded Context');
-    expect(filesId['ARCHITECTURE.md']).toContain('Create, Update');
-    expect(filesId['ARCHITECTURE.md']).toContain('Auto DB via SCHEMA.md');
-    expect(filesId['ARCHITECTURE.md']).toContain('**Bounded Context** `Orders`');
-    expect(filesId['SCHEMA.md']).toContain('`id` *(auto)*');
-    expect(filesId['SCHEMA.md']).toContain('`created_at` *(auto)*');
-    expect(filesId['SCHEMA.md']).toContain('`updated_at` *(auto)*');
-    expect(filesId['SCHEMA.md']).toContain('many_to_many');
+    expect(filesId[PROJECT_PATHS.prd]).toContain('docs/specs/DESIGN_SYSTEM.md');
+    expect(filesId[PROJECT_PATHS.designSystem]).toContain('Leveling Warna Utama');
+    expect(filesId[PROJECT_PATHS.designSystem]).toContain('--color-primary-600');
+    expect(filesId[PROJECT_PATHS.gemini]).toContain('AGENTS.md');
+    expect(filesId[PROJECT_PATHS.gemini]).toContain('docs/specs/PRD.md');
+    expect(filesId[PROJECT_PATHS.gemini].split('\n').length).toBeLessThanOrEqual(14);
+    expect(filesId[PROJECT_PATHS.agents]).toContain('docs/specs/DESIGN_SYSTEM.md');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('PostgreSQL');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('.env.example');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('Batas Data Spesifikasi');
+    expect(filesId[PROJECT_PATHS.schema]).toContain('DATABASE_URL');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Bounded Context: Orders');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Standalone / Di Luar Bounded Context');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Create, Update');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Auto DB via SCHEMA.md');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('**Bounded Context** `Orders`');
+    expect(filesId[PROJECT_PATHS.schema]).toContain('`id` *(auto)*');
+    expect(filesId[PROJECT_PATHS.schema]).toContain('`created_at` *(auto)*');
+    expect(filesId[PROJECT_PATHS.schema]).toContain('`updated_at` *(auto)*');
+    expect(filesId[PROJECT_PATHS.schema]).toContain('many_to_many');
   });
 
   it('switches output language to English when project language is en', () => {
     const filesEn = generateAllProjectFiles(makeSampleProject('en'));
-    expect(filesEn['PRD.md']).toContain('## 1. Project Summary');
-    expect(filesEn['DESIGN_SYSTEM.md']).toContain('## 2. Primary Color Leveling');
-    expect(filesEn['GEMINI.md']).toContain('## 1. Mandatory Context Files');
-    expect(filesEn['AGENTS.md']).toContain('AI Coding Agent Instructions');
-    expect(filesEn['ARCHITECTURE.md']).toContain('## Layer 2: Server (Bounded Contexts & Endpoints)');
-    expect(filesEn['SCHEMA.md']).toContain('Automatic System Columns');
+    expect(filesEn[PROJECT_PATHS.prd]).toContain('## 1. Project Summary');
+    expect(filesEn[PROJECT_PATHS.designSystem]).toContain('## 2. Primary Color Leveling');
+    expect(filesEn[PROJECT_PATHS.gemini]).toContain('AGENTS.md');
+    expect(filesEn[PROJECT_PATHS.agents]).toContain('## 1. Mandatory Context Files');
+    expect(filesEn[PROJECT_PATHS.agents]).toContain('AI Coding Agent Instructions');
+    expect(filesEn[PROJECT_PATHS.agents]).toContain('Specification Data Boundary');
+    expect(filesEn[PROJECT_PATHS.architecture]).toContain('## Layer 2: Server (Bounded Contexts & Endpoints)');
+    expect(filesEn[PROJECT_PATHS.schema]).toContain('Automatic System Columns');
   });
 });

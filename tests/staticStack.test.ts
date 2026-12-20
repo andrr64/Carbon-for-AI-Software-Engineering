@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openOrInitProject, syncProjectFiles } from '../electron/projectFs';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import { PROJECT_PATHS } from '../src/shared/projectStructure';
 import {
   generateBootstrapPrompt,
   generateDesignPrompt,
@@ -96,38 +97,40 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
     const filesId = generateAllProjectFiles(makeStaticProject('id'));
     expect(Object.keys(filesId).sort()).toEqual([
       'AGENTS.md',
-      'ARCHITECTURE.md',
-      'DESIGN_SYSTEM.md',
       'GEMINI.md',
-      'PRD.md',
+      'docs/specs/ARCHITECTURE.md',
+      'docs/specs/DESIGN_SYSTEM.md',
+      'docs/specs/PRD.md',
     ]);
-    expect(filesId['PRD.md']).toContain('Daftar Halaman Statis');
-    expect(filesId['PRD.md']).not.toContain('Daftar Role');
-    expect(filesId['PRD.md']).not.toContain('Hak Akses');
-    expect(filesId['PRD.md']).not.toContain('Endpoint');
-    expect(filesId['GEMINI.md']).toContain('Static Website');
-    expect(filesId['GEMINI.md']).not.toContain('SCHEMA.md');
-    expect(filesId['GEMINI.md']).not.toContain('.env.example');
-    expect(filesId['ARCHITECTURE.md']).toContain('Arsitektur 1 lapis');
-    expect(filesId['ARCHITECTURE.md']).toContain('Alur Navigasi Antar-Halaman');
-    expect(filesId['ARCHITECTURE.md']).toContain('`Home Page` -> `Pricing Page` (Lihat Harga)');
-    expect(filesId['ARCHITECTURE.md']).not.toContain('Lapis 2');
+    expect(filesId[PROJECT_PATHS.prd]).toContain('Daftar Halaman Statis');
+    expect(filesId[PROJECT_PATHS.prd]).not.toContain('Daftar Role');
+    expect(filesId[PROJECT_PATHS.prd]).not.toContain('Hak Akses');
+    expect(filesId[PROJECT_PATHS.prd]).not.toContain('Endpoint');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('Static Website');
+    expect(filesId[PROJECT_PATHS.agents]).not.toContain('SCHEMA.md');
+    expect(filesId[PROJECT_PATHS.agents]).not.toContain('.env.example');
+    expect(filesId[PROJECT_PATHS.gemini]).toContain('AGENTS.md');
+    expect(filesId[PROJECT_PATHS.gemini]).toContain('Static Website');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Arsitektur 1 lapis');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('Alur Navigasi Antar-Halaman');
+    expect(filesId[PROJECT_PATHS.architecture]).toContain('`Home Page` -> `Pricing Page` (Lihat Harga)');
+    expect(filesId[PROJECT_PATHS.architecture]).not.toContain('Lapis 2');
 
     const filesEn = generateAllProjectFiles(makeStaticProject('en'));
     expect(Object.keys(filesEn).sort()).toEqual([
       'AGENTS.md',
-      'ARCHITECTURE.md',
-      'DESIGN_SYSTEM.md',
       'GEMINI.md',
-      'PRD.md',
+      'docs/specs/ARCHITECTURE.md',
+      'docs/specs/DESIGN_SYSTEM.md',
+      'docs/specs/PRD.md',
     ]);
-    expect(filesEn['PRD.md']).toContain('Static Pages (Browser)');
-    expect(filesEn['PRD.md']).not.toContain('Target Project Roles');
-    expect(filesEn['AGENTS.md']).toContain('No Backend, No Database, No Roles');
-    expect(filesEn['AGENTS.md']).not.toContain('SCHEMA.md');
-    expect(filesEn['ARCHITECTURE.md']).toContain('1-Layer Architecture');
-    expect(filesEn['ARCHITECTURE.md']).toContain('Page Navigation Flow');
-    expect(filesEn['ARCHITECTURE.md']).toContain('`Home Page` -> `Pricing Page` (Lihat Harga)');
+    expect(filesEn[PROJECT_PATHS.prd]).toContain('Static Pages (Browser)');
+    expect(filesEn[PROJECT_PATHS.prd]).not.toContain('Target Project Roles');
+    expect(filesEn[PROJECT_PATHS.agents]).toContain('No Backend, No Database, No Roles');
+    expect(filesEn[PROJECT_PATHS.agents]).not.toContain('SCHEMA.md');
+    expect(filesEn[PROJECT_PATHS.architecture]).toContain('1-Layer Architecture');
+    expect(filesEn[PROJECT_PATHS.architecture]).toContain('Page Navigation Flow');
+    expect(filesEn[PROJECT_PATHS.architecture]).toContain('`Home Page` -> `Pricing Page` (Lihat Harga)');
   });
 
   it('generates static bootstrap, design, and static-page build prompts without backend/DB/roles', () => {
@@ -167,7 +170,7 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
     );
   });
 
-  it('skips creating .env, .env.example, .gitignore, and SCHEMA.md when syncing a static project', async () => {
+  it('skips creating .env, .env.example, .gitignore, and SCHEMA.md when syncing a static project and cleans up stale managed SCHEMA.md', async () => {
     const root = await makeTempDir();
     const projectDir = path.join(root, 'static-site');
     await fs.mkdir(projectDir);
@@ -183,18 +186,18 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
 
     const files = await fs.readdir(staticDir);
     expect(files).toEqual(
-      expect.arrayContaining([
-        '.carbon',
-        'PRD.md',
-        'DESIGN_SYSTEM.md',
-        'GEMINI.md',
-        'AGENTS.md',
-        'ARCHITECTURE.md',
-        'docs',
-      ]),
+      expect.arrayContaining(['.carbon', 'AGENTS.md', 'GEMINI.md', 'docs']),
     );
     expect(files).not.toContain('.env');
     expect(files).not.toContain('.env.example');
-    expect(files).not.toContain('SCHEMA.md');
+    expect(files).not.toContain('PRD.md');
+
+    const specs = await fs.readdir(path.join(staticDir, 'docs', 'specs'));
+    expect(specs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'PRD.md']);
+
+    // Full-stack project switched to Static cleans up Carbon-managed docs/specs/SCHEMA.md
+    await syncProjectFiles(projectDir, staticProject);
+    const switchedSpecs = await fs.readdir(path.join(projectDir, 'docs', 'specs'));
+    expect(switchedSpecs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'PRD.md']);
   });
 });

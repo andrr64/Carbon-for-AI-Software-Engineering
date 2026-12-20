@@ -250,7 +250,7 @@ export interface ZoneWidths {
 }
 
 export interface VcmProject {
-  version: 1;
+  version: 1 | 2;
   createdAt: string;
   updatedAt: string;
   layout?: {
@@ -310,3 +310,9 @@ export interface VcmApi {
   removeRecentProject: (folderPath: string) => Promise<RecentProject[]>;
   copyText: (text: string) => Promise<void>;
 }
+
+export type CarbonNodeType = VcmNodeType;
+export type CarbonNode<T extends VcmNodeData = VcmNodeData> = VcmNode<T>;
+export type CarbonEdge = VcmEdge;
+export type CarbonProject = VcmProject;
+export type CarbonApi = VcmApi;
