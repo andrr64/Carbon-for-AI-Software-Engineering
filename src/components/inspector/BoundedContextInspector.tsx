@@ -12,7 +12,7 @@ interface BoundedContextInspectorProps {
   node: VcmNode<BoundedContextNodeData>;
 }
 
-const PRESET_COLORS = ['#6366f1', '#8b5cf6', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899'];
+const PRESET_COLORS = ['#4f46e5', '#7c3aed', '#0369a1', '#047857', '#b45309', '#be185d'];
 
 export function BoundedContextInspector({ node }: BoundedContextInspectorProps) {
   const {
@@ -40,8 +40,9 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
     >
       <div className="space-y-3">
         <div>
-          <Label className="mb-1.5">Nama Kelompok</Label>
+          <Label htmlFor="ctx-name" className="mb-1.5">Nama Kelompok</Label>
           <Input
+            id="ctx-name"
             value={node.data.name}
             onChange={(e) => updateBoundedContextData(node.id, { name: e.target.value })}
             placeholder="Contoh: Transaksi, Stok Barang"
@@ -49,8 +50,9 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
         </div>
 
         <div>
-          <Label className="mb-1.5">Penjelasan</Label>
+          <Label htmlFor="ctx-desc" className="mb-1.5">Penjelasan</Label>
           <Textarea
+            id="ctx-desc"
             rows={3}
             value={node.data.description}
             onChange={(e) => updateBoundedContextData(node.id, { description: e.target.value })}
@@ -66,6 +68,7 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
             <button
               key={color}
               type="button"
+              aria-pressed={node.data.color === color}
               onClick={() => updateBoundedContextData(node.id, { color })}
               className={cn(
                 'h-6 w-6 cursor-pointer rounded-full border-2 transition-transform',
@@ -86,14 +89,14 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
             size="xs"
             onClick={() => addEndpointToContext(node.id)}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Tambah proses</span>
           </Button>
         </div>
 
         {childEndpoints.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            Belum ada proses. Klik Tambah proses atau geser kotak Endpoint ke dalam kelompok ini.
+            Belum ada proses. Klik Tambah proses atau geser kotak Proses ke dalam kelompok ini.
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -104,10 +107,7 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
                 onClick={() => setSelection(ep.id, null)}
                 className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-ring hover:bg-background"
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500/80" />
-                  <span className="truncate font-medium">{ep.data.name}</span>
-                </span>
+                <span className="truncate font-medium">{ep.data.name}</span>
                 <span className="shrink-0 font-mono text-[10px] uppercase text-muted-foreground">
                   {ep.data.crud.join(', ') || '-'}
                 </span>

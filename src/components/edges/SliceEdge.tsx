@@ -21,17 +21,17 @@ const STATUS_STYLE: Record<
   todo: {
     stroke: '#71717a',
     badgeClass: 'border-border bg-card text-foreground',
-    label: 'To Do',
+    label: 'Belum Mulai',
   },
   in_progress: {
     stroke: '#f59e0b',
     badgeClass: 'border-amber-500/50 bg-amber-50 text-amber-800 dark:bg-amber-950/90 dark:text-amber-200',
-    label: 'In Progress',
+    label: 'Dikerjakan',
   },
   done: {
     stroke: '#10b981',
     badgeClass: 'border-emerald-500/50 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-200',
-    label: 'Done',
+    label: 'Selesai',
   },
 };
 

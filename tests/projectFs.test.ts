@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,6 +7,7 @@ import {
   deleteDesignImage,
   loadRecentProjects,
   openOrInitProject,
+  pingDatabaseConnection,
   readDesignImageDataUrl,
   removeRecentProject,
   renameDesignImages,
@@ -80,6 +82,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(specFiles.sort()).toEqual([
       'ARCHITECTURE.md',
       'DESIGN_SYSTEM.md',
+      'HISTORY.md',
       'PRD.md',
       'SCHEMA.md',
     ]);
@@ -456,7 +459,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
 
     // No atomic temp files left behind in .carbon/
     const carbonEntries = await fs.readdir(path.join(projectDir, '.carbon'));
-    expect(carbonEntries).toEqual(['project.json']);
+    expect(carbonEntries.sort()).toEqual(['history.jsonl', 'project.json']);
 
     // Explicit syncProjectFiles (from active UI save) cleans up orphan PNGs
     await syncProjectFiles(projectDir, initRes.project);
@@ -527,6 +530,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(specs.sort()).toEqual([
       'ARCHITECTURE.md',
       'DESIGN_SYSTEM.md',
+      'HISTORY.md',
       'PRD.md',
       'SCHEMA.md',
     ]);
@@ -581,5 +585,107 @@ describe('projectFs strict local sync & image lifecycle', () => {
     await syncProjectFiles(projectDir, initRes.project);
     const rootAfterSync = await fs.readdir(projectDir);
     expect(rootAfterSync).toContain('PRD.md');
+  });
+
+  it('sanitizes stackMigration state and rejects invalid or same-stack migrations', () => {
+    const valid = sanitizeLoadedProject({
+      version: 2,
+      stackMigration: {
+        fromStack: 'Static (HTML + CSS + JS)',
+        toStack: 'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
+        startedAt: '2026-12-21T00:00:00Z',
+        completedStepIds: ['teardown', '', 123, ...Array.from({ length: 700 }, (_, i) => `step_${i}`)],
+      },
+      prd: {
+        projectName: 'MigrateApp',
+        description: '',
+        language: 'id',
+        techStackPreset: 'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
+        techStackCustom: '',
+        visualTheme: { primaryColor: '#2563eb', style: 'Modern', notes: '' },
+        roles: [],
+      },
+      nodes: [],
+      edges: [],
+    });
+    expect(valid?.stackMigration?.fromStack).toBe('Static (HTML + CSS + JS)');
+    expect(valid?.stackMigration?.completedStepIds).toHaveLength(600);
+
+    const sameStack = sanitizeLoadedProject({
+      version: 2,
+      stackMigration: {
+        fromStack: 'Next.js',
+        toStack: 'Next.js',
+        startedAt: '2026-12-21T00:00:00Z',
+        completedStepIds: ['teardown'],
+      },
+      prd: {
+        projectName: 'SameStack',
+        description: '',
+        language: 'id',
+        techStackPreset: 'Next.js',
+        techStackCustom: '',
+        visualTheme: { primaryColor: '#2563eb', style: 'Modern', notes: '' },
+        roles: [],
+      },
+      nodes: [],
+      edges: [],
+    });
+    expect(sameStack?.stackMigration).toBeUndefined();
+  });
+
+  it('pings reachable TCP database ports, reports closed ports, and validates SQLite paths safely', async () => {
+    const projectDir = await makeTempDir();
+
+    // 1. Reachable ephemeral TCP server
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const openPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const okRes = await pingDatabaseConnection(projectDir, {
+        engine: 'postgresql',
+        host: '127.0.0.1',
+        port: String(openPort),
+        sqlitePath: './dev.db',
+      });
+      expect(okRes.ok).toBe(true);
+      expect(okRes.latencyMs).toBeGreaterThanOrEqual(1);
+      expect(okRes.message).toContain(`127.0.0.1:${openPort}`);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // 2. Closed port returns ok: false with clear reason
+    const closedRes = await pingDatabaseConnection(
+      projectDir,
+      {
+        engine: 'postgresql',
+        host: '127.0.0.1',
+        port: String(openPort),
+        sqlitePath: './dev.db',
+      },
+      1000,
+    );
+    expect(closedRes.ok).toBe(false);
+    expect(closedRes.message).toContain(`127.0.0.1:${openPort}`);
+
+    // 3. SQLite inside project folder succeeds; traversal outside project is blocked
+    const sqliteOk = await pingDatabaseConnection(projectDir, {
+      engine: 'sqlite',
+      host: 'localhost',
+      port: '',
+      sqlitePath: './dev.db',
+    });
+    expect(sqliteOk.ok).toBe(true);
+
+    const sqliteTraversal = await pingDatabaseConnection(projectDir, {
+      engine: 'sqlite',
+      host: 'localhost',
+      port: '',
+      sqlitePath: '../../outside.db',
+    });
+    expect(sqliteTraversal.ok).toBe(false);
   });
 });

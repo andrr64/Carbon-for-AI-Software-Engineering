@@ -85,6 +85,7 @@ export function PageInspector({ node }: PageInspectorProps) {
   );
   const [lightboxFilename, setLightboxFilename] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [loadingPreviews, setLoadingPreviews] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -99,13 +100,24 @@ export function PageInspector({ node }: PageInspectorProps) {
   useEffect(() => {
     let active = true;
     const loadPreviews = async () => {
-      if (!folderPath || !window.vcmApi) return;
-      const next: Record<string, string> = {};
-      for (const img of sortedImages) {
-        const dataUrl = await window.vcmApi.readDesignImageDataUrl(folderPath, img.filename);
-        if (dataUrl) next[img.filename] = dataUrl;
+      if (!folderPath || !window.vcmApi || sortedImages.length === 0) {
+        if (active) {
+          setPreviews({});
+          setLoadingPreviews(false);
+        }
+        return;
       }
-      if (active) setPreviews(next);
+      if (active) setLoadingPreviews(true);
+      try {
+        const next: Record<string, string> = {};
+        for (const img of sortedImages) {
+          const dataUrl = await window.vcmApi.readDesignImageDataUrl(folderPath, img.filename);
+          if (dataUrl) next[img.filename] = dataUrl;
+        }
+        if (active) setPreviews(next);
+      } finally {
+        if (active) setLoadingPreviews(false);
+      }
     };
     void loadPreviews();
     return () => {
@@ -164,19 +176,15 @@ export function PageInspector({ node }: PageInspectorProps) {
 
   const handleCopyBuildPagePrompt = async () => {
     await window.vcmApi.copyText(buildPagePromptText);
-    showToast(
-      project.prd.language === 'id'
-        ? 'Prompt Build Halaman tersalin'
-        : 'Build Page prompt copied',
-    );
+    showToast('Prompt Build Halaman tersalin');
   };
 
   const handleCopyDesignPrompt = async () => {
     await window.vcmApi.copyText(designPromptText);
     showToast(
       promptMode === 'png'
-        ? 'Perintah Desain (PNG) tersalin'
-        : 'Perintah Desain (HTML) tersalin',
+        ? 'Prompt Desain (PNG) tersalin'
+        : 'Prompt Desain (HTML) tersalin',
     );
   };
 
@@ -233,8 +241,9 @@ export function PageInspector({ node }: PageInspectorProps) {
         {activeTab === 'structure' && (
           <>
             <div>
-              <Label className="mb-1.5">Nama Halaman</Label>
+              <Label htmlFor="page-name-input" className="mb-1.5">Nama Halaman</Label>
               <Input
+                id="page-name-input"
                 value={node.data.name}
                 onChange={(e) => void updatePageData(node.id, { name: e.target.value })}
                 placeholder="Contoh: Halaman Kasir, Halaman Beranda"
@@ -267,13 +276,14 @@ export function PageInspector({ node }: PageInspectorProps) {
             <div className="border-t border-border/70 pt-3">
               <button
                 type="button"
+                aria-expanded={showGeneralNotes}
                 onClick={() => setShowGeneralNotes((v) => !v)}
                 className="flex w-full cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showGeneralNotes ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>Catatan umum (opsional)</span>
               </button>
@@ -282,6 +292,7 @@ export function PageInspector({ node }: PageInspectorProps) {
                 <div className="mt-2">
                   <Textarea
                     rows={3}
+                    aria-label="Catatan umum halaman"
                     value={node.data.description}
                     onChange={(e) => void updatePageData(node.id, { description: e.target.value })}
                     placeholder="Catatan singkat alur umum halaman atau konteks tambahan di luar section..."
@@ -355,7 +366,7 @@ export function PageInspector({ node }: PageInspectorProps) {
                       key={img.id}
                       className="overflow-hidden rounded-lg border border-border bg-background/50"
                     >
-                      {previews[img.filename] && (
+                      {previews[img.filename] ? (
                         <button
                           type="button"
                           onClick={() => setLightboxFilename(img.filename)}
@@ -371,6 +382,12 @@ export function PageInspector({ node }: PageInspectorProps) {
                             Perbesar
                           </span>
                         </button>
+                      ) : (
+                        <div className="flex h-20 items-center justify-center bg-background px-3 text-center text-[11px] text-muted-foreground">
+                          {loadingPreviews
+                            ? 'Memuat pratinjau...'
+                            : 'Pratinjau gambar tidak tersedia'}
+                        </div>
                       )}
                       <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-1.5 text-[11px]">
                         <span className="font-mono text-muted-foreground" title={img.filename}>
@@ -436,13 +453,14 @@ export function PageInspector({ node }: PageInspectorProps) {
 
               <button
                 type="button"
+                aria-expanded={showBuildPromptPreview}
                 onClick={() => setShowBuildPromptPreview((v) => !v)}
                 className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showBuildPromptPreview ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>Lihat isi prompt</span>
               </button>
@@ -460,6 +478,7 @@ export function PageInspector({ node }: PageInspectorProps) {
                 <div className="flex rounded-md border border-border/60 bg-secondary p-0.5 text-[11px]">
                   <button
                     type="button"
+                    aria-pressed={promptMode === 'png'}
                     onClick={() => setPromptMode('png')}
                     className={cn(
                       'cursor-pointer rounded px-2.5 py-0.5 font-medium transition-colors',
@@ -472,6 +491,7 @@ export function PageInspector({ node }: PageInspectorProps) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={promptMode === 'html'}
                     onClick={() => setPromptMode('html')}
                     className={cn(
                       'cursor-pointer rounded px-2.5 py-0.5 font-medium transition-colors',
@@ -490,19 +510,20 @@ export function PageInspector({ node }: PageInspectorProps) {
                 onClick={() => void handleCopyDesignPrompt()}
                 className="w-full"
               >
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Salin Prompt Desain</span>
               </Button>
 
               <button
                 type="button"
+                aria-expanded={showDesignPromptPreview}
                 onClick={() => setShowDesignPromptPreview((v) => !v)}
                 className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showDesignPromptPreview ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>Lihat isi prompt</span>
               </button>
@@ -519,6 +540,9 @@ export function PageInspector({ node }: PageInspectorProps) {
 
       {lightboxFilename && previews[lightboxFilename] && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pratinjau gambar ${lightboxFilename}`}
           onClick={() => setLightboxFilename(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
         >

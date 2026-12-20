@@ -1,12 +1,14 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, clipboard, dialog, ipcMain, session } from 'electron';
-import type { RenameImagePair, VcmProject } from '../src/shared/types';
+import type { DatabasePingPayload, RenameImagePair, VcmProject } from '../src/shared/types';
 import {
   deleteDesignImage,
   loadRecentProjects,
   openOrInitProject,
+  pingDatabaseConnection,
   readDesignImageDataUrl,
+  readProjectHistory,
   removeRecentProject,
   renameDesignImages,
   sanitizeLoadedProject,
@@ -208,6 +210,31 @@ function registerIpcHandlers(): void {
     authorizedFolders.revoke(folderPath);
     return updated;
   });
+
+  ipcMain.handle('vcm:read-project-history', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return [];
+    }
+    return readProjectHistory(folderPath);
+  });
+
+  ipcMain.handle(
+    'vcm:ping-database',
+    async (event, folderPath: string, payload: DatabasePingPayload) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await pingDatabaseConnection(folderPath, payload);
+      } catch (err) {
+        return {
+          ok: false,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : 'Gagal mengecek koneksi database.',
+        };
+      }
+    },
+  );
 
   ipcMain.handle('vcm:copy-text', async (event, text: string) => {
     assertIpcSender(event);

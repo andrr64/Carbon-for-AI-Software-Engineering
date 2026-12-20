@@ -47,8 +47,8 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
 
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">
-          <Server className="h-3 w-3" />
-          Endpoint
+          <Server className="h-3 w-3" aria-hidden="true" />
+          Proses
         </span>
         <span
           className={`inline-flex max-w-[125px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -82,7 +82,7 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
 
       <div className="mt-2 flex items-center justify-between border-t border-border pt-2 text-[10px] text-muted-foreground">
         <span className="truncate">
-          {boundedContextName ? `Context: ${boundedContextName}` : 'Standalone'}
+          {boundedContextName ? `Kelompok: ${boundedContextName}` : 'Berdiri sendiri'}
         </span>
       </div>
     </div>

@@ -45,8 +45,8 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
       />
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
-          <Monitor className="h-3 w-3" />
-          Page
+          <Monitor className="h-3 w-3" aria-hidden="true" />
+          Halaman
         </span>
         {!isStatic && (
           <span

@@ -241,8 +241,8 @@ export const DESIGN_SYSTEM_TEMPLATES: readonly DesignTemplateDefinition[] = [
   {
     id: 'playful-friendly',
     name: 'Playful & Friendly SaaS',
-    taglineId: 'Hangat, membulat, interaktif — cocok untuk produk konsumen & edukasi.',
-    taglineEn: 'Warm, pill-friendly, inviting — ideal for consumer apps & edtech.',
+    taglineId: 'Hangat, membulat, dan ramah untuk produk konsumen atau edukasi.',
+    taglineEn: 'Warm, rounded, and inviting for consumer apps and edtech.',
     neutralFamily: 'stone',
     defaultColor: '#059669',
     typography: {
@@ -281,8 +281,8 @@ export const DESIGN_SYSTEM_TEMPLATES: readonly DesignTemplateDefinition[] = [
   {
     id: 'neo-brutalist',
     name: 'Neo-Brutalist Bold',
-    taglineId: 'Garis tegas 2px, kontras tinggi, bayangan solid tanpa blur — mencolok.',
-    taglineEn: 'Crisp 2px borders, high contrast, hard offset shadows — unapologetically bold.',
+    taglineId: 'Garis tegas 2px, kontras tinggi, dan bayangan solid tanpa blur.',
+    taglineEn: 'Crisp 2px borders, high contrast, and hard offset shadows without blur.',
     neutralFamily: 'zinc',
     defaultColor: '#e11d48',
     typography: {
@@ -321,8 +321,8 @@ export const DESIGN_SYSTEM_TEMPLATES: readonly DesignTemplateDefinition[] = [
   {
     id: 'glass-modern',
     name: 'Modern Glass & AI',
-    taglineId: 'Permukaan translusen, backdrop blur, garis cahaya tipis — futuristik.',
-    taglineEn: 'Translucent surfaces, backdrop blur, luminous hairlines — futuristic.',
+    taglineId: 'Permukaan transparan dengan efek blur dan garis tepi tipis.',
+    taglineEn: 'Translucent surfaces with subtle blur and thin borders.',
     neutralFamily: 'slate',
     defaultColor: '#7c3aed',
     typography: {
@@ -414,7 +414,7 @@ export const ICON_LIBRARY_PRESETS: readonly IconLibraryPreset[] = [
   {
     id: 'none',
     name: 'Opsional (Bebas)',
-    packageHint: 'Tidak dikunci — AI memilih library icon paling idiomatik sesuai stack.',
+    packageHint: 'Tidak dikunci. AI bebas memilih paket ikon yang sesuai dengan tech stack.',
     strokeRule: 'Konsisten 1.5px–2px stroke atau gaya seragam di seluruh halaman.',
     sizeScale: '16px inline, 20px tombol/navigasi, 24px header/empty state',
     descId: 'Biarkan AI memilih icon pack terbaik sesuai tech stack, atau tambahkan nanti.',

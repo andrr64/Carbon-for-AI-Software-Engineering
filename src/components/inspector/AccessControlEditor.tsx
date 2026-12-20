@@ -34,6 +34,7 @@ export function AccessControlEditor({
       <div className="grid grid-cols-2 rounded-lg border border-border/60 bg-secondary p-0.5">
         <button
           type="button"
+          aria-pressed={value.visibility === 'public'}
           onClick={() => onChange({ ...value, visibility: 'public' })}
           className={cn(
             'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
@@ -43,6 +44,7 @@ export function AccessControlEditor({
           )}
         >
           <Globe
+            aria-hidden="true"
             className={cn(
               'h-3.5 w-3.5 shrink-0',
               value.visibility === 'public'
@@ -55,6 +57,7 @@ export function AccessControlEditor({
 
         <button
           type="button"
+          aria-pressed={value.visibility === 'private'}
           onClick={() => onChange({ ...value, visibility: 'private' })}
           className={cn(
             'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
@@ -64,6 +67,7 @@ export function AccessControlEditor({
           )}
         >
           <Lock
+            aria-hidden="true"
             className={cn(
               'h-3.5 w-3.5 shrink-0',
               value.visibility === 'private'

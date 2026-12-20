@@ -11,6 +11,7 @@ import {
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
 } from '@/shared/canvasGrid';
+import { getContrastTextColor } from '@/shared/designSystem';
 import type { BoundedContextNodeData } from '@/shared/types';
 import { useProjectStore } from '@/store/useProjectStore';
 
@@ -40,6 +41,8 @@ export const BoundedContextNode = memo(function BoundedContextNode({ id, data, s
   const addEndpointToContext = useProjectStore((s) => s.addEndpointToContext);
 
   const isDroppingHere = Boolean(dropPreview);
+  const headerBgColor = nodeData.color || '#4f46e5';
+  const headerTextColor = getContrastTextColor(headerBgColor);
 
   const gridCells: Array<{ col: number; row: number; isActive: boolean }> = [];
   if (dropPreview) {
@@ -109,10 +112,10 @@ export const BoundedContextNode = memo(function BoundedContextNode({ id, data, s
 
       <div className="flex items-center justify-between gap-2">
         <span
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-white shadow-sm"
-          style={{ backgroundColor: nodeData.color || '#6366f1' }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-sm"
+          style={{ backgroundColor: headerBgColor, color: headerTextColor }}
         >
-          <Box className="h-3.5 w-3.5" />
+          <Box className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="truncate">{nodeData.name}</span>
         </span>
 
@@ -123,10 +126,10 @@ export const BoundedContextNode = memo(function BoundedContextNode({ id, data, s
             addEndpointToContext(id);
           }}
           className="nodrag nopan inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground shadow-xs transition hover:bg-accent"
-          title="Tambahkan Endpoint ke dalam Bounded Context ini"
+          title="Tambah Proses Server ke dalam Kelompok ini"
         >
-          <Plus className="h-3 w-3 text-violet-500 dark:text-violet-400" />
-          <span>Endpoint</span>
+          <Plus className="h-3 w-3 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+          <span>Proses</span>
         </button>
       </div>
 
@@ -139,7 +142,7 @@ export const BoundedContextNode = memo(function BoundedContextNode({ id, data, s
       {endpointCount === 0 && !isDroppingHere && (
         <div className="pointer-events-none flex flex-1 items-center justify-center p-4 text-center">
           <p className="text-[11px] text-muted-foreground">
-            Klik <span className="font-medium text-foreground">+ Endpoint</span> atau geser Endpoint ke dalam kotak ini
+            Klik <span className="font-medium text-foreground">+ Proses</span> atau geser kotak Proses ke dalam kelompok ini
           </p>
         </div>
       )}

@@ -175,6 +175,7 @@ export function PageSectionEditor({
                     }}
                     value={sec.title}
                     onChange={(e) => onUpdate(sec.id, { title: e.target.value })}
+                    aria-label={`Judul section ${idx + 1}`}
                     placeholder="Judul section (mis. Hero, Fitur)"
                     className="h-7 min-w-0 flex-1 border-transparent bg-transparent px-1.5 text-xs font-medium hover:border-border focus:border-input focus:bg-card"
                   />
@@ -186,6 +187,7 @@ export function PageSectionEditor({
                       size="icon"
                       onClick={() => toggleCollapse(sec.id)}
                       className="h-6 w-6"
+                      aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? 'Buka section' : 'Lipat section'}
                       title={isCollapsed ? 'Buka section' : 'Lipat section'}
                     >
@@ -240,7 +242,7 @@ export function PageSectionEditor({
                     className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
                   >
                     <span className="min-w-0 truncate">
-                      {sec.content.trim() || 'Section kosong — klik untuk mengisi...'}
+                      {sec.content.trim() || 'Section masih kosong. Klik untuk mengisi.'}
                     </span>
                     {sec.grid && sec.grid.items.length > 0 && (
                       <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -261,6 +263,7 @@ export function PageSectionEditor({
                         onUpdate(sec.id, { content: e.target.value });
                       }}
                       placeholder={placeholder}
+                      aria-label={`Isi section ${idx + 1}`}
                       className="min-h-[72px] resize-none overflow-hidden bg-card text-xs"
                     />
 

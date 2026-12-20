@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
 import {
+  DATABASE_ENGINE_LABELS,
+  DEFAULT_DB_PORTS,
   buildEnvManagedBlock,
   ensureGitignoreEnvRules,
   mergeManagedEnvContent,
@@ -11,19 +14,29 @@ import {
   stripDatabaseSecrets,
 } from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import {
+  diffProjectHistoryEvents,
+  generateHistoryMarkdown,
+  parseHistoryJsonl,
+  serializeHistoryJsonl,
+} from '../src/shared/projectHistory';
 import { migrateProjectToLatest } from '../src/shared/projectMigration';
 import {
   ALL_MANAGED_MARKDOWN_PATHS,
   CURRENT_PROJECT_SCHEMA_VERSION,
   LEGACY_ROOT_SPEC_FILES,
+  PROJECT_PATHS,
   isCarbonManagedMarkdown,
 } from '../src/shared/projectStructure';
-import { isStaticStack } from '../src/shared/stackMode';
+import { NEXTJS_PRISMA_PRESET, isStaticStack, resolveTechStackProfile } from '../src/shared/stackMode';
 import type {
   AccessControl,
   ColumnType,
   CrudOperation,
   DatabaseColumn,
+  DatabaseEngine,
+  DatabasePingPayload,
+  DatabasePingResult,
   DbCardinality,
   OpenProjectResult,
   PageDesignImage,
@@ -32,10 +45,12 @@ import type {
   PageSectionGrid,
   PageSectionGridColumns,
   PageSectionGridItem,
+  ProjectHistoryEntry,
   ProjectRole,
   RecentProject,
   RenameImagePair,
   SliceStatus,
+  StackMigrationState,
   VcmEdge,
   VcmNode,
   VcmProject,
@@ -45,9 +60,11 @@ import { safeJsonParse } from './security';
 const CARBON_DIR = '.carbon';
 const LEGACY_VCM_DIR = '.vcm';
 const PROJECT_FILE = 'project.json';
+const HISTORY_FILE = 'history.jsonl';
 const DESIGNS_DIR = path.join('docs', 'designs');
 const MAX_RECENT_PROJECTS = 12;
 const MAX_RECENT_JSON_BYTES = 1 * 1024 * 1024;
+const MAX_HISTORY_FILE_BYTES = 1 * 1024 * 1024;
 const MAX_DESIGN_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 10 * 1024 * 1024;
 const MAX_NODES = 500;
@@ -56,6 +73,7 @@ const MAX_ROLES = 50;
 const MAX_SECTIONS_PER_PAGE = 60;
 const MAX_GRID_ITEMS_PER_SECTION = 48;
 const MAX_IMAGES_PER_PAGE = 30;
+const MAX_MIGRATION_STEPS = 600;
 const MAX_COLUMNS_PER_TABLE = 120;
 const MAX_SHORT_TEXT = 200;
 const MAX_LONG_TEXT = 10_000;
@@ -489,17 +507,46 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     }
   }
 
+  let stackMigration: StackMigrationState | undefined;
+  if (isPlainObject(raw.stackMigration)) {
+    const fromStack = asBoundedString(raw.stackMigration.fromStack, MAX_SHORT_TEXT);
+    const toStack = asBoundedString(raw.stackMigration.toStack, MAX_SHORT_TEXT);
+    if (fromStack.length > 0 && toStack.length > 0 && fromStack !== toStack) {
+      const completedStepIds = Array.isArray(raw.stackMigration.completedStepIds)
+        ? raw.stackMigration.completedStepIds
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+            .slice(0, MAX_MIGRATION_STEPS)
+            .map((id) => asBoundedString(id, MAX_SHORT_TEXT))
+            .filter(Boolean)
+        : [];
+      stackMigration = {
+        fromStack,
+        toStack,
+        startedAt: asBoundedString(
+          raw.stackMigration.startedAt,
+          64,
+          new Date().toISOString(),
+        ),
+        completedStepIds,
+      };
+    }
+  }
+
   return migrateProjectToLatest({
     version: raw.version as 1 | 2,
     createdAt: asBoundedString(raw.createdAt, 64, new Date().toISOString()),
     updatedAt: asBoundedString(raw.updatedAt, 64, new Date().toISOString()),
     ...(layout ? { layout } : {}),
+    ...(stackMigration ? { stackMigration } : {}),
     prd: {
       projectName: asBoundedString(rawPrd.projectName, MAX_SHORT_TEXT),
       description: asBoundedString(rawPrd.description, MAX_LONG_TEXT),
       language: rawPrd.language === 'en' ? 'en' : 'id',
-      techStackPreset: asBoundedString(rawPrd.techStackPreset, MAX_SHORT_TEXT),
-      techStackCustom: asBoundedString(rawPrd.techStackCustom, MAX_SHORT_TEXT),
+      techStackPreset: resolveTechStackProfile(
+        asBoundedString(rawPrd.techStackPreset, MAX_SHORT_TEXT),
+      ).presetValue,
+      techStackCustom: '',
+      useDocker: typeof rawPrd.useDocker === 'boolean' ? rawPrd.useDocker : false,
       visualTheme: {
         primaryColor: normalizeHexColor(
           asBoundedString(rawVisual.primaryColor, 32, '#2563eb'),
@@ -561,8 +608,9 @@ export function createInitialProject(folderPath: string): VcmProject {
       projectName: folderName,
       description: '',
       language: 'id',
-      techStackPreset: 'Next.js + TypeScript + Tailwind + PostgreSQL (Prisma)',
+      techStackPreset: NEXTJS_PRISMA_PRESET,
       techStackCustom: '',
+      useDocker: false,
       visualTheme: defaultVisualTheme,
       uiDesignSystem: normalizeUiDesignSystem(undefined, defaultVisualTheme),
       roles: [],
@@ -644,6 +692,22 @@ export async function removeRecentProject(
   return saveRecentProjects(recentStorePath, filtered);
 }
 
+export async function readProjectHistory(folderPath: string): Promise<ProjectHistoryEntry[]> {
+  try {
+    const metaDirName = await resolveMetadataDir(folderPath);
+    const historyFile = path.join(folderPath, metaDirName, HISTORY_FILE);
+    await assertNoSymlinkEscape(folderPath, historyFile);
+    const stat = await fs.stat(historyFile).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_HISTORY_FILE_BYTES) {
+      return [];
+    }
+    const raw = await fs.readFile(historyFile, 'utf-8');
+    return parseHistoryJsonl(raw);
+  } catch {
+    return [];
+  }
+}
+
 export async function syncProjectFiles(
   folderPath: string,
   project: VcmProject,
@@ -655,11 +719,34 @@ export async function syncProjectFiles(
   const metaDir = path.join(folderPath, metaDirName);
   const designsDir = path.join(folderPath, DESIGNS_DIR);
   const projectJsonFile = path.join(metaDir, PROJECT_FILE);
+  const historyJsonlFile = path.join(metaDir, HISTORY_FILE);
   await assertNoSymlinkEscape(folderPath, metaDir);
   await assertNoSymlinkEscape(folderPath, designsDir);
   await fs.mkdir(metaDir, { recursive: true });
   await fs.mkdir(designsDir, { recursive: true });
   await assertNoSymlinkEscape(folderPath, projectJsonFile);
+  await assertNoSymlinkEscape(folderPath, historyJsonlFile);
+
+  // Read previous project.json snapshot (if any) for structural consistency history diff
+  let prevProjectForDiff: VcmProject | null = null;
+  try {
+    const prevStat = await fs.stat(projectJsonFile);
+    if (prevStat.isFile() && prevStat.size <= MAX_PROJECT_JSON_BYTES) {
+      const prevRaw = await fs.readFile(projectJsonFile, 'utf-8');
+      const prevParsedUnknown = safeJsonParse(prevRaw);
+      const prevSanitized = sanitizeLoadedProject(prevParsedUnknown);
+      if (prevSanitized) {
+        const rawVersion =
+          isPlainObject(prevParsedUnknown) &&
+          (prevParsedUnknown.version === 1 || prevParsedUnknown.version === 2)
+            ? (prevParsedUnknown.version as 1 | 2)
+            : prevSanitized.version;
+        prevProjectForDiff = { ...prevSanitized, version: rawVersion };
+      }
+    }
+  } catch {
+    // New project or unreadable previous snapshot
+  }
 
   const migrated = migrateProjectToLatest(project);
   const dbConfig = migrated.prd.databaseConfig ?? normalizeDatabaseConfig(undefined, migrated.prd.projectName);
@@ -672,7 +759,22 @@ export async function syncProjectFiles(
   const sanitizedForDisk = stripDatabaseSecrets(normalizedProject);
   await writeFileAtomic(projectJsonFile, JSON.stringify(sanitizedForDisk, null, 2));
 
+  // Append architectural history events to .carbon/history.jsonl (secret-free & bounded)
+  const historyExists = await pathExists(historyJsonlFile);
+  const existingHistory = historyExists ? await readProjectHistory(folderPath) : [];
+  const newHistoryEvents = diffProjectHistoryEvents(
+    prevProjectForDiff,
+    normalizedProject,
+    normalizedProject.updatedAt,
+  );
+  const mergedHistory =
+    newHistoryEvents.length > 0 ? [...existingHistory, ...newHistoryEvents] : existingHistory;
+  if (newHistoryEvents.length > 0 || !historyExists) {
+    await writeFileAtomic(historyJsonlFile, serializeHistoryJsonl(mergedHistory));
+  }
+
   const docs = generateAllProjectFiles(normalizedProject);
+  docs[PROJECT_PATHS.history] = generateHistoryMarkdown(mergedHistory, normalizedProject);
   const staticMode = isStaticStack(normalizedProject.prd);
 
   for (const filename of Object.keys(docs)) {
@@ -978,4 +1080,153 @@ export async function readDesignImageDataUrl(
   } catch {
     return null;
   }
+}
+
+const VALID_PING_ENGINES = new Set<DatabaseEngine>([
+  'postgresql',
+  'mysql',
+  'sqlite',
+  'mariadb',
+  'mongodb',
+]);
+
+export async function pingDatabaseConnection(
+  folderPath: string,
+  payload: DatabasePingPayload,
+  timeoutMs = 3000,
+): Promise<DatabasePingResult> {
+  const startedAt = Date.now();
+  const elapsed = () => Math.max(1, Date.now() - startedAt);
+
+  const engine: DatabaseEngine = VALID_PING_ENGINES.has(payload?.engine)
+    ? payload.engine
+    : 'postgresql';
+  const engineLabel = DATABASE_ENGINE_LABELS[engine];
+
+  if (engine === 'sqlite') {
+    const rawRel =
+      typeof payload?.sqlitePath === 'string' && payload.sqlitePath.trim()
+        ? payload.sqlitePath.trim()
+        : './dev.db';
+    if (rawRel.includes('\0') || rawRel.length > 512) {
+      return {
+        ok: false,
+        latencyMs: elapsed(),
+        message: 'Lokasi file SQLite tidak valid.',
+      };
+    }
+
+    const rootResolved = path.resolve(folderPath);
+    const targetResolved = path.resolve(rootResolved, rawRel);
+    const relFromRoot = path.relative(rootResolved, targetResolved);
+    if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
+      return {
+        ok: false,
+        latencyMs: elapsed(),
+        message: 'Lokasi file SQLite harus berada di dalam folder proyek.',
+      };
+    }
+
+    try {
+      await assertNoSymlinkEscape(rootResolved, targetResolved);
+      const stat = await fs.stat(targetResolved).catch(() => null);
+      if (stat) {
+        if (!stat.isFile()) {
+          return {
+            ok: false,
+            latencyMs: elapsed(),
+            message: `Path "${rawRel}" bukan file SQLite.`,
+          };
+        }
+        await fs.access(targetResolved, fs.constants.R_OK | fs.constants.W_OK);
+        return {
+          ok: true,
+          latencyMs: elapsed(),
+          message: `File SQLite siap dipakai (${rawRel}).`,
+        };
+      }
+
+      const parentDir = path.dirname(targetResolved);
+      await fs.access(parentDir, fs.constants.W_OK);
+      return {
+        ok: true,
+        latencyMs: elapsed(),
+        message: `Folder siap membuat file SQLite (${rawRel}).`,
+      };
+    } catch {
+      return {
+        ok: false,
+        latencyMs: elapsed(),
+        message: `Folder atau file SQLite "${rawRel}" tidak dapat diakses.`,
+      };
+    }
+  }
+
+  const host = typeof payload?.host === 'string' ? payload.host.trim() : '';
+  if (!host || host.length > 255 || /[\s\0]/.test(host)) {
+    return {
+      ok: false,
+      latencyMs: elapsed(),
+      message: 'Alamat host database tidak valid.',
+    };
+  }
+
+  const rawPort =
+    typeof payload?.port === 'string' && payload.port.trim()
+      ? payload.port.trim()
+      : DEFAULT_DB_PORTS[engine];
+  const portNum = Number(rawPort);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return {
+      ok: false,
+      latencyMs: elapsed(),
+      message: `Port "${rawPort}" tidak valid (harus 1-65535).`,
+    };
+  }
+
+  return new Promise<DatabasePingResult>((resolve) => {
+    let settled = false;
+    const finish = (result: DatabasePingResult) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(result);
+    };
+
+    const socket = net.createConnection({ host, port: portNum });
+    socket.setTimeout(timeoutMs);
+
+    socket.once('connect', () => {
+      const ms = elapsed();
+      finish({
+        ok: true,
+        latencyMs: ms,
+        message: `Server ${engineLabel} merespons di ${host}:${portNum} (${ms} ms).`,
+      });
+    });
+
+    socket.once('timeout', () => {
+      const ms = elapsed();
+      finish({
+        ok: false,
+        latencyMs: ms,
+        message: `Koneksi timeout ke ${host}:${portNum} (${Math.round(timeoutMs / 1000)} detik). Pastikan server ${engineLabel} sudah berjalan.`,
+      });
+    });
+
+    socket.once('error', (err: NodeJS.ErrnoException) => {
+      const ms = elapsed();
+      let message = `Gagal terhubung ke ${host}:${portNum}.`;
+      if (err.code === 'ECONNREFUSED') {
+        message = `Koneksi ditolak di ${host}:${portNum}. Pastikan server ${engineLabel} sedang berjalan.`;
+      } else if (err.code === 'ENOTFOUND') {
+        message = `Host "${host}" tidak ditemukan. Periksa alamat server database.`;
+      } else if (err.code === 'EHOSTUNREACH' || err.code === 'ENETUNREACH') {
+        message = `Server ${host}:${portNum} tidak dapat dijangkau dari jaringan ini.`;
+      } else if (err.message) {
+        message = `Gagal terhubung ke ${host}:${portNum} (${err.code ?? err.message}).`;
+      }
+      finish({ ok: false, latencyMs: ms, message });
+    });
+  });
 }

@@ -26,7 +26,7 @@ export function WelcomeScreen() {
                 Carbon
               </h1>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Blueprint visual 3 lapis — rapi untuk manusia, presisi untuk AI.
+                Rancang halaman, proses server, dan tabel data dalam satu kanvas visual untuk AI Coding Agent.
               </p>
             </div>
           </div>
@@ -35,10 +35,13 @@ export function WelcomeScreen() {
         </div>
 
         {openError && (
-          <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div
+            role="alert"
+            className="mt-6 flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <div className="flex-1 text-xs leading-relaxed">
-              <p className="font-semibold">Folder ini sudah berisi file</p>
+              <p className="font-semibold">Gagal membuka folder proyek</p>
               <p className="mt-0.5 opacity-90">{openError}</p>
             </div>
             <Button
@@ -53,15 +56,15 @@ export function WelcomeScreen() {
           </div>
         )}
 
-        <CardContent className="mt-6 flex flex-col justify-between gap-4 rounded-xl border border-border bg-secondary/50 p-5 sm:flex-row sm:items-center">
+        <CardContent className="-mx-8 mt-6 flex flex-col justify-between gap-4 border-y border-border bg-secondary/40 px-8 py-5 sm:flex-row sm:items-center">
           <div>
-            <p className="text-sm font-medium text-foreground">Mulai atau Lanjutkan Proyek</p>
+            <p className="text-sm font-medium text-foreground">Mulai atau lanjutkan proyek</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Pilih folder kosong untuk proyek baru, atau buka folder proyek Carbon yang sudah ada.
             </p>
           </div>
           <Button onClick={() => void pickAndOpenProject()} className="shrink-0">
-            <FolderOpen className="h-4 w-4" />
+            <FolderOpen className="h-4 w-4" aria-hidden="true" />
             <span>Pilih Folder Proyek</span>
           </Button>
         </CardContent>
@@ -98,10 +101,11 @@ export function WelcomeScreen() {
                     variant="ghost"
                     size="icon"
                     onClick={() => void removeRecent(item.folderPath)}
-                    className="h-7 w-7 hover:text-rose-500"
+                    className="h-7 w-7 hover:text-rose-600 dark:hover:text-rose-400"
+                    aria-label={`Hapus ${item.projectName} dari proyek terakhir`}
                     title="Hapus dari daftar terakhir"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </div>
               ))}

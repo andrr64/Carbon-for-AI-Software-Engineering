@@ -45,8 +45,8 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
 
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-          <Database className="h-3 w-3" />
-          Database
+          <Database className="h-3 w-3" aria-hidden="true" />
+          Tabel
         </span>
         <span className="text-[10px] text-muted-foreground">+ id & waktu</span>
       </div>

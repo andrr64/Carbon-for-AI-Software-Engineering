@@ -73,6 +73,7 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={edge.cardinality === opt.value}
                 onClick={() => updateDbRelation(edge.id, { cardinality: opt.value })}
                 className={cn(
                   'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border p-2.5 text-left text-xs transition-colors',
@@ -92,8 +93,9 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
       </div>
 
       <div className="border-t border-border/70 pt-4">
-        <Label className="mb-1.5">Label Kustom (Opsional)</Label>
+        <Label htmlFor="db-rel-label" className="mb-1.5">Label Kustom (Opsional)</Label>
         <Input
+          id="db-rel-label"
           value={edge.label ?? ''}
           onChange={(e) => updateDbRelation(edge.id, { label: e.target.value })}
           placeholder="Kosongkan untuk memakai kalimat otomatis"

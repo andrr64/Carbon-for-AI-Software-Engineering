@@ -7,6 +7,7 @@ export const PROJECT_PATHS = {
   designSystem: 'docs/specs/DESIGN_SYSTEM.md',
   architecture: 'docs/specs/ARCHITECTURE.md',
   schema: 'docs/specs/SCHEMA.md',
+  history: 'docs/specs/HISTORY.md',
   agents: 'AGENTS.md',
   gemini: 'GEMINI.md',
   specsDir: 'docs/specs',

@@ -1,19 +1,24 @@
+import { useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRightLeft,
   CheckCircle2,
   Copy,
   FileText,
+  History,
   Layers,
   Loader2,
 } from 'lucide-react';
+import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
 import { generateBootstrapPrompt } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CarbonLogo } from '@/components/CarbonLogo';
+import { ProjectHistoryModal } from '@/components/ProjectHistoryModal';
+import { StackMigrationModal } from '@/components/StackMigrationModal';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 export function TopBar() {
@@ -24,142 +29,198 @@ export function TopBar() {
     syncStatus,
     syncError,
     setActiveTab,
+    setMigrationModalOpen,
     closeProject,
     showToast,
   } = useProjectStore();
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   if (!project) return null;
 
   const isStatic = isStaticStack(project.prd);
+  const migration = project.stackMigration;
+  const migrationSteps = migration
+    ? generateStackMigrationSteps(project, migration.fromStack)
+    : [];
+  const migrationDoneCount = migration
+    ? migrationSteps.filter((s) => migration.completedStepIds.includes(s.id)).length
+    : 0;
   const pageCount = project.nodes.filter((n) => n.type === 'page').length;
   const sliceEdges = project.edges.filter(
     (e) => e.kind === 'page_to_endpoint' || e.kind === 'page_to_context',
   );
   const doneCount = sliceEdges.filter((e) => e.status === 'done').length;
+  const canvasCounter = isStatic
+    ? pageCount > 0
+      ? String(pageCount)
+      : null
+    : sliceEdges.length > 0
+      ? `${doneCount}/${sliceEdges.length}`
+      : null;
 
   const handleCopyBootstrap = async () => {
     const prompt = generateBootstrapPrompt(project);
     await window.vcmApi.copyText(prompt);
-    showToast(
-      project.prd.language === 'id'
-        ? 'Prompt Bootstrap tersalin ke clipboard'
-        : 'Bootstrap Prompt copied to clipboard',
-    );
+    showToast('Prompt Bootstrap tersalin ke clipboard');
   };
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <CarbonLogo size="sm" />
+    <header className="grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-card px-3">
+      {/* Left: back + logo + project title + quiet sync state */}
+      <div className="flex min-w-0 items-center gap-2">
         <Button
-          variant="outline"
-          size="xs"
+          variant="ghost"
+          size="icon"
           onClick={closeProject}
-          title="Kembali ke daftar proyek Carbon"
+          aria-label="Kembali ke daftar proyek"
+          title="Kembali ke daftar proyek"
+          className="h-8 w-8 shrink-0"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Proyek</span>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         </Button>
 
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-sm font-semibold text-foreground">
-              {project.prd.projectName || 'Proyek Tanpa Nama'}
-            </h1>
-            <Badge variant="secondary" className="uppercase">
-              {project.prd.language}
-            </Badge>
-          </div>
-          <p className="truncate text-[11px] text-muted-foreground" title={folderPath ?? ''}>
-            {folderPath}
-          </p>
+        <CarbonLogo size="sm" />
+
+        <h1
+          className="truncate text-sm font-semibold text-foreground"
+          title={folderPath ?? project.prd.projectName}
+        >
+          {project.prd.projectName || 'Proyek Tanpa Nama'}
+        </h1>
+
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex shrink-0 items-center gap-1 text-xs"
+        >
+          {syncStatus === 'saving' && (
+            <>
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin text-amber-600 dark:text-amber-400"
+                aria-hidden="true"
+              />
+              <span className="hidden text-amber-700 sm:inline dark:text-amber-300">
+                Menyimpan...
+              </span>
+            </>
+          )}
+          {syncStatus === 'saved' && (
+            <span
+              className="inline-flex items-center text-emerald-700 dark:text-emerald-400"
+              title="Semua perubahan tersimpan"
+              aria-label="Tersimpan"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          )}
+          {syncStatus === 'error' && (
+            <span
+              role="alert"
+              className="flex items-center gap-1 whitespace-nowrap text-rose-600 dark:text-rose-400"
+              title={syncError ?? 'Gagal menyimpan proyek'}
+            >
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Gagal simpan</span>
+            </span>
+          )}
         </div>
       </div>
 
-      <nav className="flex items-center gap-1 rounded-lg border border-border bg-background p-1">
+      {/* Center: clean single-line 2-tab switcher */}
+      <nav
+        aria-label="Navigasi utama"
+        className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
+      >
         <button
           type="button"
           onClick={() => setActiveTab('prd')}
+          aria-current={activeTab === 'prd' ? 'page' : undefined}
           className={cn(
-            'flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition',
+            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition',
             activeTab === 'prd'
               ? 'bg-card text-foreground shadow-xs'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          <FileText className="h-3.5 w-3.5" />
-          <span>Pengaturan PRD</span>
+          <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>PRD</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('canvas')}
+          aria-current={activeTab === 'canvas' ? 'page' : undefined}
           className={cn(
-            'flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition',
+            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition',
             activeTab === 'canvas'
               ? 'bg-card text-foreground shadow-xs'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          <Layers className="h-3.5 w-3.5" />
+          <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Kanvas</span>
+          {canvasCounter && (
+            <span className="font-mono text-[10px] text-muted-foreground">
+              {canvasCounter}
+            </span>
+          )}
         </button>
       </nav>
 
-      <div className="flex items-center gap-2.5">
-        <div
-          className="hidden items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs lg:flex"
-          title={
-            isStatic
-              ? 'Mode Static HTML + CSS + JS (1 Layer Browser)'
-              : 'Progres jalur fitur Page ke Server'
-          }
-        >
-          {isStatic ? (
-            <>
-              <span className="font-semibold text-sky-600 dark:text-sky-400">{pageCount}</span>
-              <span className="text-muted-foreground">Halaman · Static</span>
-            </>
-          ) : (
-            <>
-              <span className="font-semibold text-emerald-600 dark:text-emerald-400">{doneCount}</span>
-              <span className="text-muted-foreground">/ {sliceEdges.length} Selesai</span>
-            </>
-          )}
-        </div>
-
-        <div className="hidden items-center gap-1.5 text-xs sm:flex">
-          {syncStatus === 'saving' && (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-500" />
-              <span className="text-amber-600 dark:text-amber-300">Menyimpan...</span>
-            </>
-          )}
-          {syncStatus === 'saved' && (
-            <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-muted-foreground">Tersimpan</span>
-            </>
-          )}
-          {syncStatus === 'error' && (
-            <span className="flex items-center gap-1 text-rose-600 dark:text-rose-400" title={syncError ?? ''}>
-              <AlertCircle className="h-3.5 w-3.5" />
-              Gagal simpan
+      {/* Right: primary actions + compact utility icons */}
+      <div className="flex shrink-0 items-center justify-end gap-1.5">
+        {migration && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setMigrationModalOpen(true)}
+            aria-label={`Buka prompt migrasi (${migrationDoneCount} dari ${migrationSteps.length} selesai)`}
+            title={`Buka daftar prompt migrasi dari ${migration.fromStack} ke ${migration.toStack}`}
+            className="whitespace-nowrap border-amber-500/40 bg-amber-500/10 text-amber-900 hover:bg-amber-500/15 dark:text-amber-200"
+          >
+            <ArrowRightLeft
+              className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">
+              Migrasi {migrationDoneCount}/{migrationSteps.length}
             </span>
-          )}
-        </div>
-
-        <ThemeToggle />
+          </Button>
+        )}
 
         <Button
           variant="outline"
           size="sm"
           onClick={() => void handleCopyBootstrap()}
-          title="Salin prompt inisialisasi proyek untuk dipakai sekali di awal"
+          aria-label="Salin Prompt Bootstrap"
+          title={
+            migration
+              ? 'Salin prompt bootstrap (mode migrasi aktif, halaman lama tetap dipertahankan)'
+              : 'Salin prompt inisialisasi proyek untuk dipakai sekali di awal'
+          }
+          className="whitespace-nowrap"
         >
-          <Copy className="h-3.5 w-3.5 text-muted-foreground" />
-          <span className="hidden md:inline">Salin Prompt Bootstrap</span>
+          <Copy className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="hidden md:inline">Prompt Bootstrap</span>
         </Button>
+
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setHistoryOpen(true)}
+          title="Riwayat konsistensi proyek"
+          aria-label="Riwayat proyek"
+          className="h-8 w-8 shrink-0"
+        >
+          <History className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        </Button>
+
+        <ThemeToggle compact />
       </div>
+
+      <StackMigrationModal />
+      <ProjectHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </header>
   );
 }

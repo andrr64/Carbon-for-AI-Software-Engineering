@@ -129,10 +129,10 @@ export function SectionGridEditor({
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-card/70 p-2.5">
+    <div className="space-y-2 border-t border-border/70 pt-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+          <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Grid · {grid.items.length} item</span>
         </span>
 
@@ -142,6 +142,7 @@ export function SectionGridEditor({
               <button
                 key={cols}
                 type="button"
+                aria-pressed={grid.columns === cols}
                 onClick={() => onSetGrid(cols)}
                 title={`${cols} kolom`}
                 className={cn(
@@ -174,6 +175,7 @@ export function SectionGridEditor({
             <button
               key={item.id}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => setSelectedItemId(item.id)}
               className={cn(
                 'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors',
@@ -199,7 +201,7 @@ export function SectionGridEditor({
       </div>
 
       {selectedItem && (
-        <div className="space-y-1.5 rounded-md border border-border bg-background/70 p-2">
+        <div className="space-y-1.5 border-t border-border/70 pt-2">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-medium text-muted-foreground">
               Item #{selectedIndex + 1} dari {grid.items.length}
@@ -247,6 +249,7 @@ export function SectionGridEditor({
             ref={titleInputRef}
             value={selectedItem.title}
             onChange={(e) => onUpdateItem(selectedItem.id, { title: e.target.value })}
+            aria-label={`Judul item grid ${selectedIndex + 1}`}
             placeholder="Judul item grid (mis. Kolom Kiri, Fitur 1)..."
             className="h-7 bg-card px-2 text-xs font-medium"
           />
@@ -259,6 +262,7 @@ export function SectionGridEditor({
               syncTextareaHeight(e.currentTarget);
               onUpdateItem(selectedItem.id, { content: e.target.value });
             }}
+            aria-label={`Isi item grid ${selectedIndex + 1}`}
             placeholder="Jelaskan isi, komponen, atau aksi di kotak grid ini..."
             className="min-h-[56px] resize-none overflow-hidden bg-card text-xs"
           />

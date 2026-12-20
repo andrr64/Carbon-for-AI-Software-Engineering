@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { RenameImagePair, VcmApi, VcmProject } from '../src/shared/types';
+import type {
+  DatabasePingPayload,
+  RenameImagePair,
+  VcmApi,
+  VcmProject,
+} from '../src/shared/types';
 
 const api: VcmApi = {
   pickDirectory: () => ipcRenderer.invoke('vcm:pick-directory'),
@@ -18,6 +23,10 @@ const api: VcmApi = {
   listRecentProjects: () => ipcRenderer.invoke('vcm:list-recent-projects'),
   removeRecentProject: (folderPath: string) =>
     ipcRenderer.invoke('vcm:remove-recent-project', folderPath),
+  readProjectHistory: (folderPath: string) =>
+    ipcRenderer.invoke('vcm:read-project-history', folderPath),
+  pingDatabase: (folderPath: string, payload: DatabasePingPayload) =>
+    ipcRenderer.invoke('vcm:ping-database', folderPath, payload),
   copyText: (text: string) => ipcRenderer.invoke('vcm:copy-text', text),
 };
 

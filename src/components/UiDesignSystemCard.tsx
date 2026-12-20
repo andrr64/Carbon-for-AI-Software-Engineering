@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Layers, Palette, Shapes, Sparkles } from 'lucide-react';
+import { Check, Copy, Layers, Palette, Shapes } from 'lucide-react';
 import {
   COLOR_PALETTE_PRESETS,
   COLOR_SCALE_LEVELS,
@@ -112,15 +112,9 @@ export function UiDesignSystemCard() {
     setColorInput(null);
   };
 
-  const handleCopyDesignSystem = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleCopyDesignSystem = async () => {
     await window.vcmApi.copyText(designSystemMarkdown);
-    showToast(
-      prd.language === 'id'
-        ? 'docs/specs/DESIGN_SYSTEM.md tersalin ke clipboard'
-        : 'docs/specs/DESIGN_SYSTEM.md copied to clipboard',
-    );
+    showToast('docs/specs/DESIGN_SYSTEM.md tersalin ke clipboard');
   };
 
   return (
@@ -129,11 +123,11 @@ export function UiDesignSystemCard() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <CardTitle className="flex items-center gap-2">
-              <Palette className="h-4 w-4 text-muted-foreground" />
-              <span>UI System Design Rule</span>
+              <Palette className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span>Sistem Desain UI</span>
             </CardTitle>
             <CardDescription className="mt-1">
-              Pilih template desain &amp; warna utama — Carbon otomatis menyusun leveling warna <code className="font-mono text-[11px]">50–950</code>, token surface, dan aturan UI ke <code className="font-mono text-[11px]">docs/specs/DESIGN_SYSTEM.md</code>.
+              Pilih gaya tampilan dan warna utama. Carbon otomatis menyusun skala warna <code className="font-mono text-[11px]">50-950</code>, token warna, dan aturan UI ke <code className="font-mono text-[11px]">docs/specs/DESIGN_SYSTEM.md</code>.
             </CardDescription>
           </div>
           <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
@@ -147,8 +141,8 @@ export function UiDesignSystemCard() {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label className="flex items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>1. Template Desain</span>
+              <Layers className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Template Desain</span>
             </Label>
             <span className="text-[11px] text-muted-foreground">
               {template.layout.density} · {template.neutralFamily}
@@ -166,6 +160,7 @@ export function UiDesignSystemCard() {
                 <button
                   key={tpl.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => handleSelectTemplate(tpl.id, tpl.name)}
                   className={cn(
                     'group relative flex cursor-pointer flex-col items-start gap-2 rounded-lg border p-2.5 text-left transition',
@@ -232,15 +227,16 @@ export function UiDesignSystemCard() {
           </div>
         </div>
 
-        {/* 2. Mode Tema & Warna Utama */}
-        <div className="grid gap-4 sm:grid-cols-12">
+        {/* Mode Tema & Warna Utama */}
+        <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-12">
           <div className="space-y-2 sm:col-span-5">
-            <Label>2. Mode Tema Aplikasi</Label>
+            <Label>Mode Tema Aplikasi</Label>
             <div className="grid grid-cols-3 gap-1.5">
               {THEME_MODES.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={rule.mode === opt.value}
                   onClick={() => commitRule({ mode: opt.value })}
                   className={cn(
                     'h-9 cursor-pointer rounded-lg border px-2 text-xs font-medium transition',
@@ -256,7 +252,7 @@ export function UiDesignSystemCard() {
           </div>
 
           <div className="space-y-2 sm:col-span-7">
-            <Label>3. Warna Utama &amp; Preset</Label>
+            <Label htmlFor="design-primary-hex">Warna Utama &amp; Preset</Label>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
                 {COLOR_PALETTE_PRESETS.map((preset) => {
@@ -266,8 +262,10 @@ export function UiDesignSystemCard() {
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={active}
+                      aria-label={`Pilih warna ${preset.name} (${preset.hex})`}
                       onClick={() => handleSelectPresetColor(preset.id, preset.hex)}
-                      title={`${preset.name} (${preset.hex}) — ${preset.hintId}`}
+                      title={`${preset.name} (${preset.hex}): ${preset.hintId}`}
                       className={cn(
                         'flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition hover:scale-110',
                         active
@@ -280,6 +278,7 @@ export function UiDesignSystemCard() {
                         <Check
                           className="h-3 w-3"
                           style={{ color: getContrastTextColor(preset.hex) }}
+                          aria-hidden="true"
                         />
                       )}
                     </button>
@@ -287,15 +286,17 @@ export function UiDesignSystemCard() {
                 })}
               </div>
 
-              <div className="flex flex-1 items-center gap-1.5 min-w-[130px]">
+              <div className="flex min-w-[130px] flex-1 items-center gap-1.5">
                 <input
                   type="color"
                   value={rule.primaryColor}
                   onChange={(e) => handleColorPickerChange(e.target.value)}
                   className="h-9 w-10 shrink-0 cursor-pointer rounded-lg border border-input bg-background p-1"
+                  aria-label="Pilih warna utama kustom"
                   title="Pilih warna kustom"
                 />
                 <Input
+                  id="design-primary-hex"
                   value={colorInput ?? rule.primaryColor}
                   onChange={(e) => handleColorTextChange(e.target.value)}
                   onBlur={handleColorTextBlur}
@@ -307,15 +308,14 @@ export function UiDesignSystemCard() {
           </div>
         </div>
 
-        {/* 3. Leveling Warna Otomatis (50 - 950) */}
-        <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+        {/* Skala Warna Otomatis (50 - 950) */}
+        <div className="space-y-2 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <Sparkles className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Leveling Warna Otomatis (50 – 950)</span>
+            <span className="text-xs font-medium text-foreground">
+              Skala Warna Otomatis (50-950)
             </span>
             <span className="text-[11px] text-muted-foreground">
-              Klik swatch untuk salin HEX · Neutral: <code className="font-mono">{template.neutralFamily}</code>
+              Klik warna untuk salin HEX · Netral: <code className="font-mono">{template.neutralFamily}</code>
             </span>
           </div>
 
@@ -350,33 +350,35 @@ export function UiDesignSystemCard() {
           </div>
         </div>
 
-        {/* 4. Live Mini UI Preview */}
-        <div className="space-y-2">
+        {/* Live Mini UI Preview */}
+        <div className="space-y-2 border-t border-border pt-4">
           <div className="flex items-center justify-between">
             <Label className="text-xs text-muted-foreground">
-              Pratinjau Komponen &amp; Token Surface
+              Pratinjau Komponen &amp; Token Warna
             </Label>
             {rule.mode === 'both' && (
               <div className="flex items-center gap-1 rounded-md border border-border bg-background p-0.5 text-[10px]">
                 <button
                   type="button"
+                  aria-pressed={!previewDarkInBoth}
                   onClick={() => setPreviewDarkInBoth(false)}
                   className={cn(
                     'cursor-pointer rounded px-2 py-0.5 font-medium transition',
                     !previewDarkInBoth ? 'bg-secondary text-foreground' : 'text-muted-foreground',
                   )}
                 >
-                  Light
+                  Terang
                 </button>
                 <button
                   type="button"
+                  aria-pressed={previewDarkInBoth}
                   onClick={() => setPreviewDarkInBoth(true)}
                   className={cn(
                     'cursor-pointer rounded px-2 py-0.5 font-medium transition',
                     previewDarkInBoth ? 'bg-secondary text-foreground' : 'text-muted-foreground',
                   )}
                 >
-                  Dark
+                  Gelap
                 </button>
               </div>
             )}
@@ -420,7 +422,7 @@ export function UiDesignSystemCard() {
                       borderRadius: template.surface.radiusSm,
                     }}
                   >
-                    Active Token
+                    Aktif
                   </span>
                   <span
                     className="px-2 py-0.5 text-[10px] font-medium"
@@ -431,7 +433,7 @@ export function UiDesignSystemCard() {
                       borderRadius: template.surface.radiusSm,
                     }}
                   >
-                    Success
+                    Berhasil
                   </span>
                 </div>
                 <p className="text-[11px]" style={{ color: activeSurface.textSecondary }}>
@@ -450,7 +452,7 @@ export function UiDesignSystemCard() {
                     borderRadius: template.surface.radiusSm,
                   }}
                 >
-                  Input field...
+                  Contoh input...
                 </div>
                 <span
                   className="px-3 py-1.5 text-[11px] font-semibold"
@@ -466,22 +468,22 @@ export function UiDesignSystemCard() {
                       : undefined,
                   }}
                 >
-                  Primary CTA
+                  Tombol Utama
                 </span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* 5. Aturan Icon (Opsional) */}
+        {/* Aturan Ikon (Opsional) */}
         <div className="space-y-2.5 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Label className="flex items-center gap-1.5">
-              <Shapes className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>4. Aturan Ikon (Opsional)</span>
+              <Shapes className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Aturan Ikon (Opsional)</span>
             </Label>
             <span className="text-[11px] text-muted-foreground">
-              Boleh dibiarkan opsional atau kunci library ikon tertentu
+              Biarkan bebas atau tentukan paket ikon proyek.
             </span>
           </div>
 
@@ -492,6 +494,7 @@ export function UiDesignSystemCard() {
                 <button
                   key={preset.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => commitRule({ iconLibrary: preset.id as IconLibraryId })}
                   className={cn(
                     'cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition',
@@ -507,10 +510,10 @@ export function UiDesignSystemCard() {
           </div>
 
           {rule.iconLibrary !== 'none' ? (
-            <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2.5 rounded-lg bg-secondary/40 p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 space-y-0.5">
                 <p className="text-xs font-medium text-foreground">
-                  {iconPreset.name} — <code className="font-mono text-[11px] text-muted-foreground">{iconPreset.packageHint}</code>
+                  {iconPreset.name} (<code className="font-mono text-[11px] text-muted-foreground">{iconPreset.packageHint}</code>)
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   Ukuran: {iconPreset.sizeScale}
@@ -521,6 +524,7 @@ export function UiDesignSystemCard() {
                   <button
                     key={variant.value}
                     type="button"
+                    aria-pressed={rule.iconStyle === variant.value}
                     onClick={() => commitRule({ iconStyle: variant.value })}
                     className={cn(
                       'cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition',
@@ -539,10 +543,11 @@ export function UiDesignSystemCard() {
           )}
         </div>
 
-        {/* 6. Catatan Desain */}
-        <div>
-          <Label className="mb-1.5">5. Catatan Desain Tambahan (Opsional)</Label>
+        {/* Catatan Desain */}
+        <div className="border-t border-border pt-4">
+          <Label htmlFor="design-notes" className="mb-1.5">Catatan Desain Tambahan (Opsional)</Label>
           <Input
+            id="design-notes"
             value={rule.notes}
             onChange={(e) => commitRule({ notes: e.target.value })}
             placeholder="Contoh: Tombol besar ramah layar sentuh, angka tabel pakai tabular-nums"
@@ -550,24 +555,28 @@ export function UiDesignSystemCard() {
           />
         </div>
 
-        {/* 7. Collapsible DESIGN_SYSTEM.md Preview */}
+        {/* Collapsible DESIGN_SYSTEM.md Preview */}
         <details className="rounded-lg border border-border bg-background/70 px-3 py-2">
-          <summary className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-muted-foreground select-none hover:text-foreground">
-            <span>Lihat isi DESIGN_SYSTEM.md yang disinkronkan ke AI</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={(e) => void handleCopyDesignSystem(e)}
-              className="h-6 gap-1 px-2 text-[10px]"
-            >
-              <Copy className="h-3 w-3" />
-              <span>Salin</span>
-            </Button>
+          <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground select-none hover:text-foreground">
+            Lihat isi DESIGN_SYSTEM.md yang disinkronkan ke AI
           </summary>
-          <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-border bg-card p-2.5 font-mono text-[10px] leading-relaxed text-foreground">
-            {designSystemMarkdown}
-          </pre>
+          <div className="mt-2 space-y-2">
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                onClick={() => void handleCopyDesignSystem()}
+                className="h-6 gap-1 px-2 text-[10px]"
+              >
+                <Copy className="h-3 w-3" aria-hidden="true" />
+                <span>Salin Markdown</span>
+              </Button>
+            </div>
+            <pre className="max-h-72 overflow-auto rounded-md bg-card p-2.5 font-mono text-[10px] leading-relaxed text-foreground">
+              {designSystemMarkdown}
+            </pre>
+          </div>
         </details>
       </CardContent>
     </Card>

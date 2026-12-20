@@ -72,8 +72,9 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
     >
       <div className="space-y-3">
         <div>
-          <Label className="mb-1.5">Nama Tabel</Label>
+          <Label htmlFor="db-table-name" className="mb-1.5">Nama Tabel</Label>
           <Input
+            id="db-table-name"
             value={node.data.name}
             onChange={(e) => updateDatabaseData(node.id, { name: e.target.value })}
             className="font-mono"
@@ -82,8 +83,9 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
         </div>
 
         <div>
-          <Label className="mb-1.5">Kegunaan</Label>
+          <Label htmlFor="db-table-desc" className="mb-1.5">Kegunaan</Label>
           <Input
+            id="db-table-desc"
             value={node.data.description}
             onChange={(e) => updateDatabaseData(node.id, { description: e.target.value })}
             placeholder="Contoh: Menyimpan daftar barang dan harganya"
@@ -104,12 +106,14 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
           <Input
             value={newColName}
             onChange={(e) => setNewColName(e.target.value)}
+            aria-label="Nama kolom baru"
             placeholder="Nama kolom (mis. harga)"
             className="h-8 min-w-0 flex-1 bg-background/60 px-2.5 font-mono text-xs"
           />
           <Select
             value={newColType}
             onChange={(e) => setNewColType(e.target.value as ColumnType)}
+            aria-label="Tipe kolom baru"
             className="h-8 w-auto bg-background/60 px-2 text-xs"
           >
             {COLUMN_TYPES.map((t) => (
@@ -132,11 +136,13 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                   <Input
                     value={col.name}
                     onChange={(e) => updateColumn(col.id, { name: e.target.value })}
+                    aria-label={`Nama kolom ${col.name}`}
                     className="h-7 min-w-0 flex-1 bg-card px-2 font-mono text-xs"
                   />
                   <Select
                     value={col.type}
                     onChange={(e) => updateColumn(col.id, { type: e.target.value as ColumnType })}
+                    aria-label={`Tipe kolom ${col.name}`}
                     className="h-7 w-auto bg-card px-1.5 text-xs"
                   >
                     {COLUMN_TYPES.map((t) => (
@@ -171,6 +177,7 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                   <Input
                     value={col.notes}
                     onChange={(e) => updateColumn(col.id, { notes: e.target.value })}
+                    aria-label={`Catatan kolom ${col.name}`}
                     placeholder="Catatan tambahan..."
                     className="h-7 min-w-0 flex-1 bg-card px-2 text-xs"
                   />

@@ -26,11 +26,7 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
 
   const handleCopyNavPrompt = async () => {
     await window.vcmApi.copyText(navPromptText);
-    showToast(
-      project.prd.language === 'id'
-        ? 'Prompt Alur (2 Halaman) tersalin'
-        : 'Page Navigation Prompt copied',
-    );
+    showToast('Prompt Alur (2 Halaman) tersalin');
   };
 
   const handleCopySinglePagePrompt = async (pageId: string, pageName: string) => {
@@ -49,8 +45,9 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
       onDelete={() => deleteEdge(edge.id)}
     >
       <div>
-        <Label className="mb-1.5">Label Tautan / Aksi (Opsional)</Label>
+        <Label htmlFor="page-link-label" className="mb-1.5">Label Tautan / Aksi (Opsional)</Label>
         <Input
+          id="page-link-label"
           value={edge.label ?? ''}
           onChange={(e) => updatePageLink(edge.id, e.target.value)}
           placeholder="Contoh: Klik tombol Harga, Menu Navbar..."
@@ -94,13 +91,14 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
 
         <button
           type="button"
+          aria-expanded={showRawPrompt}
           onClick={() => setShowRawPrompt((v) => !v)}
           className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
           {showRawPrompt ? (
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
           <span>Lihat isi prompt</span>
         </button>

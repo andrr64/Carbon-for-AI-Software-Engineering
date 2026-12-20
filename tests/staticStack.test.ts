@@ -193,11 +193,11 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
     expect(files).not.toContain('PRD.md');
 
     const specs = await fs.readdir(path.join(staticDir, 'docs', 'specs'));
-    expect(specs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'PRD.md']);
+    expect(specs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'HISTORY.md', 'PRD.md']);
 
     // Full-stack project switched to Static cleans up Carbon-managed docs/specs/SCHEMA.md
     await syncProjectFiles(projectDir, staticProject);
     const switchedSpecs = await fs.readdir(path.join(projectDir, 'docs', 'specs'));
-    expect(switchedSpecs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'PRD.md']);
+    expect(switchedSpecs.sort()).toEqual(['ARCHITECTURE.md', 'DESIGN_SYSTEM.md', 'HISTORY.md', 'PRD.md']);
   });
 });

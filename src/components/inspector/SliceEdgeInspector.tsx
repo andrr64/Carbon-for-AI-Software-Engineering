@@ -16,25 +16,21 @@ interface SliceEdgeInspectorProps {
 const STATUS_OPTIONS: Array<{
   value: SliceStatus;
   label: string;
-  hint: string;
   activeClass: string;
 }> = [
   {
     value: 'todo',
-    label: 'To Do',
-    hint: 'Belum mulai',
+    label: 'Belum Mulai',
     activeClass: 'border-ring bg-secondary text-foreground',
   },
   {
     value: 'in_progress',
-    label: 'In Progress',
-    hint: 'Dikerjakan',
+    label: 'Dikerjakan',
     activeClass: 'border-amber-500/70 bg-amber-500/12 text-amber-800 dark:text-amber-200',
   },
   {
     value: 'done',
-    label: 'Done',
-    hint: 'Selesai',
+    label: 'Selesai',
     activeClass: 'border-emerald-500/70 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200',
   },
 ];
@@ -58,11 +54,7 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
 
   const handleCopyPrompt = async () => {
     await window.vcmApi.copyText(promptText);
-    showToast(
-      project.prd.language === 'id'
-        ? 'Perintah Fitur tersalin ke clipboard'
-        : 'Feature Slice Prompt copied',
-    );
+    showToast('Prompt Fitur tersalin ke clipboard');
   };
 
   return (
@@ -74,10 +66,13 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
       banner={
         slice.mismatch.hasWarning &&
         slice.mismatch.reason && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <div>
-              <p className="font-semibold">Hak Akses Tidak Cocok</p>
+              <p className="font-semibold">Hak akses tidak cocok</p>
               <p className="mt-0.5 opacity-90">{slice.mismatch.reason}</p>
             </div>
           </div>
@@ -98,7 +93,7 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
             <p className="font-medium text-foreground">
               {slice.endpoint.data.name}{' '}
               <span className="font-normal text-muted-foreground">
-                ({slice.boundedContext ? slice.boundedContext.data.name : 'Standalone'})
+                ({slice.boundedContext ? slice.boundedContext.data.name : 'Berdiri sendiri'})
               </span>
             </p>
           </div>
@@ -126,16 +121,16 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
             <button
               key={opt.value}
               type="button"
+              aria-pressed={slice.edge.status === opt.value}
               onClick={() => updateSliceStatus(edgeId, opt.value)}
               className={cn(
-                'flex cursor-pointer flex-col items-center rounded-lg border px-2 py-2 text-center transition-colors',
+                'flex cursor-pointer items-center justify-center rounded-lg border px-2 py-2 text-center transition-colors',
                 slice.edge.status === opt.value
                   ? opt.activeClass
                   : 'border-border bg-background/50 text-muted-foreground hover:text-foreground',
               )}
             >
               <span className="text-xs font-semibold">{opt.label}</span>
-              <span className="text-[10px] opacity-80">{opt.hint}</span>
             </button>
           ))}
         </div>
@@ -145,24 +140,25 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
         <div>
           <Label>Prompt AI</Label>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Salin perintah ini untuk membangun fitur bersama AI Coding Agent.
+            Salin prompt ini untuk membangun fitur bersama AI Coding Agent.
           </p>
         </div>
 
         <Button onClick={() => void handleCopyPrompt()} className="w-full">
-          <Copy className="h-3.5 w-3.5" />
+          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Salin Prompt Fitur</span>
         </Button>
 
         <button
           type="button"
+          aria-expanded={showRawPrompt}
           onClick={() => setShowRawPrompt((v) => !v)}
           className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
           {showRawPrompt ? (
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
           <span>Lihat isi prompt</span>
         </button>

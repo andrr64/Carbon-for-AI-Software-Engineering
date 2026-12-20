@@ -13,6 +13,7 @@ import {
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
 import { getPageSections } from '@/shared/pageSections';
+import { resolveTechStackProfile } from '@/shared/stackMode';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
@@ -257,6 +258,7 @@ interface ProjectStoreState {
   syncError: string | null;
   openError: string | null;
   toastMessage: string | null;
+  migrationModalOpen: boolean;
 
   loadRecentProjects: () => Promise<void>;
   pickAndOpenProject: () => Promise<void>;
@@ -267,6 +269,10 @@ interface ProjectStoreState {
   setActiveTab: (tab: 'prd' | 'canvas') => void;
   setSelection: (nodeId: string | null, edgeId: string | null) => void;
   showToast: (message: string) => void;
+  setMigrationModalOpen: (open: boolean) => void;
+  startStackMigration: (fromStack: string) => void;
+  toggleMigrationStep: (stepId: string) => void;
+  clearStackMigration: () => void;
 
   updatePrd: (partial: Partial<ProjectPrd>) => void;
   addRole: (name: string, description?: string) => void;
@@ -402,6 +408,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     syncError: null,
     openError: null,
     toastMessage: null,
+    migrationModalOpen: false,
 
     loadRecentProjects: async () => {
       if (!window.vcmApi) return;
@@ -434,6 +441,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedEdgeId: null,
         syncStatus: 'saved',
         openError: null,
+        migrationModalOpen: false,
       });
     },
 
@@ -455,6 +463,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedEdgeId: null,
         syncStatus: 'idle',
         openError: null,
+        migrationModalOpen: false,
       });
     },
 
@@ -473,30 +482,125 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }, 2400);
     },
 
-    updatePrd: (partial) => {
+    setMigrationModalOpen: (migrationModalOpen) => set({ migrationModalOpen }),
+
+    startStackMigration: (fromStack) => {
+      const current = get().project;
+      if (!current) return;
+      const cleanFrom = fromStack.trim();
+      const cleanTo = current.prd.techStackPreset.trim();
+      if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) {
+        set({ migrationModalOpen: true });
+        return;
+      }
       commitProject((prev) => ({
         ...prev,
-        prd: {
-          ...prev.prd,
-          ...partial,
-          visualTheme: partial.visualTheme
-            ? { ...prev.prd.visualTheme, ...partial.visualTheme }
-            : prev.prd.visualTheme,
-          uiDesignSystem: partial.uiDesignSystem
-            ? {
-                ...(prev.prd.uiDesignSystem ?? {
-                  templateId: 'minimal-saas',
-                  primaryColor: prev.prd.visualTheme.primaryColor || '#2563eb',
-                  mode: prev.prd.visualTheme.mode ?? 'light',
-                  iconLibrary: 'none',
-                  iconStyle: 'outline',
-                  notes: prev.prd.visualTheme.notes ?? '',
-                }),
-                ...partial.uiDesignSystem,
-              }
-            : prev.prd.uiDesignSystem,
+        stackMigration: {
+          fromStack: cleanFrom,
+          toStack: cleanTo,
+          startedAt: new Date().toISOString(),
+          completedStepIds: [],
         },
       }));
+      set({ migrationModalOpen: true });
+    },
+
+    toggleMigrationStep: (stepId) => {
+      commitProject((prev) => {
+        if (!prev.stackMigration) return prev;
+        const exists = prev.stackMigration.completedStepIds.includes(stepId);
+        const completedStepIds = exists
+          ? prev.stackMigration.completedStepIds.filter((id) => id !== stepId)
+          : [...prev.stackMigration.completedStepIds, stepId];
+        return {
+          ...prev,
+          stackMigration: {
+            ...prev.stackMigration,
+            completedStepIds,
+          },
+        };
+      });
+    },
+
+    clearStackMigration: () => {
+      commitProject((prev) => {
+        const next = { ...prev };
+        delete next.stackMigration;
+        return next;
+      });
+      set({ migrationModalOpen: false });
+    },
+
+    updatePrd: (partial) => {
+      commitProject((prev) => {
+        const normalizedPartial: Partial<ProjectPrd> =
+          partial.techStackPreset !== undefined
+            ? {
+                ...partial,
+                techStackPreset: resolveTechStackProfile(partial.techStackPreset).presetValue,
+                techStackCustom: '',
+              }
+            : partial;
+
+        let nextMigration = prev.stackMigration;
+        if (
+          normalizedPartial.techStackPreset !== undefined &&
+          normalizedPartial.techStackPreset !== prev.prd.techStackPreset
+        ) {
+          const nextPreset = normalizedPartial.techStackPreset;
+          const hasPages = prev.nodes.some((n) => n.type === 'page');
+          if (prev.stackMigration) {
+            if (nextPreset === prev.stackMigration.fromStack) {
+              nextMigration = undefined;
+            } else {
+              nextMigration = {
+                fromStack: prev.stackMigration.fromStack,
+                toStack: nextPreset,
+                startedAt: new Date().toISOString(),
+                completedStepIds: [],
+              };
+            }
+          } else if (hasPages) {
+            nextMigration = {
+              fromStack: prev.prd.techStackPreset,
+              toStack: nextPreset,
+              startedAt: new Date().toISOString(),
+              completedStepIds: [],
+            };
+          }
+        }
+
+        const base = {
+          ...prev,
+          prd: {
+            ...prev.prd,
+            ...normalizedPartial,
+            visualTheme: normalizedPartial.visualTheme
+              ? { ...prev.prd.visualTheme, ...normalizedPartial.visualTheme }
+              : prev.prd.visualTheme,
+            uiDesignSystem: normalizedPartial.uiDesignSystem
+              ? {
+                  ...(prev.prd.uiDesignSystem ?? {
+                    templateId: 'minimal-saas',
+                    primaryColor: prev.prd.visualTheme.primaryColor || '#2563eb',
+                    mode: prev.prd.visualTheme.mode ?? 'light',
+                    iconLibrary: 'none',
+                    iconStyle: 'outline',
+                    notes: prev.prd.visualTheme.notes ?? '',
+                  }),
+                  ...partial.uiDesignSystem,
+                }
+              : prev.prd.uiDesignSystem,
+          },
+        };
+
+        if (nextMigration) {
+          return { ...base, stackMigration: nextMigration };
+        }
+        const cleaned = { ...base };
+        delete cleaned.stackMigration;
+        return cleaned;
+      });
     },
 
     addRole: (name, description = '') => {
@@ -628,7 +732,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             kind: 'bounded_context',
             name: `Bounded Context ${countInType + 1}`,
             description: '',
-            color: '#6366f1',
+            color: '#4f46e5',
           },
         };
       } else if (type === 'endpoint') {
@@ -1098,7 +1202,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     connectNodes: (sourceId, targetId) => {
       const proj = get().project;
-      if (!proj) return { ok: false, reason: 'No project loaded.' };
+      if (!proj) return { ok: false, reason: 'Proyek belum dimuat.' };
       const sourceNode = proj.nodes.find((n) => n.id === sourceId);
       const targetNode = proj.nodes.find((n) => n.id === targetId);
 
@@ -1193,7 +1297,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       const filename = buildDesignFilename(page.data.name, page.data.slugCode, nextOrder);
       const saved = await window.vcmApi.saveDesignImage(folderPath, filename, pngBase64);
       if (!saved.ok) {
-        get().showToast(saved.error ?? 'Failed to save image');
+        get().showToast(saved.error ?? 'Gagal menyimpan gambar');
         return;
       }
 

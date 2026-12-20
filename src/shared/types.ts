@@ -91,6 +91,7 @@ export interface ProjectPrd {
   language: ProjectLanguage;
   techStackPreset: string;
   techStackCustom: string;
+  useDocker?: boolean;
   visualTheme: {
     primaryColor: string;
     style: string;
@@ -249,6 +250,23 @@ export interface ZoneWidths {
   database: number;
 }
 
+export interface StackMigrationState {
+  fromStack: string;
+  toStack: string;
+  startedAt: string;
+  completedStepIds: string[];
+}
+
+export type HistoryCategory = 'lifecycle' | 'structure' | 'migration' | 'access' | 'design';
+
+export interface ProjectHistoryEntry {
+  id: string;
+  ts: string;
+  category: HistoryCategory;
+  type: string;
+  summary: string;
+}
+
 export interface VcmProject {
   version: 1 | 2;
   createdAt: string;
@@ -257,6 +275,7 @@ export interface VcmProject {
     zoneWidths: ZoneWidths;
     manualZoneWidths?: Partial<ZoneWidths>;
   };
+  stackMigration?: StackMigrationState;
   prd: ProjectPrd;
   nodes: VcmNode[];
   edges: VcmEdge[];
@@ -291,6 +310,19 @@ export interface RenameImagePair {
   to: string;
 }
 
+export interface DatabasePingPayload {
+  engine: DatabaseEngine;
+  host: string;
+  port: string;
+  sqlitePath: string;
+}
+
+export interface DatabasePingResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
 export interface VcmApi {
   pickDirectory: () => Promise<string | null>;
   openOrInitProject: (folderPath: string) => Promise<OpenProjectResult>;
@@ -308,6 +340,11 @@ export interface VcmApi {
   readDesignImageDataUrl: (folderPath: string, filename: string) => Promise<string | null>;
   listRecentProjects: () => Promise<RecentProject[]>;
   removeRecentProject: (folderPath: string) => Promise<RecentProject[]>;
+  readProjectHistory: (folderPath: string) => Promise<ProjectHistoryEntry[]>;
+  pingDatabase: (
+    folderPath: string,
+    payload: DatabasePingPayload,
+  ) => Promise<DatabasePingResult>;
   copyText: (text: string) => Promise<void>;
 }
 

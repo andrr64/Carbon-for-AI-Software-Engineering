@@ -23,35 +23,30 @@ const CRUD_OPTIONS: Array<{
   value: CrudOperation;
   label: string;
   meaning: string;
-  dotClass: string;
   activeClass: string;
 }> = [
   {
     value: 'create',
     label: 'Create',
     meaning: 'Tambah data',
-    dotClass: 'bg-emerald-500',
     activeClass: 'border-emerald-500/60 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200',
   },
   {
     value: 'read',
     label: 'Read',
     meaning: 'Ambil data',
-    dotClass: 'bg-sky-500',
     activeClass: 'border-sky-500/60 bg-sky-500/12 text-sky-800 dark:text-sky-200',
   },
   {
     value: 'update',
     label: 'Update',
     meaning: 'Ubah data',
-    dotClass: 'bg-amber-500',
     activeClass: 'border-amber-500/60 bg-amber-500/12 text-amber-800 dark:text-amber-200',
   },
   {
     value: 'delete',
     label: 'Delete',
     meaning: 'Hapus data',
-    dotClass: 'bg-rose-500',
     activeClass: 'border-rose-500/60 bg-rose-500/12 text-rose-800 dark:text-rose-200',
   },
 ];
@@ -91,8 +86,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     >
       <div className="space-y-3">
         <div>
-          <Label className="mb-1.5">Nama Proses</Label>
+          <Label htmlFor="endpoint-name" className="mb-1.5">Nama Proses</Label>
           <Input
+            id="endpoint-name"
             value={node.data.name}
             onChange={(e) => updateEndpointData(node.id, { name: e.target.value })}
             placeholder="Contoh: Simpan Transaksi, Ambil Daftar Barang"
@@ -100,8 +96,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
         </div>
 
         <div>
-          <Label className="mb-1.5">Alur & Aturan</Label>
+          <Label htmlFor="endpoint-desc" className="mb-1.5">Alur &amp; Aturan</Label>
           <Textarea
+            id="endpoint-desc"
             rows={3}
             value={node.data.description}
             onChange={(e) => updateEndpointData(node.id, { description: e.target.value })}
@@ -119,6 +116,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={active}
                 onClick={() => toggleCrud(opt.value)}
                 className={cn(
                   'flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors',
@@ -127,16 +125,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                     : 'border-border bg-background/50 text-muted-foreground hover:text-foreground',
                 )}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                  <span
-                    className={cn(
-                      'h-1.5 w-1.5 rounded-full',
-                      opt.dotClass,
-                      active ? 'opacity-100' : 'opacity-35',
-                    )}
-                  />
-                  <span>{opt.label}</span>
-                </span>
+                <span className="text-xs font-semibold">{opt.label}</span>
                 <span className="text-[11px] opacity-80">{opt.meaning}</span>
               </button>
             );
@@ -145,8 +134,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       </div>
 
       <div className="border-t border-border/70 pt-4">
-        <Label className="mb-1.5">Kelompok Domain</Label>
+        <Label htmlFor="endpoint-context" className="mb-1.5">Kelompok Domain</Label>
         <Select
+          id="endpoint-context"
           value={node.data.boundedContextId ?? ''}
           onChange={(e) =>
             updateEndpointData(node.id, {
@@ -154,7 +144,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
             })
           }
         >
-          <option value="">Berdiri Sendiri (Standalone)</option>
+          <option value="">Berdiri sendiri</option>
           {contexts.map((ctx) => (
             <option key={ctx.id} value={ctx.id}>
               {ctx.data.name}
@@ -174,22 +164,24 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       <div className="border-t border-border/70 pt-3">
         <button
           type="button"
+          aria-expanded={showRules}
           onClick={() => setShowRules((v) => !v)}
           className="flex w-full cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           {showRules ? (
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
-          <span>Syarat & Hasil (Opsional)</span>
+          <span>Syarat &amp; hasil (opsional)</span>
         </button>
 
         {showRules && (
           <div className="mt-3 space-y-3">
             <div>
-              <Label className="mb-1.5">Syarat / Validasi</Label>
+              <Label htmlFor="endpoint-validation" className="mb-1.5">Syarat / validasi</Label>
               <Textarea
+                id="endpoint-validation"
                 rows={3}
                 value={node.data.validationRules}
                 onChange={(e) => updateEndpointData(node.id, { validationRules: e.target.value })}
@@ -199,8 +191,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
             </div>
 
             <div>
-              <Label className="mb-1.5">Hasil yang Diharapkan</Label>
+              <Label htmlFor="endpoint-expected" className="mb-1.5">Hasil yang diharapkan</Label>
               <Textarea
+                id="endpoint-expected"
                 rows={3}
                 value={node.data.expectedResult}
                 onChange={(e) => updateEndpointData(node.id, { expectedResult: e.target.value })}
