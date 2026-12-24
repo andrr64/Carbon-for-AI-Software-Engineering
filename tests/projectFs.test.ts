@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ExternalProjectChangeError,
   deleteDesignImage,
   loadRecentProjects,
   openOrInitProject,
@@ -687,5 +688,44 @@ describe('projectFs strict local sync & image lifecycle', () => {
       sqlitePath: '../../outside.db',
     });
     expect(sqliteTraversal.ok).toBe(false);
+  });
+
+  it('guards against external project.json edits and detects merge conflict markers', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'external-change-guard');
+    await fs.mkdir(projectDir);
+
+    const init = await openOrInitProject(projectDir);
+    expect(init.ok).toBe(true);
+    if (!init.ok) return;
+
+    const jsonPath = path.join(projectDir, '.carbon', 'project.json');
+    const diskRaw = await fs.readFile(jsonPath, 'utf-8');
+    // Simulate an external git pull / AI agent edit
+    const modifiedExternally = diskRaw.replace('"external-change-guard"', '"Updated Externally"');
+    await fs.writeFile(jsonPath, modifiedExternally, 'utf-8');
+
+    // Auto-save without forceOverwrite must refuse to overwrite external change
+    await expect(syncProjectFiles(projectDir, init.project)).rejects.toBeInstanceOf(
+      ExternalProjectChangeError,
+    );
+
+    // Explicit forceOverwrite succeeds and updates known hash
+    await expect(
+      syncProjectFiles(projectDir, init.project, undefined, { forceOverwrite: true }),
+    ).resolves.toBeUndefined();
+
+    // Conflict markers in project.json return a friendly INVALID_PROJECT error on open
+    await fs.writeFile(
+      jsonPath,
+      '{\n<<<<<<< HEAD\n  "version": 2\n=======\n  "version": 2\n>>>>>>> origin/main\n}\n',
+      'utf-8',
+    );
+    const conflictOpen = await openOrInitProject(projectDir);
+    expect(conflictOpen.ok).toBe(false);
+    if (!conflictOpen.ok) {
+      expect(conflictOpen.code).toBe('INVALID_PROJECT');
+      expect(conflictOpen.message.toLowerCase()).toContain('conflict');
+    }
   });
 });

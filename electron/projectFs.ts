@@ -1,7 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import {
+  VALID_COLUMN_TYPES,
+  VALID_DATABASE_ID_TYPES,
+  VALID_ON_DELETE_ACTIONS,
+  getEffectiveColumnFlags,
+  sanitizeMaxLength,
+} from '../src/shared/dbTypes';
 import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
 import {
   DATABASE_ENGINE_LABELS,
@@ -14,6 +21,7 @@ import {
   stripDatabaseSecrets,
 } from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
+import { hasConflictMarkers } from '../src/shared/gitSafety';
 import {
   diffProjectHistoryEvents,
   generateHistoryMarkdown,
@@ -35,9 +43,18 @@ import type {
   CrudOperation,
   DatabaseColumn,
   DatabaseEngine,
+  DatabaseForeignKeyRef,
+  DatabaseIdType,
   DatabasePingPayload,
   DatabasePingResult,
   DbCardinality,
+  DbMigrationRecord,
+  DbOnDeleteAction,
+  DbSchemaSnapshot,
+  EndpointNodeData,
+  EndpointParam,
+  EndpointParamLocation,
+  EndpointParamType,
   OpenProjectResult,
   PageDesignImage,
   PageNodeData,
@@ -74,10 +91,37 @@ const MAX_SECTIONS_PER_PAGE = 60;
 const MAX_GRID_ITEMS_PER_SECTION = 48;
 const MAX_IMAGES_PER_PAGE = 30;
 const MAX_MIGRATION_STEPS = 600;
+const MAX_DB_MIGRATIONS = 200;
 const MAX_COLUMNS_PER_TABLE = 120;
+const MAX_PARAMS_PER_ENDPOINT = 40;
+const VALID_PARAM_LOCATIONS = new Set<EndpointParamLocation>(['path', 'query']);
+const VALID_PARAM_TYPES = new Set<EndpointParamType>(['string', 'number', 'boolean']);
 const MAX_SHORT_TEXT = 200;
 const MAX_LONG_TEXT = 10_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const lastKnownProjectHashes = new Map<string, string>();
+
+export class ExternalProjectChangeError extends Error {
+  readonly code = 'EXTERNAL_CHANGE' as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'ExternalProjectChangeError';
+  }
+}
+
+function hashText(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function normalizeFolderHashKey(folderPath: string): string {
+  const resolved = path.resolve(folderPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function clearKnownProjectHash(folderPath: string): void {
+  lastKnownProjectHashes.delete(normalizeFolderHashKey(folderPath));
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -88,7 +132,7 @@ function asBoundedString(value: unknown, maxLen: number, fallback = ''): string 
   return value.replace(/\0/g, '').slice(0, maxLen);
 }
 
-async function writeFileAtomic(targetPath: string, content: string, mode?: number): Promise<void> {
+export async function writeFileAtomic(targetPath: string, content: string, mode?: number): Promise<void> {
   const tmpPath = `${targetPath}.tmp-${randomUUID()}`;
   try {
     await fs.writeFile(tmpPath, content, {
@@ -102,12 +146,12 @@ async function writeFileAtomic(targetPath: string, content: string, mode?: numbe
   }
 }
 
-function isWithinDirectory(rootAbs: string, targetAbs: string): boolean {
+export function isWithinDirectory(rootAbs: string, targetAbs: string): boolean {
   const rel = path.relative(rootAbs, targetAbs);
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
-async function assertNoSymlinkEscape(rootDir: string, targetPath: string): Promise<void> {
+export async function assertNoSymlinkEscape(rootDir: string, targetPath: string): Promise<void> {
   const rootAbs = path.resolve(rootDir);
   const targetAbs = path.resolve(targetPath);
   if (!isWithinDirectory(rootAbs, targetAbs)) {
@@ -210,18 +254,25 @@ function sanitizeAccessControl(raw: unknown): AccessControl {
 }
 
 const VALID_CRUD_OPS = new Set<CrudOperation>(['create', 'read', 'update', 'delete']);
-const VALID_COLUMN_TYPES = new Set<ColumnType>([
-  'text',
-  'number',
-  'decimal',
-  'datetime',
-  'boolean',
-  'enum',
-  'file_url',
-]);
 const VALID_SLICE_STATUS = new Set<SliceStatus>(['todo', 'in_progress', 'done']);
 const VALID_CARDINALITY = new Set<DbCardinality>(['one_to_one', 'one_to_many', 'many_to_many']);
 const VALID_GRID_COLUMNS = new Set<PageSectionGridColumns>([1, 2, 3, 4]);
+
+function sanitizeForeignKey(raw: unknown): DatabaseForeignKeyRef | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const targetTableId = asBoundedString(raw.targetTableId, MAX_SHORT_TEXT).trim();
+  if (!targetTableId) return undefined;
+  const targetColumn = asBoundedString(raw.targetColumn, MAX_SHORT_TEXT).trim() || 'id';
+  const cardinality: DbCardinality =
+    typeof raw.cardinality === 'string' && VALID_CARDINALITY.has(raw.cardinality as DbCardinality)
+      ? (raw.cardinality as DbCardinality)
+      : 'one_to_many';
+  const onDelete: DbOnDeleteAction =
+    typeof raw.onDelete === 'string' && VALID_ON_DELETE_ACTIONS.has(raw.onDelete as DbOnDeleteAction)
+      ? (raw.onDelete as DbOnDeleteAction)
+      : 'restrict';
+  return { targetTableId, targetColumn, cardinality, onDelete };
+}
 
 function sanitizeSectionGrid(raw: unknown): PageSectionGrid | undefined {
   if (!isPlainObject(raw)) return undefined;
@@ -373,27 +424,62 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
       const crud = Array.isArray(d.crud)
         ? d.crud.filter((op): op is CrudOperation => typeof op === 'string' && VALID_CRUD_OPS.has(op as CrudOperation))
         : [];
+      const params: EndpointParam[] = Array.isArray(d.params)
+        ? d.params
+            .filter(
+              (item): item is Record<string, unknown> =>
+                isPlainObject(item) && typeof item.id === 'string' && typeof item.name === 'string',
+            )
+            .slice(0, MAX_PARAMS_PER_ENDPOINT)
+            .map((item) => {
+              const location: EndpointParamLocation =
+                typeof item.in === 'string' &&
+                VALID_PARAM_LOCATIONS.has(item.in as EndpointParamLocation)
+                  ? (item.in as EndpointParamLocation)
+                  : 'query';
+              const paramType: EndpointParamType =
+                typeof item.type === 'string' &&
+                VALID_PARAM_TYPES.has(item.type as EndpointParamType)
+                  ? (item.type as EndpointParamType)
+                  : 'string';
+              return {
+                id: asBoundedString(item.id, MAX_SHORT_TEXT),
+                name: asBoundedString(item.name, MAX_SHORT_TEXT),
+                in: location,
+                type: paramType,
+                required: location === 'path' ? true : Boolean(item.required),
+                example: asBoundedString(item.example, MAX_SHORT_TEXT),
+              };
+            })
+            .filter((item) => item.id.length > 0 && item.name.length > 0)
+        : [];
+      const epData: EndpointNodeData = {
+        kind: 'endpoint',
+        name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
+        boundedContextId:
+          typeof d.boundedContextId === 'string' && d.boundedContextId.length > 0
+            ? asBoundedString(d.boundedContextId, MAX_SHORT_TEXT)
+            : null,
+        crud,
+        access: sanitizeAccessControl(d.access),
+        description: asBoundedString(d.description, MAX_LONG_TEXT),
+        validationRules: asBoundedString(d.validationRules, MAX_LONG_TEXT),
+        expectedResult: asBoundedString(d.expectedResult, MAX_LONG_TEXT),
+        ...(params.length > 0 ? { params } : {}),
+      };
       nodes.push({
         id: nodeId,
         type: 'endpoint',
         position: { x, y },
         ...(size ? { size } : {}),
         ...(manualSize ? { manualSize } : {}),
-        data: {
-          kind: 'endpoint',
-          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
-          boundedContextId:
-            typeof d.boundedContextId === 'string' && d.boundedContextId.length > 0
-              ? asBoundedString(d.boundedContextId, MAX_SHORT_TEXT)
-              : null,
-          crud,
-          access: sanitizeAccessControl(d.access),
-          description: asBoundedString(d.description, MAX_LONG_TEXT),
-          validationRules: asBoundedString(d.validationRules, MAX_LONG_TEXT),
-          expectedResult: asBoundedString(d.expectedResult, MAX_LONG_TEXT),
-        },
+        data: epData,
       });
     } else if (rawNode.type === 'database') {
+      const idType: DatabaseIdType | undefined =
+        typeof d.idType === 'string' && VALID_DATABASE_ID_TYPES.has(d.idType as DatabaseIdType)
+          ? (d.idType as DatabaseIdType)
+          : undefined;
       const columns: DatabaseColumn[] = Array.isArray(d.columns)
         ? d.columns
             .filter(
@@ -401,16 +487,37 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
                 isPlainObject(col) && typeof col.id === 'string' && typeof col.name === 'string',
             )
             .slice(0, MAX_COLUMNS_PER_TABLE)
-            .map((col) => ({
-              id: asBoundedString(col.id, MAX_SHORT_TEXT),
-              name: asBoundedString(col.name, MAX_SHORT_TEXT),
-              type:
+            .map((col) => {
+              const flags = getEffectiveColumnFlags({
+                required: Boolean(col.required),
+                isPrimaryKey: Boolean(col.isPrimaryKey),
+                isUnique: Boolean(col.isUnique),
+                isIndexed: Boolean(col.isIndexed),
+              });
+              const colType: ColumnType =
                 typeof col.type === 'string' && VALID_COLUMN_TYPES.has(col.type as ColumnType)
                   ? (col.type as ColumnType)
-                  : 'text',
-              required: Boolean(col.required),
-              notes: asBoundedString(col.notes, MAX_LONG_TEXT),
-            }))
+                  : 'text';
+              const maxLength = colType === 'text' ? sanitizeMaxLength(col.maxLength) : undefined;
+              const defaultValue =
+                typeof col.defaultValue === 'string'
+                  ? asBoundedString(col.defaultValue, MAX_SHORT_TEXT).trim()
+                  : '';
+              const foreignKey = sanitizeForeignKey(col.foreignKey);
+              return {
+                id: asBoundedString(col.id, MAX_SHORT_TEXT),
+                name: asBoundedString(col.name, MAX_SHORT_TEXT),
+                type: colType,
+                ...(maxLength !== undefined ? { maxLength } : {}),
+                required: flags.required,
+                ...(flags.isPrimaryKey ? { isPrimaryKey: true } : {}),
+                ...(flags.isUnique ? { isUnique: true } : {}),
+                ...(flags.isIndexed ? { isIndexed: true } : {}),
+                ...(defaultValue ? { defaultValue } : {}),
+                ...(foreignKey ? { foreignKey } : {}),
+                notes: asBoundedString(col.notes, MAX_LONG_TEXT),
+              };
+            })
         : [];
       nodes.push({
         id: nodeId,
@@ -422,6 +529,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           kind: 'database',
           name: asBoundedString(d.name, MAX_SHORT_TEXT, 'table'),
           description: asBoundedString(d.description, MAX_LONG_TEXT),
+          ...(idType ? { idType } : {}),
           columns,
         },
       });
@@ -472,6 +580,23 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           VALID_CARDINALITY.has(rawEdge.cardinality as DbCardinality)
             ? (rawEdge.cardinality as DbCardinality)
             : 'one_to_many';
+        const sourceColumn =
+          typeof rawEdge.sourceColumn === 'string'
+            ? asBoundedString(rawEdge.sourceColumn, MAX_SHORT_TEXT).trim()
+            : '';
+        const targetColumn =
+          typeof rawEdge.targetColumn === 'string'
+            ? asBoundedString(rawEdge.targetColumn, MAX_SHORT_TEXT).trim()
+            : '';
+        const onDelete: DbOnDeleteAction | undefined =
+          typeof rawEdge.onDelete === 'string' &&
+          VALID_ON_DELETE_ACTIONS.has(rawEdge.onDelete as DbOnDeleteAction)
+            ? (rawEdge.onDelete as DbOnDeleteAction)
+            : undefined;
+        const originColumnId =
+          typeof rawEdge.originColumnId === 'string'
+            ? asBoundedString(rawEdge.originColumnId, MAX_SHORT_TEXT).trim()
+            : '';
         edges.push({
           id: edgeId,
           source,
@@ -481,6 +606,10 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           ...(typeof rawEdge.label === 'string'
             ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
             : {}),
+          ...(sourceColumn ? { sourceColumn } : {}),
+          ...(targetColumn ? { targetColumn } : {}),
+          ...(onDelete ? { onDelete } : {}),
+          ...(originColumnId ? { originColumnId } : {}),
         });
       }
     }
@@ -532,12 +661,148 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     }
   }
 
+  let dbMigrations: DbMigrationRecord[] | undefined;
+  if (Array.isArray(raw.dbMigrations)) {
+    const cleaned: DbMigrationRecord[] = [];
+    for (const item of raw.dbMigrations.slice(0, MAX_DB_MIGRATIONS)) {
+      if (!isPlainObject(item) || !isPlainObject(item.snapshot)) continue;
+      const id = asBoundedString(item.id, 32);
+      const name = asBoundedString(item.name, MAX_SHORT_TEXT);
+      if (!id || !name) continue;
+      const rawSnap = item.snapshot;
+      const tables = Array.isArray(rawSnap.tables)
+        ? rawSnap.tables
+            .filter(
+              (t): t is Record<string, unknown> =>
+                isPlainObject(t) && typeof t.id === 'string' && typeof t.name === 'string',
+            )
+            .slice(0, MAX_NODES)
+            .map((t) => {
+              const idType: DatabaseIdType | undefined =
+                typeof t.idType === 'string' &&
+                VALID_DATABASE_ID_TYPES.has(t.idType as DatabaseIdType)
+                  ? (t.idType as DatabaseIdType)
+                  : undefined;
+              return {
+                id: asBoundedString(t.id, MAX_SHORT_TEXT),
+                name: asBoundedString(t.name, MAX_SHORT_TEXT),
+                ...(idType ? { idType } : {}),
+                columns: Array.isArray(t.columns)
+                  ? t.columns
+                      .filter(
+                        (c): c is Record<string, unknown> =>
+                          isPlainObject(c) && typeof c.name === 'string',
+                      )
+                      .slice(0, MAX_COLUMNS_PER_TABLE)
+                      .map((c) => {
+                        const flags = getEffectiveColumnFlags({
+                          required: Boolean(c.required),
+                          isPrimaryKey: Boolean(c.isPrimaryKey),
+                          isUnique: Boolean(c.isUnique),
+                          isIndexed: Boolean(c.isIndexed),
+                        });
+                        const defaultValue =
+                          typeof c.defaultValue === 'string'
+                            ? asBoundedString(c.defaultValue, MAX_SHORT_TEXT).trim()
+                            : '';
+                        const foreignKeyTarget =
+                          typeof c.foreignKeyTarget === 'string'
+                            ? asBoundedString(c.foreignKeyTarget, MAX_SHORT_TEXT).trim()
+                            : '';
+                        const onDelete: DbOnDeleteAction | undefined =
+                          typeof c.onDelete === 'string' &&
+                          VALID_ON_DELETE_ACTIONS.has(c.onDelete as DbOnDeleteAction)
+                            ? (c.onDelete as DbOnDeleteAction)
+                            : undefined;
+                        const colType: ColumnType =
+                          typeof c.type === 'string' &&
+                          VALID_COLUMN_TYPES.has(c.type as ColumnType)
+                            ? (c.type as ColumnType)
+                            : 'text';
+                        const maxLength =
+                          colType === 'text' ? sanitizeMaxLength(c.maxLength) : undefined;
+                        return {
+                          name: asBoundedString(c.name, MAX_SHORT_TEXT),
+                          type: colType,
+                          ...(maxLength !== undefined ? { maxLength } : {}),
+                          required: flags.required,
+                          ...(flags.isPrimaryKey ? { isPrimaryKey: true } : {}),
+                          ...(flags.isUnique ? { isUnique: true } : {}),
+                          ...(flags.isIndexed ? { isIndexed: true } : {}),
+                          ...(defaultValue ? { defaultValue } : {}),
+                          ...(foreignKeyTarget ? { foreignKeyTarget } : {}),
+                          ...(onDelete ? { onDelete } : {}),
+                        };
+                      })
+                      .filter((c) => c.name.length > 0)
+                  : [],
+              };
+            })
+        : [];
+      const relations = Array.isArray(rawSnap.relations)
+        ? rawSnap.relations
+            .filter(
+              (r): r is Record<string, unknown> =>
+                isPlainObject(r) &&
+                typeof r.sourceTable === 'string' &&
+                typeof r.targetTable === 'string',
+            )
+            .slice(0, MAX_EDGES)
+            .map((r) => {
+              const sourceColumn =
+                typeof r.sourceColumn === 'string'
+                  ? asBoundedString(r.sourceColumn, MAX_SHORT_TEXT).trim()
+                  : '';
+              const targetColumn =
+                typeof r.targetColumn === 'string'
+                  ? asBoundedString(r.targetColumn, MAX_SHORT_TEXT).trim()
+                  : '';
+              const onDelete: DbOnDeleteAction | undefined =
+                typeof r.onDelete === 'string' &&
+                VALID_ON_DELETE_ACTIONS.has(r.onDelete as DbOnDeleteAction)
+                  ? (r.onDelete as DbOnDeleteAction)
+                  : undefined;
+              return {
+                sourceTable: asBoundedString(r.sourceTable, MAX_SHORT_TEXT),
+                targetTable: asBoundedString(r.targetTable, MAX_SHORT_TEXT),
+                cardinality:
+                  typeof r.cardinality === 'string' &&
+                  VALID_CARDINALITY.has(r.cardinality as DbCardinality)
+                    ? (r.cardinality as DbCardinality)
+                    : 'one_to_many',
+                ...(sourceColumn ? { sourceColumn } : {}),
+                ...(targetColumn ? { targetColumn } : {}),
+                ...(onDelete ? { onDelete } : {}),
+              };
+            })
+        : [];
+      const snapshot: DbSchemaSnapshot = { tables, relations };
+      const prismaFolder =
+        typeof item.prismaFolder === 'string' && item.prismaFolder.trim()
+          ? asBoundedString(item.prismaFolder.trim(), MAX_SHORT_TEXT)
+          : undefined;
+      cleaned.push({
+        id,
+        name,
+        status: 'applied',
+        appliedAt: asBoundedString(item.appliedAt, 64, new Date().toISOString()),
+        summary: asBoundedString(item.summary, MAX_SHORT_TEXT),
+        ...(prismaFolder ? { prismaFolder } : {}),
+        snapshot,
+      });
+    }
+    if (cleaned.length > 0) {
+      dbMigrations = cleaned;
+    }
+  }
+
   return migrateProjectToLatest({
     version: raw.version as 1 | 2,
     createdAt: asBoundedString(raw.createdAt, 64, new Date().toISOString()),
     updatedAt: asBoundedString(raw.updatedAt, 64, new Date().toISOString()),
     ...(layout ? { layout } : {}),
     ...(stackMigration ? { stackMigration } : {}),
+    ...(dbMigrations ? { dbMigrations } : {}),
     prd: {
       projectName: asBoundedString(rawPrd.projectName, MAX_SHORT_TEXT),
       description: asBoundedString(rawPrd.description, MAX_LONG_TEXT),
@@ -712,9 +977,11 @@ export async function syncProjectFiles(
   folderPath: string,
   project: VcmProject,
   recentStorePath?: string,
-  options?: { cleanOrphanImages?: boolean },
+  options?: { cleanOrphanImages?: boolean; forceOverwrite?: boolean },
 ): Promise<void> {
   const cleanOrphanImages = options?.cleanOrphanImages ?? true;
+  const forceOverwrite = options?.forceOverwrite ?? false;
+  const hashKey = normalizeFolderHashKey(folderPath);
   const metaDirName = await resolveMetadataDir(folderPath);
   const metaDir = path.join(folderPath, metaDirName);
   const designsDir = path.join(folderPath, DESIGNS_DIR);
@@ -727,12 +994,23 @@ export async function syncProjectFiles(
   await assertNoSymlinkEscape(folderPath, projectJsonFile);
   await assertNoSymlinkEscape(folderPath, historyJsonlFile);
 
-  // Read previous project.json snapshot (if any) for structural consistency history diff
+  // Read previous project.json snapshot (if any) for external-change protection and history diff
   let prevProjectForDiff: VcmProject | null = null;
   try {
     const prevStat = await fs.stat(projectJsonFile);
     if (prevStat.isFile() && prevStat.size <= MAX_PROJECT_JSON_BYTES) {
       const prevRaw = await fs.readFile(projectJsonFile, 'utf-8');
+      if (!forceOverwrite && hasConflictMarkers(prevRaw)) {
+        throw new ExternalProjectChangeError(
+          'File .carbon/project.json sedang mengalami merge conflict. Selesaikan konflik di panel Git terlebih dahulu.',
+        );
+      }
+      const expectedHash = lastKnownProjectHashes.get(hashKey);
+      if (!forceOverwrite && expectedHash && hashText(prevRaw) !== expectedHash) {
+        throw new ExternalProjectChangeError(
+          'File .carbon/project.json berubah dari luar (mis. git pull, checkout, atau AI agent). Muat ulang dari disk agar perubahan luar tidak tertimpa.',
+        );
+      }
       const prevParsedUnknown = safeJsonParse(prevRaw);
       const prevSanitized = sanitizeLoadedProject(prevParsedUnknown);
       if (prevSanitized) {
@@ -744,7 +1022,10 @@ export async function syncProjectFiles(
         prevProjectForDiff = { ...prevSanitized, version: rawVersion };
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof ExternalProjectChangeError) {
+      throw err;
+    }
     // New project or unreadable previous snapshot
   }
 
@@ -757,7 +1038,9 @@ export async function syncProjectFiles(
 
   // Persist project.json WITHOUT real database username/password secrets (atomically)
   const sanitizedForDisk = stripDatabaseSecrets(normalizedProject);
-  await writeFileAtomic(projectJsonFile, JSON.stringify(sanitizedForDisk, null, 2));
+  const serializedProjectJson = JSON.stringify(sanitizedForDisk, null, 2);
+  await writeFileAtomic(projectJsonFile, serializedProjectJson);
+  lastKnownProjectHashes.set(hashKey, hashText(serializedProjectJson));
 
   // Append architectural history events to .carbon/history.jsonl (secret-free & bounded)
   const historyExists = await pathExists(historyJsonlFile);
@@ -910,6 +1193,14 @@ export async function openOrInitProject(
           };
         }
         const raw = await fs.readFile(projectJsonPath, 'utf-8');
+        if (hasConflictMarkers(raw)) {
+          return {
+            ok: false,
+            code: 'INVALID_PROJECT',
+            message:
+              'File .carbon/project.json sedang mengalami merge conflict. Buka panel Git untuk memilih Kanvas Saya atau Kanvas Remote.',
+          };
+        }
         const parsed = sanitizeLoadedProject(safeJsonParse(raw));
         if (!parsed) {
           return {
@@ -942,8 +1233,10 @@ export async function openOrInitProject(
           },
         };
 
+        lastKnownProjectHashes.set(normalizeFolderHashKey(resolved), hashText(raw));
         await syncProjectFiles(resolved, hydratedProject, recentStorePath, {
           cleanOrphanImages: false,
+          forceOverwrite: true,
         });
         return {
           ok: true,
@@ -1229,4 +1522,32 @@ export async function pingDatabaseConnection(
       finish({ ok: false, latencyMs: ms, message });
     });
   });
+}
+
+export async function listPrismaMigrationFolders(folderPath: string): Promise<string[]> {
+  const rootResolved = path.resolve(folderPath);
+  const candidates = [
+    path.join(rootResolved, 'prisma', 'migrations'),
+    path.join(rootResolved, 'server', 'prisma', 'migrations'),
+  ];
+  const found: string[] = [];
+
+  for (const dir of candidates) {
+    try {
+      await assertNoSymlinkEscape(rootResolved, dir);
+      const stat = await fs.stat(dir).catch(() => null);
+      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+          found.push(entry.name);
+        }
+      }
+      if (found.length > 0) break;
+    } catch {
+      // ignore missing/unreadable candidate directory
+    }
+  }
+
+  return found.sort((a, b) => a.localeCompare(b));
 }

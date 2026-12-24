@@ -12,12 +12,16 @@ import {
   getContextSlotPosition,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
+import { captureDbSchemaSnapshot, computePendingDbMigration } from '@/shared/dbMigrations';
+import { normalizeDatabaseColumn } from '@/shared/dbTypes';
 import { getPageSections } from '@/shared/pageSections';
 import { resolveTechStackProfile } from '@/shared/stackMode';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
+  DatabaseRelationEdge,
   DbCardinality,
+  DbOnDeleteAction,
   EndpointNodeData,
   PageDesignImage,
   PageNodeData,
@@ -28,6 +32,7 @@ import type {
   RecentProject,
   RenameImagePair,
   SliceStatus,
+  SyncProjectErrorCode,
   VcmEdge,
   VcmNode,
   VcmNodeType,
@@ -256,6 +261,7 @@ interface ProjectStoreState {
   selectedEdgeId: string | null;
   syncStatus: 'idle' | 'saving' | 'saved' | 'error';
   syncError: string | null;
+  syncErrorCode: SyncProjectErrorCode | null;
   openError: string | null;
   toastMessage: string | null;
   migrationModalOpen: boolean;
@@ -263,6 +269,9 @@ interface ProjectStoreState {
   loadRecentProjects: () => Promise<void>;
   pickAndOpenProject: () => Promise<void>;
   openProject: (folderPath: string) => Promise<void>;
+  flushPendingSync: (options?: { forceOverwrite?: boolean }) => Promise<boolean>;
+  cancelPendingSync: () => void;
+  reloadCurrentProjectFromDisk: () => Promise<boolean>;
   removeRecent: (folderPath: string) => Promise<void>;
   closeProject: () => void;
   clearOpenError: () => void;
@@ -273,6 +282,7 @@ interface ProjectStoreState {
   startStackMigration: (fromStack: string) => void;
   toggleMigrationStep: (stepId: string) => void;
   clearStackMigration: () => void;
+  markDbMigrationApplied: (options?: { name?: string; prismaFolder?: string }) => void;
 
   updatePrd: (partial: Partial<ProjectPrd>) => void;
   addRole: (name: string, description?: string) => void;
@@ -305,7 +315,14 @@ interface ProjectStoreState {
   updateSliceStatus: (edgeId: string, status: SliceStatus) => void;
   updateDbRelation: (
     edgeId: string,
-    partial: { cardinality?: DbCardinality; label?: string; swapDirection?: boolean },
+    partial: {
+      cardinality?: DbCardinality;
+      label?: string;
+      swapDirection?: boolean;
+      sourceColumn?: string;
+      targetColumn?: string;
+      onDelete?: DbOnDeleteAction;
+    },
   ) => void;
   deleteEdge: (edgeId: string) => void;
 
@@ -349,6 +366,9 @@ interface ProjectStoreState {
 
 export const useProjectStore = create<ProjectStoreState>((set, get) => {
   const scheduleSync = (immediate = false) => {
+    if (!immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') {
+      return;
+    }
     if (syncTimer) {
       clearTimeout(syncTimer);
       syncTimer = null;
@@ -357,13 +377,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     const executeSync = async () => {
       const { folderPath, project } = get();
       if (!folderPath || !project || !window.vcmApi) return;
+      if (!immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') return;
       set({ syncStatus: 'saving', syncError: null });
       const res = await window.vcmApi.syncProject(folderPath, project);
       if (res.ok) {
         const recent = await window.vcmApi.listRecentProjects();
-        set({ syncStatus: 'saved', recentProjects: recent });
+        set({ syncStatus: 'saved', syncError: null, syncErrorCode: null, recentProjects: recent });
       } else {
-        set({ syncStatus: 'error', syncError: res.error ?? 'Failed to sync files.' });
+        set({
+          syncStatus: 'error',
+          syncError: res.error ?? 'Failed to sync files.',
+          syncErrorCode: res.code ?? 'IO_ERROR',
+        });
       }
     };
 
@@ -406,6 +431,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     selectedEdgeId: null,
     syncStatus: 'idle',
     syncError: null,
+    syncErrorCode: null,
     openError: null,
     toastMessage: null,
     migrationModalOpen: false,
@@ -440,9 +466,70 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeId: null,
         selectedEdgeId: null,
         syncStatus: 'saved',
+        syncError: null,
+        syncErrorCode: null,
         openError: null,
         migrationModalOpen: false,
       });
+    },
+
+    flushPendingSync: async (options) => {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return true;
+      if (!options?.forceOverwrite && get().syncErrorCode === 'EXTERNAL_CHANGE') {
+        return false;
+      }
+      set({ syncStatus: 'saving', syncError: null });
+      const res = await window.vcmApi.syncProject(folderPath, project, options);
+      if (res.ok) {
+        const recent = await window.vcmApi.listRecentProjects();
+        set({ syncStatus: 'saved', syncError: null, syncErrorCode: null, recentProjects: recent });
+        return true;
+      }
+      set({
+        syncStatus: 'error',
+        syncError: res.error ?? 'Failed to sync files.',
+        syncErrorCode: res.code ?? 'IO_ERROR',
+      });
+      return false;
+    },
+
+    cancelPendingSync: () => {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+    },
+
+    reloadCurrentProjectFromDisk: async () => {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      const { folderPath, selectedNodeId, selectedEdgeId } = get();
+      if (!folderPath || !window.vcmApi) return false;
+      const res = await window.vcmApi.openOrInitProject(folderPath);
+      if (!res.ok) {
+        set({ syncStatus: 'error', syncError: res.message, syncErrorCode: 'INVALID_PROJECT' });
+        return false;
+      }
+      const nodeStillExists =
+        selectedNodeId !== null && res.project.nodes.some((n) => n.id === selectedNodeId);
+      const edgeStillExists =
+        selectedEdgeId !== null && res.project.edges.some((e) => e.id === selectedEdgeId);
+      set({
+        project: res.project,
+        selectedNodeId: nodeStillExists ? selectedNodeId : null,
+        selectedEdgeId: edgeStillExists ? selectedEdgeId : null,
+        syncStatus: 'saved',
+        syncError: null,
+        syncErrorCode: null,
+      });
+      return true;
     },
 
     removeRecent: async (folderPath: string) => {
@@ -462,6 +549,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeId: null,
         selectedEdgeId: null,
         syncStatus: 'idle',
+        syncError: null,
+        syncErrorCode: null,
         openError: null,
         migrationModalOpen: false,
       });
@@ -529,6 +618,29 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return next;
       });
       set({ migrationModalOpen: false });
+    },
+
+    markDbMigrationApplied: (options) => {
+      commitProject((prev) => {
+        const pending = computePendingDbMigration(prev);
+        const snapshot = captureDbSchemaSnapshot(prev);
+        const existing = prev.dbMigrations ?? [];
+        const record = {
+          id: pending.suggestedMigrationId,
+          name: options?.name?.trim() || pending.suggestedSlug,
+          status: 'applied' as const,
+          appliedAt: new Date().toISOString(),
+          summary: pending.summary,
+          ...(options?.prismaFolder?.trim()
+            ? { prismaFolder: options.prismaFolder.trim() }
+            : {}),
+          snapshot,
+        };
+        return {
+          ...prev,
+          dbMigrations: [...existing, record],
+        };
+      });
     },
 
     updatePrd: (partial) => {
@@ -1144,14 +1256,184 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateDatabaseData: (id, partial) => {
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((node) =>
-          node.id === id && node.type === 'database'
-            ? { ...node, data: { ...node.data, ...partial } }
-            : node,
-        ),
-      }));
+      commitProject((prev) => {
+        const prevDb = prev.nodes.find(
+          (n): n is VcmNode<DatabaseNodeData> => n.id === id && n.type === 'database',
+        );
+        if (!prevDb) return prev;
+
+        const validDbIds = new Set(
+          prev.nodes.filter((n) => n.type === 'database' && n.id !== id).map((n) => n.id),
+        );
+
+        const nextColumns =
+          partial.columns !== undefined
+            ? partial.columns.map((col) => {
+                const normalized = normalizeDatabaseColumn(col);
+                if (normalized.foreignKey && !validDbIds.has(normalized.foreignKey.targetTableId)) {
+                  const withoutFk = { ...normalized };
+                  delete withoutFk.foreignKey;
+                  return withoutFk;
+                }
+                return normalized;
+              })
+            : prevDb.data.columns;
+
+        const renamedColMap = new Map<string, string>();
+        if (partial.columns !== undefined) {
+          const prevByColId = new Map(prevDb.data.columns.map((c) => [c.id, c.name.trim()]));
+          for (const col of nextColumns) {
+            const oldName = prevByColId.get(col.id);
+            const newName = col.name.trim();
+            if (oldName && newName && oldName !== newName) {
+              renamedColMap.set(oldName, newName);
+            }
+          }
+        }
+
+        const nextNodes = prev.nodes.map((node) => {
+          if (node.id === id && node.type === 'database') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                ...partial,
+                ...(partial.columns !== undefined ? { columns: nextColumns } : {}),
+              },
+            };
+          }
+
+          if (renamedColMap.size > 0 && node.type === 'database') {
+            let changed = false;
+            const updatedCols = node.data.columns.map((col) => {
+              if (col.foreignKey?.targetTableId === id) {
+                const mapped = renamedColMap.get(col.foreignKey.targetColumn.trim());
+                if (mapped) {
+                  changed = true;
+                  return {
+                    ...col,
+                    foreignKey: {
+                      ...col.foreignKey,
+                      targetColumn: mapped,
+                    },
+                  };
+                }
+              }
+              return col;
+            });
+            if (changed) {
+              return { ...node, data: { ...node.data, columns: updatedCols } };
+            }
+          }
+
+          return node;
+        });
+
+        let nextEdges = prev.edges;
+
+        if (partial.columns !== undefined) {
+          const activeFkCols = nextColumns.filter(
+            (col): col is typeof col & { foreignKey: NonNullable<typeof col.foreignKey> } =>
+              Boolean(col.foreignKey),
+          );
+          const activeFkColIds = new Set(activeFkCols.map((c) => c.id));
+
+          // Drop edges owned by deleted columns or cleared FKs, and keep renamed source columns synced
+          nextEdges = prev.edges
+            .filter(
+              (edge) =>
+                !(
+                  edge.kind === 'database_relation' &&
+                  edge.target === id &&
+                  edge.originColumnId &&
+                  !activeFkColIds.has(edge.originColumnId)
+                ),
+            )
+            .map((edge) => {
+              if (
+                renamedColMap.size > 0 &&
+                edge.kind === 'database_relation' &&
+                edge.source === id &&
+                edge.sourceColumn
+              ) {
+                const mapped = renamedColMap.get(edge.sourceColumn.trim());
+                if (mapped) {
+                  return { ...edge, sourceColumn: mapped };
+                }
+              }
+              return edge;
+            });
+
+          // Upsert FK-linked edges; adopt unowned edge between same pair before creating a new one
+          const workingEdges = [...nextEdges];
+          for (const col of activeFkCols) {
+            const fk = col.foreignKey;
+            const sourceId = fk.targetTableId;
+            const targetId = id;
+            const sourceColumn = fk.targetColumn.trim() || 'id';
+            const targetColumn = col.name.trim() || col.id;
+
+            const ownedIdx = workingEdges.findIndex(
+              (e) => e.kind === 'database_relation' && e.originColumnId === col.id,
+            );
+            if (ownedIdx >= 0) {
+              const existing = workingEdges[ownedIdx] as DatabaseRelationEdge;
+              workingEdges[ownedIdx] = {
+                ...existing,
+                source: sourceId,
+                target: targetId,
+                cardinality: fk.cardinality,
+                sourceColumn,
+                targetColumn,
+                onDelete: fk.onDelete,
+                originColumnId: col.id,
+              };
+              continue;
+            }
+
+            const unownedIdx = workingEdges.findIndex(
+              (e) =>
+                e.kind === 'database_relation' &&
+                !e.originColumnId &&
+                ((e.source === sourceId && e.target === targetId) ||
+                  (e.source === targetId && e.target === sourceId)),
+            );
+            if (unownedIdx >= 0) {
+              const existing = workingEdges[unownedIdx] as DatabaseRelationEdge;
+              workingEdges[unownedIdx] = {
+                ...existing,
+                source: sourceId,
+                target: targetId,
+                cardinality: fk.cardinality,
+                sourceColumn,
+                targetColumn,
+                onDelete: fk.onDelete,
+                originColumnId: col.id,
+              };
+              continue;
+            }
+
+            workingEdges.push({
+              id: makeId('edge'),
+              source: sourceId,
+              target: targetId,
+              kind: 'database_relation',
+              cardinality: fk.cardinality,
+              sourceColumn,
+              targetColumn,
+              onDelete: fk.onDelete,
+              originColumnId: col.id,
+            });
+          }
+          nextEdges = workingEdges;
+        }
+
+        return {
+          ...prev,
+          nodes: nextNodes,
+          edges: nextEdges,
+        };
+      });
     },
 
     deleteNode: async (id) => {
@@ -1175,17 +1457,36 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 prev.nodes
                   .filter((n) => n.id !== id)
                   .map((n) => {
-                    if (
-                      target.type === 'bounded_context' &&
-                      n.type === 'endpoint' &&
-                      n.data.boundedContextId === id
-                    ) {
-                      return {
-                        ...n,
-                        data: { ...n.data, boundedContextId: null },
-                      };
-                    }
-                    return n;
+                      if (
+                        target.type === 'bounded_context' &&
+                        n.type === 'endpoint' &&
+                        n.data.boundedContextId === id
+                      ) {
+                        return {
+                          ...n,
+                          data: { ...n.data, boundedContextId: null },
+                        };
+                      }
+                      if (target.type === 'database' && n.type === 'database') {
+                        const hasDanglingFk = n.data.columns.some(
+                          (col) => col.foreignKey?.targetTableId === id,
+                        );
+                        if (hasDanglingFk) {
+                          return {
+                            ...n,
+                            data: {
+                              ...n.data,
+                              columns: n.data.columns.map((col) => {
+                                if (col.foreignKey?.targetTableId !== id) return col;
+                                const cleaned = { ...col };
+                                delete cleaned.foreignKey;
+                                return cleaned;
+                              }),
+                            },
+                          };
+                        }
+                      }
+                      return n;
                   }),
               ),
               edges: prev.edges.filter((e) => e.source !== id && e.target !== id),
@@ -1258,28 +1559,115 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateDbRelation: (edgeId, partial) => {
-      commitProject((prev) => ({
-        ...prev,
-        edges: prev.edges.map((e) => {
+      commitProject((prev) => {
+        const existingEdge = prev.edges.find(
+          (e): e is DatabaseRelationEdge => e.id === edgeId && e.kind === 'database_relation',
+        );
+        if (!existingEdge) return prev;
+
+        const isFkOwned = Boolean(existingEdge.originColumnId);
+        const allowSwap = Boolean(partial.swapDirection) && !isFkOwned;
+        const nextSource = allowSwap ? existingEdge.target : existingEdge.source;
+        const nextTarget = allowSwap ? existingEdge.source : existingEdge.target;
+        const nextSourceColumn = allowSwap
+          ? existingEdge.targetColumn
+          : partial.sourceColumn !== undefined
+            ? partial.sourceColumn.trim() || undefined
+            : existingEdge.sourceColumn;
+        const nextTargetColumn = allowSwap
+          ? existingEdge.sourceColumn
+          : partial.targetColumn !== undefined
+            ? partial.targetColumn.trim() || undefined
+            : existingEdge.targetColumn;
+        const nextCardinality = partial.cardinality ?? existingEdge.cardinality;
+        const nextOnDelete =
+          partial.onDelete !== undefined ? partial.onDelete : existingEdge.onDelete;
+
+        const nextEdges = prev.edges.map((e) => {
           if (e.id !== edgeId || e.kind !== 'database_relation') return e;
-          const nextSource = partial.swapDirection ? e.target : e.source;
-          const nextTarget = partial.swapDirection ? e.source : e.target;
-          return {
+          const updated: DatabaseRelationEdge = {
             ...e,
             source: nextSource,
             target: nextTarget,
-            cardinality: partial.cardinality ?? e.cardinality,
+            cardinality: nextCardinality,
             label: partial.label !== undefined ? partial.label : e.label,
           };
-        }),
-      }));
+          if (nextSourceColumn) {
+            updated.sourceColumn = nextSourceColumn;
+          } else {
+            delete updated.sourceColumn;
+          }
+          if (nextTargetColumn) {
+            updated.targetColumn = nextTargetColumn;
+          } else {
+            delete updated.targetColumn;
+          }
+          if (nextOnDelete) {
+            updated.onDelete = nextOnDelete;
+          } else {
+            delete updated.onDelete;
+          }
+          return updated;
+        });
+
+        // Keep owning FK column in sync with relation edits from the edge inspector
+        const nextNodes =
+          isFkOwned && existingEdge.originColumnId
+            ? prev.nodes.map((node) => {
+                if (node.id !== existingEdge.target || node.type !== 'database') return node;
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    columns: node.data.columns.map((col) => {
+                      if (col.id !== existingEdge.originColumnId || !col.foreignKey) return col;
+                      return {
+                        ...col,
+                        foreignKey: {
+                          ...col.foreignKey,
+                          targetColumn: nextSourceColumn || col.foreignKey.targetColumn,
+                          cardinality: nextCardinality,
+                          onDelete: nextOnDelete ?? col.foreignKey.onDelete,
+                        },
+                      };
+                    }),
+                  },
+                };
+              })
+            : prev.nodes;
+
+        return {
+          ...prev,
+          nodes: nextNodes,
+          edges: nextEdges,
+        };
+      });
     },
 
     deleteEdge: (edgeId) => {
-      commitProject((prev) => ({
-        ...prev,
-        edges: prev.edges.filter((e) => e.id !== edgeId),
-      }));
+      commitProject((prev) => {
+        const targetEdge = prev.edges.find((e) => e.id === edgeId);
+        const nextEdges = prev.edges.filter((e) => e.id !== edgeId);
+        if (targetEdge?.kind === 'database_relation' && targetEdge.originColumnId) {
+          const nextNodes = prev.nodes.map((node) => {
+            if (node.id !== targetEdge.target || node.type !== 'database') return node;
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                columns: node.data.columns.map((col) => {
+                  if (col.id !== targetEdge.originColumnId) return col;
+                  const cleaned = { ...col };
+                  delete cleaned.foreignKey;
+                  return cleaned;
+                }),
+              },
+            };
+          });
+          return { ...prev, nodes: nextNodes, edges: nextEdges };
+        }
+        return { ...prev, edges: nextEdges };
+      });
       if (get().selectedEdgeId === edgeId) {
         set({ selectedEdgeId: null });
       }

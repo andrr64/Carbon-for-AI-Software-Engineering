@@ -1,9 +1,38 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, clipboard, dialog, ipcMain, session } from 'electron';
+import { BrowserWindow, app, clipboard, dialog, ipcMain, nativeImage, session } from 'electron';
 import type { DatabasePingPayload, RenameImagePair, VcmProject } from '../src/shared/types';
 import {
+  abortMergeOrRebase,
+  addToGitignore,
+  commitGitChanges,
+  continueMergeCommit,
+  createGitBranch,
+  fetchGitRepo,
+  getGitDiffFile,
+  getGitLog,
+  getGitStatus,
+  initGitRepo,
+  listGitBranches,
+  listGitStashes,
+  pullGitRepo,
+  pushGitRepo,
+  resolveGitConflict,
+  revertAllGitChanges,
+  revertGitFiles,
+  safeRollbackToCommit,
+  setGitIdentity,
+  setGitRemote,
+  stageResolvedCarbonDocs,
+  stashPopGit,
+  stashPushGit,
+  switchGitBranch,
+} from './gitService';
+import {
+  ExternalProjectChangeError,
   deleteDesignImage,
+  listPrismaMigrationFolders,
   loadRecentProjects,
   openOrInitProject,
   pingDatabaseConnection,
@@ -39,7 +68,27 @@ function getRecentStorePath(): string {
   return path.join(app.getPath('userData'), 'recent-projects.json');
 }
 
+function getAppIconPath(): string | undefined {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(__dirname, '../dist/icon.ico'),
+          path.join(__dirname, '../public/icon.ico'),
+          path.join(__dirname, '../build/icon.ico'),
+          path.join(__dirname, '../dist/icon.png'),
+          path.join(__dirname, '../public/icon.png'),
+        ]
+      : [
+          path.join(__dirname, '../dist/icon.png'),
+          path.join(__dirname, '../public/icon.png'),
+          path.join(__dirname, '../build/icon.png'),
+        ];
+
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
 function createWindow(): void {
+  const iconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -47,6 +96,7 @@ function createWindow(): void {
     minHeight: 680,
     backgroundColor: '#f8f8f7',
     title: 'Carbon',
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -113,23 +163,41 @@ function registerIpcHandlers(): void {
     return openOrInitProject(folderPath, getRecentStorePath());
   });
 
-  ipcMain.handle('vcm:sync-project', async (event, folderPath: string, project: VcmProject) => {
-    try {
-      assertIpcSender(event);
-      authorizedFolders.assertAuthorized(folderPath);
-      const sanitized = sanitizeLoadedProject(project);
-      if (!sanitized) {
-        throw new Error('Invalid project payload.');
+  ipcMain.handle(
+    'vcm:sync-project',
+    async (
+      event,
+      folderPath: string,
+      project: VcmProject,
+      options?: { forceOverwrite?: boolean },
+    ) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        const sanitized = sanitizeLoadedProject(project);
+        if (!sanitized) {
+          throw new Error('Invalid project payload.');
+        }
+        await syncProjectFiles(folderPath, sanitized, getRecentStorePath(), {
+          forceOverwrite: Boolean(options?.forceOverwrite),
+        });
+        return { ok: true };
+      } catch (err) {
+        if (err instanceof ExternalProjectChangeError) {
+          return {
+            ok: false,
+            code: 'EXTERNAL_CHANGE' as const,
+            error: err.message,
+          };
+        }
+        return {
+          ok: false,
+          code: 'IO_ERROR' as const,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
-      await syncProjectFiles(folderPath, sanitized, getRecentStorePath());
-      return { ok: true };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  });
+    },
+  );
 
   ipcMain.handle(
     'vcm:save-design-image',
@@ -236,6 +304,373 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle('vcm:list-prisma-migrations', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return [];
+    }
+    return listPrismaMigrationFolders(folderPath);
+  });
+
+  ipcMain.handle('vcm:git-status', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return {
+        installed: false,
+        isRepo: false,
+        isNestedInParentRepo: false,
+        branch: '',
+        isDetached: false,
+        hasUnbornHead: false,
+        hasConflicts: false,
+        inMerge: false,
+        inRebase: false,
+        stashCount: 0,
+        branches: [],
+        ahead: 0,
+        behind: 0,
+        changes: [],
+        error: 'Akses folder ditolak.',
+      };
+    }
+    return getGitStatus(folderPath);
+  });
+
+  ipcMain.handle('vcm:git-init', async (event, folderPath: string, allowNested?: boolean) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await initGitRepo(folderPath, Boolean(allowNested));
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal memulai repositori Git.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-fetch', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await fetchGitRepo(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal melakukan fetch dari remote.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'vcm:git-pull',
+    async (event, folderPath: string, mode?: 'ff_only' | 'merge') => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await pullGitRepo(folderPath, mode === 'merge' ? 'merge' : 'ff_only');
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          message: err instanceof Error ? err.message : 'Gagal mengambil update dari remote.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle(
+    'vcm:git-resolve-conflict',
+    async (
+      event,
+      folderPath: string,
+      relPath: string,
+      resolution: 'ours' | 'theirs' | 'mark_resolved',
+    ) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        const safeResolution =
+          resolution === 'ours' || resolution === 'theirs' ? resolution : 'mark_resolved';
+        return await resolveGitConflict(folderPath, relPath, safeResolution);
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          message: err instanceof Error ? err.message : 'Gagal menyelesaikan konflik.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('vcm:git-stage-carbon-docs', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await stageResolvedCarbonDocs(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal menyinkronkan dokumen Carbon.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-abort-merge', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await abortMergeOrRebase(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal membatalkan merge/rebase.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'vcm:git-continue-merge',
+    async (event, folderPath: string, message?: string) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await continueMergeCommit(folderPath, message);
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          message: err instanceof Error ? err.message : 'Gagal menyelesaikan merge.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('vcm:git-list-branches', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) return [];
+    return listGitBranches(folderPath);
+  });
+
+  ipcMain.handle('vcm:git-switch-branch', async (event, folderPath: string, branchName: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await switchGitBranch(folderPath, branchName);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal berpindah branch.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-create-branch', async (event, folderPath: string, branchName: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await createGitBranch(folderPath, branchName);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal membuat branch baru.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-add-gitignore', async (event, folderPath: string, pattern: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await addToGitignore(folderPath, pattern);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui .gitignore.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-stash-list', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) return [];
+    return listGitStashes(folderPath);
+  });
+
+  ipcMain.handle('vcm:git-stash-push', async (event, folderPath: string, message?: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await stashPushGit(folderPath, message);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan sementara (stash).',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-stash-pop', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await stashPopGit(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal memulihkan simpanan sementara.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'vcm:git-set-identity',
+    async (event, folderPath: string, name: string, email: string) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await setGitIdentity(folderPath, name, email);
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          message: err instanceof Error ? err.message : 'Gagal menyimpan identitas Git.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('vcm:git-set-remote', async (event, folderPath: string, url: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await setGitRemote(folderPath, url);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan remote Git.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-diff-file', async (event, folderPath: string, relPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await getGitDiffFile(folderPath, relPath);
+    } catch (err) {
+      return {
+        ok: false,
+        path: relPath,
+        content: '',
+        truncated: false,
+        isBinary: false,
+        error: err instanceof Error ? err.message : 'Gagal membaca diff file.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-revert-files', async (event, folderPath: string, paths: string[]) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await revertGitFiles(folderPath, paths);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal membatalkan perubahan.',
+      };
+    }
+  });
+
+  ipcMain.handle('vcm:git-revert-all', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await revertAllGitChanges(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal membatalkan semua perubahan.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'vcm:git-commit',
+    async (event, folderPath: string, paths: string[], message: string, description?: string) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await commitGitChanges(folderPath, paths, message, description);
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          message: err instanceof Error ? err.message : 'Gagal membuat commit.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('vcm:git-push', async (event, folderPath: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await pushGitRepo(folderPath);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal mengirim commit ke remote.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'vcm:git-log',
+    async (event, folderPath: string, limit?: number, offset?: number) => {
+      try {
+        assertIpcSender(event);
+        authorizedFolders.assertAuthorized(folderPath);
+        return await getGitLog(folderPath, limit, offset);
+      } catch (err) {
+        return {
+          ok: false,
+          commits: [],
+          hasMore: false,
+          error: err instanceof Error ? err.message : 'Gagal membaca riwayat commit.',
+        };
+      }
+    },
+  );
+
+  ipcMain.handle('vcm:git-rollback', async (event, folderPath: string, targetHash: string) => {
+    try {
+      assertIpcSender(event);
+      authorizedFolders.assertAuthorized(folderPath);
+      return await safeRollbackToCommit(folderPath, targetHash);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'ERROR',
+        message: err instanceof Error ? err.message : 'Gagal melakukan rollback commit.',
+      };
+    }
+  });
+
   ipcMain.handle('vcm:copy-text', async (event, text: string) => {
     assertIpcSender(event);
     if (typeof text === 'string') {
@@ -245,6 +680,16 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.carbon.studio');
+  }
+  if (process.platform === 'darwin') {
+    const iconPath = getAppIconPath();
+    if (iconPath) {
+      app.dock?.setIcon(nativeImage.createFromPath(iconPath));
+    }
+  }
+
   const recents = await loadRecentProjects(getRecentStorePath());
   authorizedFolders.authorizeAll(recents.map((r) => r.folderPath));
 

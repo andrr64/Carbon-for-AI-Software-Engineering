@@ -1,19 +1,41 @@
 import { useEffect } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
+import { Button } from '@/components/ui/button';
 import { CanvasWorkspace } from '@/components/CanvasWorkspace';
 import { SetupPrdTab } from '@/components/SetupPrdTab';
 import { TopBar } from '@/components/TopBar';
 import { WelcomeScreen } from '@/components/WelcomeScreen';
 
 export function App() {
-  const { project, activeTab, toastMessage, loadRecentProjects } = useProjectStore();
+  const {
+    project,
+    activeTab,
+    syncErrorCode,
+    syncError,
+    toastMessage,
+    loadRecentProjects,
+    reloadCurrentProjectFromDisk,
+    flushPendingSync,
+    showToast,
+  } = useProjectStore();
   // Ensure theme store initializes DOM class on mount
   useThemeStore((s) => s.theme);
 
   useEffect(() => {
     void loadRecentProjects();
   }, [loadRecentProjects]);
+
+  const handleReloadFromDisk = async () => {
+    const ok = await reloadCurrentProjectFromDisk();
+    if (ok) showToast('Proyek dimuat ulang dari disk');
+  };
+
+  const handleForceOverwrite = async () => {
+    const ok = await flushPendingSync({ forceOverwrite: true });
+    if (ok) showToast('File proyek diperbarui dengan versi kanvas saat ini');
+  };
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
@@ -22,6 +44,40 @@ export function App() {
       ) : (
         <>
           <TopBar />
+          {syncErrorCode === 'EXTERNAL_CHANGE' && (
+            <div
+              role="alert"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/12 px-4 py-2 text-xs text-amber-950 dark:text-amber-100"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  {syncError ??
+                    'File .carbon/project.json berubah dari luar. Simpan otomatis ditahan sementara agar tidak menimpa perubahan tersebut.'}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => void handleReloadFromDisk()}
+                >
+                  Muat Ulang dari Disk
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void handleForceOverwrite()}
+                >
+                  Timpa dengan Versi Kanvas
+                </Button>
+              </div>
+            </div>
+          )}
           <main className="min-h-0 flex-1 overflow-hidden">
             {activeTab === 'prd' ? <SetupPrdTab /> : <CanvasWorkspace />}
           </main>

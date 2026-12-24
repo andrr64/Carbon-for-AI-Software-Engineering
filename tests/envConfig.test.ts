@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendGitignorePattern,
   buildDatabaseUrl,
   buildEnvLines,
   buildEnvManagedBlock,
+  ensureGitattributesDefaults,
   ensureGitignoreEnvRules,
+  ensureGitignoreProjectDefaults,
   mergeManagedEnvContent,
   normalizeDatabaseConfig,
   parseCredentialsFromEnv,
@@ -174,5 +177,26 @@ describe('envConfig utilities & security invariants', () => {
     });
     expect(buildDatabaseUrl(craftedSqlite, 'real')).toBe('file:./dev.db');
     expect(buildEnvLines(craftedSqlite, 'real')).toContain('DB_FILE="./dev.db"');
+  });
+
+  it('appends full project .gitignore defaults, quick ignore patterns, and .gitattributes idempotently', () => {
+    const first = ensureGitignoreProjectDefaults('custom-cache/\n');
+    expect(first).toContain('custom-cache/');
+    expect(first).toContain('.env');
+    expect(first).toContain('!.env.example');
+    expect(first).toContain('node_modules/');
+    expect(first).toContain('dist/');
+    expect(first).toContain('.next/');
+    expect(first).toContain('*.db');
+    expect(ensureGitignoreProjectDefaults(first)).toBe(first);
+
+    const withCustom = appendGitignorePattern(first, 'tmp/debug.log');
+    expect(withCustom).toContain('tmp/debug.log');
+    expect(appendGitignorePattern(withCustom, 'tmp/debug.log')).toBe(withCustom);
+
+    const attrs = ensureGitattributesDefaults('*.png binary\n');
+    expect(attrs).toContain('*.png binary');
+    expect(attrs).toContain('.carbon/history.jsonl merge=union');
+    expect(ensureGitattributesDefaults(attrs)).toBe(attrs);
   });
 });

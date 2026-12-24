@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -23,6 +23,7 @@ export interface InspectorLayoutProps {
   children: ReactNode;
   deleteLabel?: string;
   onDelete?: () => void;
+  scrollResetKey?: string;
 }
 
 export function InspectorLayout({
@@ -37,8 +38,16 @@ export function InspectorLayout({
   children,
   deleteLabel,
   onDelete,
+  scrollResetKey,
 }: InspectorLayoutProps) {
   const setSelection = useProjectStore((state) => state.setSelection);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+  }, [scrollResetKey, activeTab]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -112,7 +121,7 @@ export function InspectorLayout({
 
       {banner && <div className="shrink-0 px-4 pt-3">{banner}</div>}
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">{children}</div>
+      <div ref={contentRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">{children}</div>
 
       {deleteLabel && onDelete && (
         <footer className="shrink-0 border-t border-border px-4 py-2.5">

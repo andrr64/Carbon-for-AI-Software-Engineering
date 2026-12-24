@@ -36,6 +36,8 @@ import {
   resolveEndpointDragTarget,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
+import { computePendingDbMigration } from '@/shared/dbMigrations';
+import { formatDbCardinalityTag } from '@/shared/dbTypes';
 import {
   generateBuildPagePrompt,
   generateFeatureSlicePrompt,
@@ -62,6 +64,7 @@ import {
   type ZoneMetric,
 } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
+import { DbMigrationModal } from './DbMigrationModal';
 import { SliceEdge } from './edges/SliceEdge';
 import { InspectorPanel } from './inspector/InspectorPanel';
 import { BoundedContextNode } from './nodes/BoundedContextNode';
@@ -382,6 +385,7 @@ function CanvasInner() {
   const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null);
   const [snappingNodeId, setSnappingNodeId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const [dbMigrationOpen, setDbMigrationOpen] = useState(false);
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasDraggedRef = useRef(false);
   const {
@@ -696,14 +700,16 @@ function CanvasInner() {
 
       const src = nodeMap.get(edge.source);
       const tgt = nodeMap.get(edge.target);
-      const label =
-        edge.label?.trim() ||
-        formatDbRelationSentence(
-          src?.data.name ?? 'A',
-          tgt?.data.name ?? 'B',
-          edge.cardinality,
-          project.prd.language,
-        );
+      const autoLabel =
+        edge.sourceColumn && edge.targetColumn
+          ? `${formatDbCardinalityTag(edge.cardinality)} · ${edge.sourceColumn} → ${edge.targetColumn}`
+          : formatDbRelationSentence(
+              src?.data.name ?? 'A',
+              tgt?.data.name ?? 'B',
+              edge.cardinality,
+              project.prd.language,
+            );
+      const label = edge.label?.trim() || autoLabel;
 
       return {
         id: edge.id,
@@ -753,6 +759,10 @@ function CanvasInner() {
 
   const lang = project.prd.language;
   const hasSelection = Boolean(selectedNodeId || selectedEdgeId);
+  const hasDbTablesOrMigrations =
+    !isStatic &&
+    (project.nodes.some((n) => n.type === 'database') || (project.dbMigrations?.length ?? 0) > 0);
+  const pendingDbMigration = hasDbTablesOrMigrations ? computePendingDbMigration(project) : null;
 
   const zoneDescriptors: ZoneDescriptor[] = isStatic
     ? [
@@ -976,10 +986,30 @@ function CanvasInner() {
               </>
             )}
           </div>
-          {isStatic && (
+          {isStatic ? (
             <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
               Mode Static · 1 Layer
             </span>
+          ) : (
+            pendingDbMigration && (
+              <button
+                type="button"
+                onClick={() => setDbMigrationOpen(true)}
+                title="Kelola status migrasi database Prisma (Applied vs Pending)"
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  pendingDbMigration.hasChanges
+                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-900 hover:bg-amber-500/15 dark:text-amber-200'
+                    : 'border-border bg-background text-muted-foreground hover:border-ring hover:text-foreground'
+                }`}
+              >
+                <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {pendingDbMigration.hasChanges
+                    ? `Migrasi DB (${pendingDbMigration.suggestedMigrationId} Pending)`
+                    : 'Migrasi DB (Sinkron)'}
+                </span>
+              </button>
+            )
           )}
         </div>
 
@@ -1140,6 +1170,8 @@ function CanvasInner() {
       </div>
 
       {hasSelection && <InspectorPanel />}
+
+      <DbMigrationModal open={dbMigrationOpen} onClose={() => setDbMigrationOpen(false)} />
 
       {contextMenu && (
         <div

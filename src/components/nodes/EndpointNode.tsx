@@ -80,10 +80,20 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
         )}
       </div>
 
-      <div className="mt-2 flex items-center justify-between border-t border-border pt-2 text-[10px] text-muted-foreground">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground">
         <span className="truncate">
           {boundedContextName ? `Kelompok: ${boundedContextName}` : 'Berdiri sendiri'}
         </span>
+        {nodeData.params && nodeData.params.length > 0 && (
+          <span
+            className="shrink-0 font-mono text-[10px] text-foreground/80"
+            title={nodeData.params
+              .map((p) => `${p.in === 'path' ? ':' : '?'}${p.name}`)
+              .join(', ')}
+          >
+            {nodeData.params.length} param
+          </span>
+        )}
       </div>
     </div>
   );

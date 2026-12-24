@@ -247,6 +247,23 @@ export function parseCredentialsFromEnv(envContent: string): {
 }
 
 const REQUIRED_GITIGNORE_ENV_RULES = ['.env', '.env.local', '.env.*.local', '!.env.example'];
+const DEFAULT_GITIGNORE_PROJECT_RULES = [
+  'node_modules/',
+  'dist/',
+  'dist-electron/',
+  '.next/',
+  'out/',
+  'build/',
+  'coverage/',
+  '*.db',
+  '*.db-journal',
+  '*.db-shm',
+  '*.db-wal',
+  '*.log',
+  '.DS_Store',
+  'Thumbs.db',
+];
+const DEFAULT_GITATTRIBUTES_RULES = ['.carbon/history.jsonl merge=union'];
 
 export function ensureGitignoreEnvRules(existingContent: string | null): string {
   const eol = existingContent?.includes('\r\n') ? '\r\n' : '\n';
@@ -270,6 +287,53 @@ export function ensureGitignoreEnvRules(existingContent: string | null): string 
   }
 
   return `${base}${eol}${eol}${addition}${eol}`;
+}
+
+export function ensureGitignoreProjectDefaults(existingContent: string | null): string {
+  const withEnv = ensureGitignoreEnvRules(existingContent);
+  const eol = withEnv.includes('\r\n') ? '\r\n' : '\n';
+  const existingSet = new Set(withEnv.split(/\r?\n/).map((l) => l.trim()));
+  const missing = DEFAULT_GITIGNORE_PROJECT_RULES.filter((rule) => !existingSet.has(rule));
+  if (missing.length === 0) {
+    return withEnv;
+  }
+
+  const base = withEnv.trimEnd();
+  const addition = ['# Dependencies, build output, local DB & OS files (added by Carbon)', ...missing].join(
+    eol,
+  );
+  return base ? `${base}${eol}${eol}${addition}${eol}` : `${addition}${eol}`;
+}
+
+export function appendGitignorePattern(existingContent: string | null, rawPattern: string): string {
+  const clean = rawPattern.replace(/[\x00-\x1f\x7f]+/g, '').trim();
+  if (!clean) {
+    return existingContent ?? '';
+  }
+  const eol = existingContent?.includes('\r\n') ? '\r\n' : '\n';
+  const lines = existingContent ? existingContent.split(/\r?\n/) : [];
+  const exists = lines.some((l) => l.trim() === clean);
+  if (exists) {
+    if (!existingContent) return '';
+    return existingContent.endsWith('\n') ? existingContent : `${existingContent}${eol}`;
+  }
+  const base = existingContent ? existingContent.trimEnd() : '';
+  return base ? `${base}${eol}${clean}${eol}` : `${clean}${eol}`;
+}
+
+export function ensureGitattributesDefaults(existingContent: string | null): string {
+  const eol = existingContent?.includes('\r\n') ? '\r\n' : '\n';
+  const existingSet = new Set(
+    (existingContent ? existingContent.split(/\r?\n/) : []).map((l) => l.trim()),
+  );
+  const missing = DEFAULT_GITATTRIBUTES_RULES.filter((rule) => !existingSet.has(rule));
+  if (missing.length === 0) {
+    if (!existingContent) return '';
+    return existingContent.endsWith('\n') ? existingContent : `${existingContent}${eol}`;
+  }
+  const base = existingContent ? existingContent.trimEnd() : '';
+  const addition = ['# Carbon append-only history log', ...missing].join(eol);
+  return base ? `${base}${eol}${eol}${addition}${eol}` : `${addition}${eol}`;
 }
 
 export function stripDatabaseSecrets(project: VcmProject): VcmProject {

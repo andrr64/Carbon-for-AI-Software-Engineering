@@ -120,7 +120,7 @@ function createPromptProject(): VcmProject {
 }
 
 describe('prompt generators', () => {
-  it('generates PNG and HTML design prompts including UI design system leveling, optional icons, and connected Endpoints / Bounded Contexts', () => {
+  it('generates English directive PNG and HTML design prompts preserving Indonesian app copy rule when language=id', () => {
     const project = createPromptProject();
     project.prd.uiDesignSystem = {
       templateId: 'glass-modern',
@@ -132,11 +132,13 @@ describe('prompt generators', () => {
       notes: 'Smooth blur cards',
     };
     const pngPrompt = generateDesignPrompt(project, 'p_static', 'png');
-    expect(pngPrompt).toContain('full-page vertikal');
+    expect(pngPrompt).toContain('<TASK type="ui_design" format="png">');
+    expect(pngPrompt).toContain('full-page vertical web UI mockup');
     expect(pngPrompt).toContain('Tentang Kami');
     expect(pngPrompt).toContain('Modern Glass & AI');
-    expect(pngPrompt).toContain('Leveling Warna Utama');
+    expect(pngPrompt).toContain('Primary Color Scale (50-900)');
     expect(pngPrompt).toContain('Lucide Icons');
+    expect(pngPrompt).toContain('natural Bahasa Indonesia');
 
     const htmlPrompt = generateDesignPrompt(project, 'p1', 'html');
     expect(htmlPrompt).toContain('HTML + Tailwind CSS');
@@ -144,8 +146,12 @@ describe('prompt generators', () => {
     expect(htmlPrompt).toContain('Bounded Context "Laporan"');
   });
 
-  it('generates Bootstrap prompt referencing DESIGN_SYSTEM.md, Bounded Context, GEMINI.md, AGENTS.md, SCHEMA.md, and .env.example structure without leaking real .env secrets', () => {
+  it('generates structured English Bootstrap prompt referencing specs and .env.example without leaking real secrets', () => {
     const prompt = generateBootstrapPrompt(createPromptProject());
+    expect(prompt).toContain('<TASK type="bootstrap_fullstack"');
+    expect(prompt).toContain('<TECH_STACK_CONTRACT');
+    expect(prompt).toContain('<EXACT_EXECUTION_STEPS>');
+    expect(prompt).toContain('<FINAL_REPORT_FORMAT>');
     expect(prompt).toContain('GEMINI.md');
     expect(prompt).toContain('AGENTS.md');
     expect(prompt).toContain('DESIGN_SYSTEM.md');
@@ -154,32 +160,35 @@ describe('prompt generators', () => {
     expect(prompt).toContain('.env.example');
     expect(prompt).toContain('DB_USER="your_db_username"');
     expect(prompt).toContain('DATABASE_URL="postgresql://your_db_username:your_db_password@localhost:5432/your_database_name"');
+    expect(prompt).toContain('natural Bahasa Indonesia');
     expect(prompt).not.toContain('private_admin_user');
     expect(prompt).not.toContain('DoNotLeakPassword!99');
     expect(prompt).not.toContain('secret.db.host');
   });
 
-  it('generates vertical slice feature prompt for Page -> Endpoint with DESIGN_SYSTEM.md, auto SCHEMA.md mapping and no HTTP verbs', () => {
+  it('generates vertical slice feature prompt for Page -> Endpoint with auto SCHEMA.md mapping and no HTTP verbs', () => {
     const prompt = generateFeatureSlicePrompt(createPromptProject(), 's1');
+    expect(prompt).toContain('<TASK type="vertical_slice" kind="page_to_endpoint"');
     expect(prompt).toContain('DESIGN_SYSTEM.md');
     expect(prompt).toContain(
       'docs/designs/halaman-kasir-482-01.png, docs/designs/halaman-kasir-482-02.png',
     );
     expect(prompt).toContain('Bounded Context "Transaksi"');
     expect(prompt).toContain('create, update');
-    expect(prompt).toContain('Otomatis oleh AI dari docs/specs/SCHEMA.md');
+    expect(prompt).toContain('auto-mapped from docs/specs/SCHEMA.md');
     expect(prompt).toContain('orders, products');
     expect(prompt).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
   });
 
   it('generates vertical slice feature prompt for direct Page -> Bounded Context connections', () => {
     const prompt = generateFeatureSlicePrompt(createPromptProject(), 's_ctx');
+    expect(prompt).toContain('<TASK type="vertical_slice" kind="page_to_context"');
     expect(prompt).toContain('Bounded Context "Laporan"');
-    expect(prompt).toContain('Rancang dan implementasikan sendiri seluruh endpoint/CRUD');
-    expect(prompt).toContain('Otomatis oleh AI dari docs/specs/SCHEMA.md');
+    expect(prompt).toContain('Design and implement ALL required endpoints/CRUD operations');
+    expect(prompt).toContain('auto-mapped from docs/specs/SCHEMA.md');
   });
 
-  it('generates Build Page prompts for full-stack (with sections, grids, access, and server connections) and static stacks', () => {
+  it('generates Build Page prompts in directive English for full-stack and static stacks', () => {
     const project = createPromptProject();
     const p1 = project.nodes.find((n) => n.id === 'p1');
     if (p1?.type === 'page') {
@@ -204,41 +213,39 @@ describe('prompt generators', () => {
     });
 
     const fullId = generateBuildPagePrompt(project, 'p1');
-    expect(fullId).toContain('Bangun halaman "Halaman Kasir"');
+    expect(fullId).toContain('<TASK type="build_page" page="Halaman Kasir"');
     expect(fullId).toContain('SCHEMA.md');
     expect(fullId).toContain('Private (Kasir)');
     expect(fullId).toContain('SECTION 1 (Katalog)');
-    expect(fullId).toContain('Layout Grid (2 kolom)');
+    expect(fullId).toContain('Grid Layout (2 columns):');
     expect(fullId).toContain('docs/designs/halaman-kasir-482-01.png');
     expect(fullId).toContain('Endpoint "Buat Transaksi"');
     expect(fullId).toContain('Bounded Context "Laporan"');
-    expect(fullId).toContain('Menuju halaman "Tentang Kami" (Info Toko)');
+    expect(fullId).toContain('Navigate to "Tentang Kami" (Info Toko)');
+    expect(fullId).toContain('natural Bahasa Indonesia');
 
     project.prd.language = 'en';
     const fullEn = generateBuildPagePrompt(project, 'p1');
     expect(fullEn).toContain('Build the "Halaman Kasir" page');
     expect(fullEn).toContain('Connected Server Capabilities:');
     expect(fullEn).toContain('Grid Layout (2 columns):');
+    expect(fullEn).toContain('in clear English');
 
     project.prd.techStackPreset = STATIC_STACK_PRESET;
     const staticEn = generateBuildPagePrompt(project, 'p1');
-    expect(staticEn).toContain('Build the static page "Halaman Kasir" using HTML + CSS + JS');
+    expect(staticEn).toContain('Build the static page "Halaman Kasir" using semantic HTML5');
     expect(staticEn).not.toContain('SCHEMA.md');
   });
 
-  it('includes indirect prompt-injection data boundary guardrails and docs/specs/ paths in both id and en prompts', () => {
-    const project = createPromptProject();
-    expect(generateBootstrapPrompt(project)).toContain('Catatan Keamanan:');
-    expect(generateBootstrapPrompt(project)).toContain('docs/specs/PRD.md');
-    expect(generateFeatureSlicePrompt(project, 's1')).toContain('Catatan Keamanan:');
-    expect(generateBuildPagePrompt(project, 'p1')).toContain('Catatan Keamanan:');
-    expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Catatan Keamanan:');
-
-    project.prd.language = 'en';
-    expect(generateBootstrapPrompt(project)).toContain('Security Note:');
-    expect(generateBootstrapPrompt(project)).toContain('docs/specs/SCHEMA.md');
-    expect(generateFeatureSlicePrompt(project, 's1')).toContain('Security Note:');
-    expect(generateBuildPagePrompt(project, 'p1')).toContain('Security Note:');
-    expect(generateDesignPrompt(project, 'p1', 'html')).toContain('Security Note:');
+  it('includes <SECURITY_BOUNDARY> guardrails and docs/specs/ paths in all prompts regardless of app language', () => {
+    for (const language of ['id', 'en'] as const) {
+      const project = createPromptProject();
+      project.prd.language = language;
+      expect(generateBootstrapPrompt(project)).toContain('<SECURITY_BOUNDARY>');
+      expect(generateBootstrapPrompt(project)).toContain('docs/specs/SCHEMA.md');
+      expect(generateFeatureSlicePrompt(project, 's1')).toContain('<SECURITY_BOUNDARY>');
+      expect(generateBuildPagePrompt(project, 'p1')).toContain('<SECURITY_BOUNDARY>');
+      expect(generateDesignPrompt(project, 'p1', 'html')).toContain('<SECURITY_BOUNDARY>');
+    }
   });
 });

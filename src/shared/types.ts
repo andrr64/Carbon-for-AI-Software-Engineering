@@ -6,13 +6,30 @@ export type SliceStatus = 'todo' | 'in_progress' | 'done';
 
 export type DbCardinality = 'one_to_one' | 'one_to_many' | 'many_to_many';
 
+export type DatabaseIdType =
+  | 'uuid'
+  | 'cuid'
+  | 'ulid'
+  | 'int4'
+  | 'int8'
+  | 'uint4'
+  | 'uint8';
+
+export type DbOnDeleteAction = 'restrict' | 'cascade' | 'set_null' | 'no_action';
+
 export type ColumnType =
   | 'text'
   | 'number'
+  | 'int4'
+  | 'int8'
+  | 'uint4'
+  | 'uint8'
   | 'decimal'
+  | 'uuid'
   | 'datetime'
   | 'boolean'
   | 'enum'
+  | 'json'
   | 'file_url';
 
 export interface AccessControl {
@@ -146,6 +163,18 @@ export interface BoundedContextNodeData {
   color: string;
 }
 
+export type EndpointParamLocation = 'path' | 'query';
+export type EndpointParamType = 'string' | 'number' | 'boolean';
+
+export interface EndpointParam {
+  id: string;
+  name: string;
+  in: EndpointParamLocation;
+  type: EndpointParamType;
+  required: boolean;
+  example: string;
+}
+
 export interface EndpointNodeData {
   kind: 'endpoint';
   name: string;
@@ -155,13 +184,27 @@ export interface EndpointNodeData {
   description: string;
   validationRules: string;
   expectedResult: string;
+  params?: EndpointParam[];
+}
+
+export interface DatabaseForeignKeyRef {
+  targetTableId: string;
+  targetColumn: string;
+  cardinality: DbCardinality;
+  onDelete: DbOnDeleteAction;
 }
 
 export interface DatabaseColumn {
   id: string;
   name: string;
   type: ColumnType;
+  maxLength?: number;
   required: boolean;
+  isPrimaryKey?: boolean;
+  isUnique?: boolean;
+  isIndexed?: boolean;
+  defaultValue?: string;
+  foreignKey?: DatabaseForeignKeyRef;
   notes: string;
 }
 
@@ -169,6 +212,7 @@ export interface DatabaseNodeData {
   kind: 'database';
   name: string;
   description: string;
+  idType?: DatabaseIdType;
   columns: DatabaseColumn[];
 }
 
@@ -236,6 +280,10 @@ export interface DatabaseRelationEdge {
   kind: 'database_relation';
   cardinality: DbCardinality;
   label?: string;
+  sourceColumn?: string;
+  targetColumn?: string;
+  onDelete?: DbOnDeleteAction;
+  originColumnId?: string;
 }
 
 export type VcmEdge =
@@ -257,6 +305,50 @@ export interface StackMigrationState {
   completedStepIds: string[];
 }
 
+export interface DbSchemaColumnSnapshot {
+  name: string;
+  type: ColumnType;
+  maxLength?: number;
+  required: boolean;
+  isPrimaryKey?: boolean;
+  isUnique?: boolean;
+  isIndexed?: boolean;
+  defaultValue?: string;
+  foreignKeyTarget?: string;
+  onDelete?: DbOnDeleteAction;
+}
+
+export interface DbSchemaTableSnapshot {
+  id: string;
+  name: string;
+  idType?: DatabaseIdType;
+  columns: DbSchemaColumnSnapshot[];
+}
+
+export interface DbSchemaRelationSnapshot {
+  sourceTable: string;
+  targetTable: string;
+  cardinality: DbCardinality;
+  sourceColumn?: string;
+  targetColumn?: string;
+  onDelete?: DbOnDeleteAction;
+}
+
+export interface DbSchemaSnapshot {
+  tables: DbSchemaTableSnapshot[];
+  relations: DbSchemaRelationSnapshot[];
+}
+
+export interface DbMigrationRecord {
+  id: string;
+  name: string;
+  status: 'applied';
+  appliedAt: string;
+  summary: string;
+  prismaFolder?: string;
+  snapshot: DbSchemaSnapshot;
+}
+
 export type HistoryCategory = 'lifecycle' | 'structure' | 'migration' | 'access' | 'design';
 
 export interface ProjectHistoryEntry {
@@ -276,6 +368,7 @@ export interface VcmProject {
     manualZoneWidths?: Partial<ZoneWidths>;
   };
   stackMigration?: StackMigrationState;
+  dbMigrations?: DbMigrationRecord[];
   prd: ProjectPrd;
   nodes: VcmNode[];
   edges: VcmEdge[];
@@ -323,10 +416,144 @@ export interface DatabasePingResult {
   message: string;
 }
 
+export type GitFileStatusKind =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'untracked'
+  | 'conflicted';
+
+export type GitConflictCode = 'UU' | 'AA' | 'DD' | 'AU' | 'UA' | 'DU' | 'UD';
+
+export interface GitFileChange {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatusKind;
+  conflictCode?: GitConflictCode;
+  staged: boolean;
+  isCarbonMeta: boolean;
+  isSensitive: boolean;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  isCurrent: boolean;
+}
+
+export interface GitStashEntry {
+  index: number;
+  ref: string;
+  message: string;
+  date: string;
+}
+
+export interface GitSecretFinding {
+  path: string;
+  line: number;
+  rule: string;
+}
+
+export interface GitCommitEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  message: string;
+  isHead: boolean;
+  isUnpushed: boolean;
+}
+
+export interface GitRepoStatus {
+  installed: boolean;
+  gitVersion?: string;
+  isRepo: boolean;
+  isNestedInParentRepo: boolean;
+  topLevel?: string;
+  branch: string;
+  isDetached: boolean;
+  hasUnbornHead: boolean;
+  hasConflicts: boolean;
+  inMerge: boolean;
+  inRebase: boolean;
+  stashCount: number;
+  branches: string[];
+  remoteName?: string;
+  remoteUrl?: string;
+  ahead: number;
+  behind: number;
+  userName?: string;
+  userEmail?: string;
+  changes: GitFileChange[];
+  error?: string;
+}
+
+export type GitActionErrorCode =
+  | 'GIT_MISSING'
+  | 'NOT_REPO'
+  | 'NESTED_REPO'
+  | 'SENSITIVE_FILE'
+  | 'SECRET_CONTENT'
+  | 'DIRTY_WORKTREE'
+  | 'CONFLICT'
+  | 'HAS_CONFLICT_MARKERS'
+  | 'INDEX_LOCKED'
+  | 'DIVERGED'
+  | 'UNRELATED_HISTORIES'
+  | 'AUTH_FAILED'
+  | 'NON_FAST_FORWARD'
+  | 'IDENTITY_MISSING'
+  | 'NO_REMOTE'
+  | 'DETACHED_HEAD'
+  | 'INVALID_BRANCH'
+  | 'BRANCH_EXISTS'
+  | 'INVALID_INPUT'
+  | 'TIMEOUT'
+  | 'ERROR';
+
+export interface GitActionResult {
+  ok: boolean;
+  message: string;
+  code?: GitActionErrorCode;
+  sensitiveFiles?: string[];
+  secretFindings?: GitSecretFinding[];
+  shouldReloadProject?: boolean;
+  newCommitHash?: string;
+  switchedBranch?: string;
+}
+
+export interface GitDiffResult {
+  ok: boolean;
+  path: string;
+  content: string;
+  truncated: boolean;
+  isBinary: boolean;
+  error?: string;
+}
+
+export interface GitLogResult {
+  ok: boolean;
+  commits: GitCommitEntry[];
+  hasMore: boolean;
+  error?: string;
+}
+
+export type SyncProjectErrorCode = 'EXTERNAL_CHANGE' | 'INVALID_PROJECT' | 'IO_ERROR';
+
+export interface SyncProjectResult {
+  ok: boolean;
+  error?: string;
+  code?: SyncProjectErrorCode;
+}
+
 export interface VcmApi {
   pickDirectory: () => Promise<string | null>;
   openOrInitProject: (folderPath: string) => Promise<OpenProjectResult>;
-  syncProject: (folderPath: string, project: VcmProject) => Promise<{ ok: boolean; error?: string }>;
+  syncProject: (
+    folderPath: string,
+    project: VcmProject,
+    options?: { forceOverwrite?: boolean },
+  ) => Promise<SyncProjectResult>;
   saveDesignImage: (
     folderPath: string,
     filename: string,
@@ -345,6 +572,40 @@ export interface VcmApi {
     folderPath: string,
     payload: DatabasePingPayload,
   ) => Promise<DatabasePingResult>;
+  listPrismaMigrations: (folderPath: string) => Promise<string[]>;
+  gitStatus: (folderPath: string) => Promise<GitRepoStatus>;
+  gitInit: (folderPath: string, allowNested?: boolean) => Promise<GitActionResult>;
+  gitSetIdentity: (folderPath: string, name: string, email: string) => Promise<GitActionResult>;
+  gitSetRemote: (folderPath: string, url: string) => Promise<GitActionResult>;
+  gitFetch: (folderPath: string) => Promise<GitActionResult>;
+  gitPull: (folderPath: string, mode?: 'ff_only' | 'merge') => Promise<GitActionResult>;
+  gitDiffFile: (folderPath: string, relPath: string) => Promise<GitDiffResult>;
+  gitResolveConflict: (
+    folderPath: string,
+    relPath: string,
+    resolution: 'ours' | 'theirs' | 'mark_resolved',
+  ) => Promise<GitActionResult>;
+  gitStageCarbonDocs: (folderPath: string) => Promise<GitActionResult>;
+  gitAbortMergeOrRebase: (folderPath: string) => Promise<GitActionResult>;
+  gitContinueMerge: (folderPath: string, message?: string) => Promise<GitActionResult>;
+  gitRevertFiles: (folderPath: string, paths: string[]) => Promise<GitActionResult>;
+  gitRevertAll: (folderPath: string) => Promise<GitActionResult>;
+  gitCommit: (
+    folderPath: string,
+    paths: string[],
+    message: string,
+    description?: string,
+  ) => Promise<GitActionResult>;
+  gitPush: (folderPath: string) => Promise<GitActionResult>;
+  gitLog: (folderPath: string, limit?: number, offset?: number) => Promise<GitLogResult>;
+  gitRollbackToCommit: (folderPath: string, targetHash: string) => Promise<GitActionResult>;
+  gitListBranches: (folderPath: string) => Promise<GitBranchInfo[]>;
+  gitSwitchBranch: (folderPath: string, branchName: string) => Promise<GitActionResult>;
+  gitCreateBranch: (folderPath: string, branchName: string) => Promise<GitActionResult>;
+  gitAddToGitignore: (folderPath: string, pattern: string) => Promise<GitActionResult>;
+  gitListStashes: (folderPath: string) => Promise<GitStashEntry[]>;
+  gitStashPush: (folderPath: string, message?: string) => Promise<GitActionResult>;
+  gitStashPop: (folderPath: string) => Promise<GitActionResult>;
   copyText: (text: string) => Promise<void>;
 }
 

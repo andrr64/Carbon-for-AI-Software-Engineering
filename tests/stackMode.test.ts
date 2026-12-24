@@ -143,7 +143,7 @@ describe('locked TypeScript + Prisma stack profiles', () => {
       expect(text).not.toContain('SuperSecretStackPassword!1');
     }
     expect(nextBoot).toContain('src/app/api/<context>/route.ts');
-    expect(nextBoot).toContain('Dilarang membuat Dockerfile atau docker-compose.yml');
+    expect(nextBoot).toContain('Do NOT create `Dockerfile`, `.dockerignore`, or `docker-compose.yml`');
 
     const expressProject = makeProject({
       language: 'en',
@@ -173,7 +173,7 @@ describe('locked TypeScript + Prisma stack profiles', () => {
     expect(expressSteps[expressSteps.length - 1].prompt).toContain('docker compose config');
   });
 
-  it('includes mandatory anti-hallucination guardrails across AGENTS.md, bootstrap, page, slice, and migration prompts in id and en', () => {
+  it('includes mandatory anti-hallucination guardrails in directive English across AGENTS.md, bootstrap, page, slice, and migration prompts', () => {
     const idProject = makeProject({ language: 'id', useDocker: true });
     const idAgents = generateAllProjectFiles(idProject)['AGENTS.md'];
     const idBoot = generateBootstrapPrompt(idProject);
@@ -181,12 +181,12 @@ describe('locked TypeScript + Prisma stack profiles', () => {
     const idSlice = generateFeatureSlicePrompt(idProject, 's1');
     const idMig = generateStackMigrationSteps(idProject, STATIC_STACK_PRESET);
 
-    expect(idAgents).toContain('## 4. Aturan Anti-Halusinasi (Wajib)');
+    expect(idAgents).toContain('## 4. Anti-Hallucination Guardrails (Mandatory)');
     for (const text of [idAgents, idBoot, idPage, idSlice, idMig[1].prompt, idMig[2].prompt]) {
-      expect(text).toContain('Cek Repo Sebelum Menulis');
-      expect(text).toContain('Patuh 100% pada Spesifikasi');
-      expect(text).toContain('Tanpa Implementasi Palsu');
-      expect(text).toContain('Bukti Verifikasi Nyata');
+      expect(text).toContain('INSPECT BEFORE EDITING');
+      expect(text).toContain('OBEY THE SPEC STRICTLY');
+      expect(text).toContain('NO FAKE OR INCOMPLETE CODE');
+      expect(text).toContain('REAL VERIFICATION ONLY');
     }
 
     const enStatic = makeProject({
@@ -199,10 +199,52 @@ describe('locked TypeScript + Prisma stack profiles', () => {
 
     expect(enAgents).toContain('## 4. Anti-Hallucination Guardrails (Mandatory)');
     for (const text of [enAgents, enBoot, enPage]) {
-      expect(text).toContain('Inspect Before Writing');
-      expect(text).toContain('Strict Spec Adherence');
-      expect(text).toContain('Zero Fabricated Code');
-      expect(text).toContain('Real Verification Evidence');
+      expect(text).toContain('INSPECT BEFORE EDITING');
+      expect(text).toContain('OBEY THE SPEC STRICTLY');
+      expect(text).toContain('NO FAKE OR INCOMPLETE CODE');
+      expect(text).toContain('REAL VERIFICATION ONLY');
+    }
+  });
+
+  it('includes optional endpoint path/query params across ARCHITECTURE.md, slice/page prompts, and migration prompts', () => {
+    const proj = makeProject({ language: 'id' });
+    const ep = proj.nodes.find((n) => n.type === 'endpoint');
+    if (ep && ep.type === 'endpoint') {
+      ep.data.params = [
+        { id: 'prm1', name: 'id', in: 'path', type: 'string', required: true, example: '42' },
+        { id: 'prm2', name: 'cari', in: 'query', type: 'string', required: false, example: 'kopi' },
+      ];
+    }
+
+    const arch = generateAllProjectFiles(proj)['docs/specs/ARCHITECTURE.md'];
+    const slice = generateFeatureSlicePrompt(proj, 's1');
+    const page = generateBuildPagePrompt(proj, 'p1');
+    const mig = generateStackMigrationSteps(proj, STATIC_STACK_PRESET);
+
+    // ARCHITECTURE.md keeps localized labels (id), while AI prompts are pure directive English
+    expect(arch).toContain('`:id` (path, string, wajib, contoh: 42)');
+    expect(arch).toContain('`?cari` (query, string, opsional, contoh: kopi)');
+    for (const text of [slice, page, mig[2].prompt]) {
+      expect(text).toContain('`:id` (path, string, required, example: 42)');
+      expect(text).toContain('`?cari` (query, string, optional, example: kopi)');
+    }
+
+    // Mandatory OWASP Top 10:2025 & Basic Security audit in all endpoint prompts + AGENTS.md
+    const agentsId = generateAllProjectFiles(proj)['AGENTS.md'];
+    for (const text of [agentsId, slice, page, mig[2].prompt]) {
+      expect(text).toContain('OWASP Top 10:2025');
+      expect(text).toContain('Basic Security');
+      expect(text).toContain('A01 Access Control & Anti-IDOR');
+      expect(text).toContain('A05 Input Validation & Anti-Injection');
+    }
+
+    const projEn = makeProject({ language: 'en' });
+    const agentsEn = generateAllProjectFiles(projEn)['AGENTS.md'];
+    const sliceEn = generateFeatureSlicePrompt(projEn, 's1');
+    for (const text of [agentsEn, sliceEn]) {
+      expect(text).toContain('OWASP Top 10:2025');
+      expect(text).toContain('A01 Access Control & Anti-IDOR');
+      expect(text).toContain('Basic Security Hygiene');
     }
   });
 });

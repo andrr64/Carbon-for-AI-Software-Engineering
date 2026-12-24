@@ -4,6 +4,7 @@ import { isStaticStack } from './stackMode';
 import type {
   AccessControl,
   DatabaseNodeData,
+  EndpointNodeData,
   HistoryCategory,
   ProjectHistoryEntry,
   VcmNode,
@@ -44,8 +45,22 @@ function accessSignature(access: AccessControl): string {
 }
 
 function columnsSignature(node: VcmNode<DatabaseNodeData>): string {
-  return node.data.columns
-    .map((c) => `${c.name}:${c.type}:${c.required ? '1' : '0'}`)
+  const idType = node.data.idType ?? 'uuid';
+  const cols = node.data.columns
+    .map((c) => {
+      const fk = c.foreignKey
+        ? `${c.foreignKey.targetTableId}.${c.foreignKey.targetColumn}:${c.foreignKey.cardinality}:${c.foreignKey.onDelete}`
+        : '';
+      return `${c.name}:${c.type}${c.maxLength ? `(${c.maxLength})` : ''}:${c.required ? '1' : '0'}:${c.isPrimaryKey ? 'pk' : ''}:${c.isUnique ? 'uq' : ''}:${c.isIndexed ? 'idx' : ''}:${c.defaultValue ?? ''}:${fk}`;
+    })
+    .sort()
+    .join('|');
+  return `${idType}||${cols}`;
+}
+
+function endpointParamsSignature(node: VcmNode<EndpointNodeData>): string {
+  return (node.data.params ?? [])
+    .map((p) => `${p.in}:${p.name}:${p.type}:${p.required ? '1' : '0'}`)
     .sort()
     .join('|');
 }
@@ -150,6 +165,20 @@ export function diffProjectHistoryEvents(
     );
   }
 
+  // Database migration ledger (applied revisions)
+  const prevDbMigIds = new Set((prev.dbMigrations ?? []).map((m) => m.id));
+  for (const rec of next.dbMigrations ?? []) {
+    if (!prevDbMigIds.has(rec.id)) {
+      push(
+        'migration',
+        'db_migration.applied',
+        lang === 'id'
+          ? `Migrasi DB ${rec.id} ditandai sudah dijalankan (${rec.summary || rec.name})`
+          : `DB Migration ${rec.id} marked as applied (${rec.summary || rec.name})`,
+      );
+    }
+  }
+
   // Design system rule changes (skip pure notes typing)
   const prevDs = normalizeUiDesignSystem(prev.prd.uiDesignSystem, prev.prd.visualTheme);
   const nextDs = normalizeUiDesignSystem(next.prd.uiDesignSystem, next.prd.visualTheme);
@@ -217,6 +246,19 @@ export function diffProjectHistoryEvents(
           lang === 'id'
             ? `Hak akses ${typeLabel} "${node.data.name}" diubah (${prevNode.data.access.visibility} -> ${node.data.access.visibility})`
             : `${typeLabel} "${node.data.name}" access changed (${prevNode.data.access.visibility} -> ${node.data.access.visibility})`,
+        );
+      }
+    }
+
+    if (prevNode.type === 'endpoint' && node.type === 'endpoint') {
+      if (endpointParamsSignature(prevNode) !== endpointParamsSignature(node)) {
+        const count = node.data.params?.length ?? 0;
+        push(
+          'structure',
+          'endpoint.params_updated',
+          lang === 'id'
+            ? `Parameter endpoint "${node.data.name}" diperbarui (${count} param)`
+            : `Endpoint "${node.data.name}" parameters updated (${count} params)`,
         );
       }
     }

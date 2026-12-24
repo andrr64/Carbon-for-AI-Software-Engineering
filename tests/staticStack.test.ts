@@ -126,7 +126,7 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
     ]);
     expect(filesEn[PROJECT_PATHS.prd]).toContain('Static Pages (Browser)');
     expect(filesEn[PROJECT_PATHS.prd]).not.toContain('Target Project Roles');
-    expect(filesEn[PROJECT_PATHS.agents]).toContain('No Backend, No Database, No Roles');
+    expect(filesEn[PROJECT_PATHS.agents]).toContain('No Backend, No Database, No `.env`, No Roles');
     expect(filesEn[PROJECT_PATHS.agents]).not.toContain('SCHEMA.md');
     expect(filesEn[PROJECT_PATHS.architecture]).toContain('1-Layer Architecture');
     expect(filesEn[PROJECT_PATHS.architecture]).toContain('Page Navigation Flow');
@@ -143,15 +143,15 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
 
     const designId = generateDesignPrompt(projectId, 'p1', 'png');
     expect(designId).toContain('Home Page');
-    expect(designId).toContain('Menuju halaman "Pricing Page" (via Lihat Harga)');
+    expect(designId).toContain('Navigate to "Pricing Page" (trigger: Lihat Harga)');
     expect(designId).not.toContain('Private');
     expect(designId).not.toContain('Admin');
 
     const pagePromptId = generateStaticPagePrompt(projectId, 'p1');
-    expect(pagePromptId).toContain('HTML + CSS + JS');
+    expect(pagePromptId).toContain('HTML5 + modular CSS + Vanilla JS');
     expect(pagePromptId).toContain('docs/designs/home-page-101-01.png');
     expect(pagePromptId).toContain('DESIGN_SYSTEM.md');
-    expect(pagePromptId).toContain('Tautkan ke halaman "Pricing Page" (Lihat Harga)');
+    expect(pagePromptId).toContain('Link to "Pricing Page" (Lihat Harga)');
 
     const navPromptId = generatePageNavigationPrompt(projectId, 'nav1');
     expect(navPromptId).toContain('Home Page');
@@ -162,11 +162,11 @@ describe('Static (HTML + CSS + JS) stack mode', () => {
 
     const projectEn = makeStaticProject('en');
     expect(generateBootstrapPrompt(projectEn)).toContain('100% Static HTML + CSS + JS');
-    expect(generateDesignPrompt(projectEn, 'p1', 'png')).toContain('Navigate to "Pricing Page" (via Lihat Harga)');
+    expect(generateDesignPrompt(projectEn, 'p1', 'png')).toContain('Navigate to "Pricing Page" (trigger: Lihat Harga)');
     expect(generateStaticPagePrompt(projectEn, 'p1')).toContain('Build the static page "Home Page"');
     expect(generateStaticPagePrompt(projectEn, 'p1')).toContain('Link to "Pricing Page" (Lihat Harga)');
     expect(generatePageNavigationPrompt(projectEn, 'nav1')).toContain(
-      'Build and wire the page navigation flow from "Home Page" to "Pricing Page"',
+      'Build and wire navigation from "Home Page" to "Pricing Page"',
     );
   });
 

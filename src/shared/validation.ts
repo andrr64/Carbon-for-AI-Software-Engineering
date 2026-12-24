@@ -4,6 +4,7 @@ import type {
   DatabaseRelationEdge,
   DbCardinality,
   EndpointNodeData,
+  EndpointParam,
   PageNodeData,
   PageToContextEdge,
   PageToEndpointEdge,
@@ -375,4 +376,30 @@ export function getRelatedDbRelations(
         formatDbRelationSentence(sourceName, targetName, edge.cardinality, project.prd.language);
       return { edge, sourceName, targetName, sentence };
     });
+}
+
+export function formatEndpointParamsSummary(
+  params: EndpointParam[] | undefined,
+  language: ProjectLanguage,
+): string {
+  if (!params || params.length === 0) return '';
+  return params
+    .map((p) => {
+      const prefix = p.in === 'path' ? ':' : '?';
+      const req =
+        language === 'id'
+          ? p.required
+            ? 'wajib'
+            : 'opsional'
+          : p.required
+            ? 'required'
+            : 'optional';
+      const ex = p.example.trim()
+        ? language === 'id'
+          ? `, contoh: ${p.example.trim()}`
+          : `, example: ${p.example.trim()}`
+        : '';
+      return `\`${prefix}${p.name}\` (${p.in}, ${p.type}, ${req}${ex})`;
+    })
+    .join(', ');
 }

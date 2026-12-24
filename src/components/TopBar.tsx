@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  GitBranch,
   History,
   Layers,
   Loader2,
@@ -13,10 +14,12 @@ import {
 import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
 import { generateBootstrapPrompt } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
+import type { GitRepoStatus } from '@/shared/types';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { CarbonLogo } from '@/components/CarbonLogo';
+import { GitPanelDrawer } from '@/components/GitPanelDrawer';
 import { ProjectHistoryModal } from '@/components/ProjectHistoryModal';
 import { StackMigrationModal } from '@/components/StackMigrationModal';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -34,8 +37,32 @@ export function TopBar() {
     showToast,
   } = useProjectStore();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [gitOpen, setGitOpen] = useState(false);
+  const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+
+  useEffect(() => {
+    if (!folderPath || !window.vcmApi?.gitStatus) return;
+    if (syncStatus === 'saving') return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void window.vcmApi
+        .gitStatus(folderPath)
+        .then((res) => {
+          if (!cancelled) setGitStatus(res);
+        })
+        .catch(() => {
+          // Ignore background badge refresh errors; drawer displays details.
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [folderPath, syncStatus]);
 
   if (!project) return null;
+
+  const gitChangeCount = gitStatus?.isRepo ? gitStatus.changes.length : 0;
 
   const isStatic = isStaticStack(project.prd);
   const migration = project.stackMigration;
@@ -207,6 +234,30 @@ export function TopBar() {
 
         <Button
           variant="ghost"
+          size="sm"
+          onClick={() => setGitOpen(true)}
+          title={
+            gitStatus?.isRepo
+              ? `Git (${gitStatus.branch}${gitChangeCount > 0 ? `, ${gitChangeCount} perubahan` : ''})`
+              : 'Buka panel Git (Commit, Push, Revert, Rollback)'
+          }
+          aria-label={
+            gitChangeCount > 0
+              ? `Buka panel Git (${gitChangeCount} perubahan belum disimpan)`
+              : 'Buka panel Git'
+          }
+          className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+        >
+          <GitBranch className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {gitChangeCount > 0 && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-800 dark:text-amber-200">
+              {gitChangeCount}
+            </span>
+          )}
+        </Button>
+
+        <Button
+          variant="ghost"
           size="icon"
           onClick={() => setHistoryOpen(true)}
           title="Riwayat konsistensi proyek"
@@ -220,6 +271,11 @@ export function TopBar() {
       </div>
 
       <StackMigrationModal />
+      <GitPanelDrawer
+        open={gitOpen}
+        onClose={() => setGitOpen(false)}
+        onStatusChange={setGitStatus}
+      />
       <ProjectHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </header>
   );

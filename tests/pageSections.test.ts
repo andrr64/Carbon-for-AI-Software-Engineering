@@ -193,12 +193,12 @@ describe('pageSections helpers and integration', () => {
   it('includes visual sections in design, vertical slice, static page, and page navigation prompts', () => {
     const projectId = makeSectionedProject('id', false);
     const designId = generateDesignPrompt(projectId, 'p1', 'png');
-    expect(designId).toContain('Struktur Visual Section Halaman (urut dari atas ke bawah):');
+    expect(designId).toContain('Visual Page Sections (ordered top-to-bottom):');
     expect(designId).toContain('1. SECTION 1 (Hero):');
     expect(designId).toContain('2. SECTION 2: Grid 3 kartu keunggulan produk');
 
     const sliceId = generateFeatureSlicePrompt(projectId, 's1');
-    expect(sliceId).toContain('- Struktur Section (atas ke bawah):');
+    expect(sliceId).toContain('- Page Sections (top-to-bottom):');
     expect(sliceId).toContain('SECTION 1 (Hero):');
 
     const staticProjEn = makeSectionedProject('en', true);
@@ -266,7 +266,7 @@ describe('pageSections helpers and integration', () => {
     const files = generateAllProjectFiles(project);
     expect(files['docs/specs/PRD.md']).toContain('Layout Grid (3 kolom)');
     expect(files['docs/specs/ARCHITECTURE.md']).toContain('Item 1 (Cepat)');
-    expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Layout Grid (3 kolom):');
+    expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Grid Layout (3 columns):');
     expect(generateStaticPagePrompt(project, 'p1')).toContain('Grid 1 (Cepat): Proses kurang dari 1 detik');
   });
 });

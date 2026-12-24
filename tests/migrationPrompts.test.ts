@@ -103,7 +103,9 @@ describe('stack migration prompts & migration-aware bootstrap', () => {
     ]);
 
     for (const step of stepsId) {
-      expect(step.prompt).toContain('Catatan Keamanan:');
+      expect(step.prompt).toContain('<SECURITY_BOUNDARY>');
+      expect(step.prompt).toContain('<EXACT_EXECUTION_STEPS>');
+      expect(step.prompt).toContain('<FINAL_REPORT_FORMAT>');
       expect(step.prompt).not.toContain('super_secret_user');
       expect(step.prompt).not.toContain('SuperSecretPassword!99');
     }
@@ -113,45 +115,46 @@ describe('stack migration prompts & migration-aware bootstrap', () => {
     expect(stepsId[0].prompt).toContain('.carbon/');
     expect(stepsId[1].prompt).toContain('docs/specs/SCHEMA.md');
     expect(stepsId[1].prompt).toContain('.env.example');
+    expect(stepsId[1].prompt).toContain('natural Bahasa Indonesia');
 
     // Page without internal endpoints keeps dummy data / external APIs
     expect(stepsId[2].badge).toBe('Dummy / API Eksternal');
-    expect(stepsId[2].prompt).toContain('API / endpoint eksternal');
-    expect(stepsId[2].prompt).toContain('dummy / mock data lokal');
+    expect(stepsId[2].prompt).toContain('external APIs');
+    expect(stepsId[2].prompt).toContain('local dummy/mock data');
     expect(stepsId[2].prompt).toContain('docs/designs/landing-100-01.png');
-    expect(stepsId[2].prompt).toContain('Menuju halaman "Orders Page" (Dashboard)');
+    expect(stepsId[2].prompt).toContain('Navigate to "Orders Page" (Dashboard)');
 
     // Page with internal endpoint wires backend while preserving UI
     expect(stepsId[3].badge).toBe('1 Endpoint');
     expect(stepsId[3].prompt).toContain('Endpoint "List Orders"');
     expect(stepsId[3].prompt).toContain('Private (Admin)');
 
-    expect(stepsId[4].prompt).toContain('hapus folder `.carbon-migration-backup/`');
+    expect(stepsId[4].prompt).toContain('delete `.carbon-migration-backup/`');
 
     const projectEn = makeMigrationProject('en');
     const stepsEn = generateStackMigrationSteps(projectEn, STATIC_STACK_PRESET);
-    expect(stepsEn[0].prompt).toContain('Security Note:');
+    expect(stepsEn[0].prompt).toContain('<SECURITY_BOUNDARY>');
     expect(stepsEn[2].badge).toBe('Dummy / External API');
-    expect(stepsEn[2].prompt).toContain('external APIs / endpoints');
-    expect(stepsEn[2].prompt).toContain('local dummy / mock data');
+    expect(stepsEn[2].prompt).toContain('external APIs');
+    expect(stepsEn[2].prompt).toContain('local dummy/mock data');
     expect(stepsEn[4].prompt).toContain('delete `.carbon-migration-backup/`');
   });
 
   it('makes generateBootstrapPrompt migration-aware when stackMigration is active without leaking secrets', () => {
     const project = makeMigrationProject('id');
     const bootId = generateBootstrapPrompt(project);
-    expect(bootId).toContain('MODE MIGRASI STACK AKTIF');
+    expect(bootId).toContain('<ACTIVE_STACK_MIGRATION');
     expect(bootId).toContain('.carbon-migration-backup/');
     expect(bootId).toContain('Migrate Prompts');
     expect(bootId).not.toContain('SuperSecretPassword!99');
 
     project.prd.language = 'en';
     const bootEn = generateBootstrapPrompt(project);
-    expect(bootEn).toContain('ACTIVE STACK MIGRATION MODE');
+    expect(bootEn).toContain('<ACTIVE_STACK_MIGRATION');
     expect(bootEn).toContain('.carbon-migration-backup/');
 
     delete project.stackMigration;
     const normalBoot = generateBootstrapPrompt(project);
-    expect(normalBoot).not.toContain('ACTIVE STACK MIGRATION MODE');
+    expect(normalBoot).not.toContain('<ACTIVE_STACK_MIGRATION');
   });
 });

@@ -148,7 +148,8 @@ describe('markdown generators', () => {
     expect(filesId[PROJECT_PATHS.agents]).toContain('docs/specs/DESIGN_SYSTEM.md');
     expect(filesId[PROJECT_PATHS.agents]).toContain('PostgreSQL');
     expect(filesId[PROJECT_PATHS.agents]).toContain('.env.example');
-    expect(filesId[PROJECT_PATHS.agents]).toContain('Batas Data Spesifikasi');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('Specification Data Boundary');
+    expect(filesId[PROJECT_PATHS.agents]).toContain('natural Bahasa Indonesia');
     expect(filesId[PROJECT_PATHS.schema]).toContain('DATABASE_URL');
     expect(filesId[PROJECT_PATHS.architecture]).toContain('Bounded Context: Orders');
     expect(filesId[PROJECT_PATHS.architecture]).toContain('Standalone / Di Luar Bounded Context');

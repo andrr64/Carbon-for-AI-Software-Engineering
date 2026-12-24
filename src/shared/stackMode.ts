@@ -42,8 +42,8 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
     },
     defaultDbEngine: null,
     directoryLayout: [
-      'index.html (dan halaman HTML lain di root atau pages/)',
-      'styles/tokens.css (CSS variables dari DESIGN_SYSTEM.md)',
+      'index.html (and other HTML pages at root or pages/)',
+      'styles/tokens.css (CSS variables from DESIGN_SYSTEM.md)',
       'styles/main.css',
       'scripts/main.js',
       'assets/',
@@ -61,7 +61,7 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       en: 'No authentication or Role guards in Static mode.',
     },
     verifyCommands: [
-      'Buka index.html di browser lokal (atau npx serve .) dan pastikan 0 console error',
+      'Open index.html in a browser (or run npx serve .) and confirm 0 console errors',
     ],
     forbiddenPatterns: {
       id: [
@@ -91,7 +91,7 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       'src/app/ (App Router pages & layout.tsx)',
       'src/app/api/<context>/route.ts (Route Handlers per domain)',
       'src/modules/<context>/ (service, validator, repository)',
-      'src/components/ (komponen UI reusable)',
+      'src/components/ (reusable UI components)',
       'src/lib/prisma.ts (singleton PrismaClient) & src/lib/auth.ts',
       'prisma/schema.prisma & prisma/migrations/',
     ],
@@ -136,10 +136,10 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
     defaultDbEngine: 'postgresql',
     directoryLayout: [
       'client/src/pages/ & client/src/components/ (React Vite + Tailwind)',
-      'client/src/lib/api.ts (HTTP client terpusat)',
+      'client/src/lib/api.ts (centralized HTTP client)',
       'server/src/index.ts (Express entry + CORS + error handler)',
       'server/src/modules/<context>/ (router.ts, controller.ts, service.ts, schema.ts)',
-      'server/src/middleware/auth.ts (verifikasi sesi & Role)',
+      'server/src/middleware/auth.ts (session & Role verification)',
       'server/src/lib/prisma.ts (singleton PrismaClient)',
       'server/prisma/schema.prisma & server/prisma/migrations/',
     ],
@@ -209,68 +209,70 @@ export function formatDatabaseLayerLabel(
   return `${dbEngineLabel} + ${profile.layers.orm}`;
 }
 
+export function formatTargetAppLanguageRule(lang: ProjectLanguage): string {
+  if (lang === 'id') {
+    return 'APP UI COPY LANGUAGE (MANDATORY): Write all user-facing UI text (labels, buttons, headings, placeholders, empty states, and user-facing validation/error messages) in natural Bahasa Indonesia. Keep code identifiers, file paths, route paths, and Prisma model field names clean and consistent with the repo.';
+  }
+  return 'APP UI COPY LANGUAGE (MANDATORY): Write all user-facing UI text (labels, buttons, headings, placeholders, empty states, and user-facing validation/error messages) in clear English.';
+}
+
+export function formatFinalReportFormatLines(): string[] {
+  return [
+    '<FINAL_REPORT_FORMAT>',
+    'When finished, respond concisely with ONLY these 4 sections:',
+    '1. Files Created/Modified: exact relative paths.',
+    '2. Commands Executed & Results: exact command + PASS/FAIL + short proof line.',
+    '3. Manual Actions Needed (if any): e.g., start database / click button in Carbon.',
+    '4. Assumptions or Blockers: write "None" if everything is clear and passing.',
+    '</FINAL_REPORT_FORMAT>',
+  ];
+}
+
 export function formatDockerGuideLines(options: {
-  lang: ProjectLanguage;
+  lang?: ProjectLanguage;
   useDocker: boolean;
   dbEngine: DatabaseEngine;
   dbEngineLabel: string;
   isStatic: boolean;
 }): string[] {
-  const { lang, useDocker, dbEngine, dbEngineLabel, isStatic } = options;
+  const { useDocker, dbEngine, dbEngineLabel, isStatic } = options;
   if (isStatic) return [];
 
   if (!useDocker) {
-    return lang === 'id'
-      ? [
-          'Tanpa Docker: jalankan aplikasi dan database langsung di lingkungan lokal. Dilarang membuat Dockerfile atau docker-compose.yml kecuali diminta eksplisit.',
-        ]
-      : [
-          'No Docker: run the application and database directly on the local host. Do NOT generate Dockerfile or docker-compose.yml unless explicitly requested.',
-        ];
+    return [
+      'DOCKER MODE: DISABLED (Local Host Only).',
+      '- Run the app and database directly on the local machine.',
+      '- FORBIDDEN: Do NOT create `Dockerfile`, `.dockerignore`, or `docker-compose.yml`.',
+    ];
   }
 
   const dbServiceLine =
     dbEngine === 'sqlite'
-      ? lang === 'id'
-        ? 'Simpan file SQLite pada persistent named volume di docker-compose.yml.'
-        : 'Mount the SQLite database file on a persistent named volume in docker-compose.yml.'
-      : lang === 'id'
-        ? `Tambahkan service container database ${dbEngineLabel} dengan persistent volume dan healthcheck di docker-compose.yml.`
-        : `Include a ${dbEngineLabel} database container service with a persistent volume and healthcheck in docker-compose.yml.`;
-
-  if (lang === 'id') {
-    return [
-      'Docker Aktif (Wajib):',
-      '- Buat multi-stage `Dockerfile` berbasis Node.js LTS, jalankan sebagai non-root user, dan sertakan `npx prisma generate` saat build.',
-      '- Buat `.dockerignore` (`node_modules`, `.env`, `.git`, `.carbon`, `dist`).',
-      `- Buat \`docker-compose.yml\` dengan service \`app\` yang membaca variabel dari \`.env\` lewat \`\${VAR}\` (tanpa hardcode kredensial). ${dbServiceLine}`,
-      '- Verifikasi konfigurasi container dengan perintah `docker compose config`.',
-    ];
-  }
+      ? 'Mount the SQLite database file on a persistent named volume in `docker-compose.yml`.'
+      : `Add a \`${dbEngineLabel}\` database service with a persistent named volume and a real \`healthcheck\` in \`docker-compose.yml\`.`;
 
   return [
-    'Docker Enabled (Required):',
-    '- Create a multi-stage Node.js LTS `Dockerfile` running as a non-root user and executing `npx prisma generate` during build.',
-    '- Create `.dockerignore` (`node_modules`, `.env`, `.git`, `.carbon`, `dist`).',
-    `- Create \`docker-compose.yml\` with an \`app\` service reading environment variables from \`.env\` via \`\${VAR}\` (no hardcoded secrets). ${dbServiceLine}`,
-    '- Verify the container configuration with `docker compose config`.',
+    'DOCKER MODE: ENABLED (MANDATORY).',
+    '- Create a multi-stage Node.js LTS `Dockerfile` that runs as a non-root user and executes `npx prisma generate` during build.',
+    '- Create `.dockerignore` containing: `node_modules`, `.env`, `.git`, `.carbon`, `dist`, `.next`.',
+    `- Create \`docker-compose.yml\` with an \`app\` service reading variables via \`\${VAR}\` (NEVER hardcode secrets). ${dbServiceLine}`,
+    '- Run `docker compose config` and confirm exit code 0.',
   ];
 }
 
 export function formatStackBlueprintLines(
   profile: TechStackProfile,
   options: {
-    lang: ProjectLanguage;
+    lang?: ProjectLanguage;
     dbEngine: DatabaseEngine;
     dbEngineLabel: string;
     useDocker: boolean;
   },
 ): string[] {
-  const { lang, dbEngine, dbEngineLabel, useDocker } = options;
+  const { dbEngine, dbEngineLabel, useDocker } = options;
   const prismaProvider = getPrismaProvider(dbEngine);
   const dbLayerLabel = formatDatabaseLayerLabel(profile, dbEngineLabel);
   const dockerLines = formatDockerGuideLines({
-    lang,
     useDocker,
     dbEngine,
     dbEngineLabel,
@@ -284,119 +286,87 @@ export function formatStackBlueprintLines(
   const formatDockerBullet = (line: string) =>
     line.startsWith('- ') ? `  ${line}` : `- ${line}`;
 
-  if (lang === 'id') {
-    const lines: string[] = [
-      `Kontrak Tech Stack Terkunci (${profile.shortName}):`,
-      `- Frontend: ${profile.layers.frontend}`,
-      ...(profile.layers.backend ? [`- Server: ${profile.layers.backend}`] : []),
-      ...(dbLayerLabel
-        ? [`- Database & ORM: ${dbLayerLabel} (Prisma datasource provider = "${prismaProvider}")`]
-        : []),
-      ...(!profile.isStatic
-        ? [`- Docker: ${useDocker ? 'Aktif (Dockerfile & docker-compose.yml)' : 'Nonaktif (Lokal)'}`]
-        : []),
-      '- Struktur Folder Baku:',
-      ...profile.directoryLayout.map((entry) => `  - \`${entry}\``),
-      `- Routing & API: ${profile.routingConvention.id}`,
-      `- Data Layer: ${profile.dataLayerConvention.id}`,
-      `- Auth & Role: ${profile.authConvention.id}`,
-      ...dockerLines.map(formatDockerBullet),
-      `- Perintah Verifikasi Wajib: ${verifyList.map((cmd) => `\`${cmd}\``).join(', ')}`,
-      '- Larangan Keras:',
-      ...profile.forbiddenPatterns.id.map((rule) => `  - ${rule}`),
-    ];
-    return lines;
-  }
-
   return [
-    `Locked Tech Stack Contract (${profile.shortName}):`,
+    `<TECH_STACK_CONTRACT name="${profile.shortName}">`,
     `- Frontend: ${profile.layers.frontend}`,
-    ...(profile.layers.backend ? [`- Server: ${profile.layers.backend}`] : []),
+    ...(profile.layers.backend ? [`- Backend Server: ${profile.layers.backend}`] : []),
     ...(dbLayerLabel
-      ? [`- Database & ORM: ${dbLayerLabel} (Prisma datasource provider = "${prismaProvider}")`]
+      ? [`- Database & ORM: ${dbLayerLabel} (EXACT Prisma datasource provider = "${prismaProvider}")`]
       : []),
     ...(!profile.isStatic
-      ? [`- Docker: ${useDocker ? 'Enabled (Dockerfile & docker-compose.yml)' : 'Disabled (Local)'}`]
+      ? [`- Docker: ${useDocker ? 'ENABLED (create Dockerfile & docker-compose.yml)' : 'DISABLED (do NOT create Docker files)'}`]
       : []),
-    '- Standard Directory Layout:',
+    '- Exact Directory Layout (FOLLOW THIS STRUCTURE):',
     ...profile.directoryLayout.map((entry) => `  - \`${entry}\``),
-    `- Routing & API: ${profile.routingConvention.en}`,
-    `- Data Layer: ${profile.dataLayerConvention.en}`,
-    `- Auth & Roles: ${profile.authConvention.en}`,
+    `- Routing & API Rule: ${profile.routingConvention.en}`,
+    `- Data Layer Rule: ${profile.dataLayerConvention.en}`,
+    `- Auth & Role Rule: ${profile.authConvention.en}`,
     ...dockerLines.map(formatDockerBullet),
-    `- Required Verify Commands: ${verifyList.map((cmd) => `\`${cmd}\``).join(', ')}`,
-    '- Forbidden Patterns:',
+    `- Mandatory Verification Commands: ${verifyList.map((cmd) => `\`${cmd}\``).join(' -> ')}`,
+    '- FORBIDDEN PATTERNS (NEVER DO THESE):',
     ...profile.forbiddenPatterns.en.map((rule) => `  - ${rule}`),
+    '</TECH_STACK_CONTRACT>',
   ];
 }
 
 export function formatStackSliceHintLines(
   profile: TechStackProfile,
   options: {
-    lang: ProjectLanguage;
+    lang?: ProjectLanguage;
     dbEngine: DatabaseEngine;
     dbEngineLabel: string;
   },
 ): string[] {
-  const { lang, dbEngine, dbEngineLabel } = options;
+  const { dbEngine, dbEngineLabel } = options;
   const prismaProvider = getPrismaProvider(dbEngine);
   const dbLayerLabel = formatDatabaseLayerLabel(profile, dbEngineLabel);
 
-  if (lang === 'id') {
-    return [
-      `Konvensi Stack Aktif (${profile.shortName}):`,
-      `- Frontend: ${profile.layers.frontend}${profile.layers.backend ? ` | Server: ${profile.layers.backend}` : ''}${dbLayerLabel ? ` | Database: ${dbLayerLabel} (provider="${prismaProvider}")` : ''}`,
-      `- Routing: ${profile.routingConvention.id}`,
-      `- Data Layer: ${profile.dataLayerConvention.id}`,
-      `- Verifikasi: ${profile.verifyCommands.map((cmd) => `\`${cmd}\``).join(', ')}`,
-    ];
-  }
-
   return [
-    `Active Stack Conventions (${profile.shortName}):`,
-    `- Frontend: ${profile.layers.frontend}${profile.layers.backend ? ` | Server: ${profile.layers.backend}` : ''}${dbLayerLabel ? ` | Database: ${dbLayerLabel} (provider="${prismaProvider}")` : ''}`,
-    `- Routing: ${profile.routingConvention.en}`,
-    `- Data Layer: ${profile.dataLayerConvention.en}`,
-    `- Verify: ${profile.verifyCommands.map((cmd) => `\`${cmd}\``).join(', ')}`,
+    `<ACTIVE_STACK name="${profile.shortName}">`,
+    `- Frontend: ${profile.layers.frontend}${profile.layers.backend ? ` | Server: ${profile.layers.backend}` : ''}${dbLayerLabel ? ` | Database: ${dbLayerLabel} (Prisma provider="${prismaProvider}")` : ''}`,
+    `- Routing Rule: ${profile.routingConvention.en}`,
+    `- Data Layer Rule: ${profile.dataLayerConvention.en}`,
+    `- Mandatory Verify: ${profile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')}`,
+    '</ACTIVE_STACK>',
   ];
 }
 
 export function formatAntiHallucinationRules(options: {
-  lang: ProjectLanguage;
+  lang?: ProjectLanguage;
   isStatic: boolean;
   verifyCommands: string[];
   useDocker?: boolean;
 }): string[] {
-  const { lang, isStatic, verifyCommands, useDocker = false } = options;
+  const { isStatic, verifyCommands, useDocker = false } = options;
   const cmds =
     useDocker && !isStatic ? [...verifyCommands, 'docker compose config'] : verifyCommands;
-  const formattedCmds = cmds.map((cmd) => `\`${cmd}\``).join(', ');
-
-  if (lang === 'id') {
-    return [
-      'Aturan Anti-Halusinasi (WAJIB):',
-      '1. Cek Repo Sebelum Menulis: Baca `package.json`, `tsconfig.json`, struktur folder aktual, dan file terkait sebelum menulis kode. Jangan mengarang path import, versi library, atau file yang tidak ada.',
-      isStatic
-        ? '2. Patuh 100% pada Spesifikasi: Gunakan HANYA halaman, section, dan token desain yang tertulis di `docs/specs/*.md`. Dilarang menambah backend, database, atau framework berat di luar spesifikasi.'
-        : '2. Patuh 100% pada Spesifikasi: Gunakan HANYA halaman, Role, endpoint, serta tabel/kolom yang tertulis di `docs/specs/*.md`. Dilarang menambah fitur, tabel, Role, atau dependency baru di luar spesifikasi.',
-      isStatic
-        ? '3. Tanpa Implementasi Palsu: Dilarang mengarang URL API eksternal fiktif atau meninggalkan section kosong / placeholder `TODO`.'
-        : '3. Tanpa Implementasi Palsu: Dilarang meninggalkan placeholder `TODO`, fungsi kosong, URL API fiktif, atau mock response pada endpoint yang seharusnya memanggil Prisma/database.',
-      '4. Jangan Menebak Saat Ambigu: Jika ada kontradiksi atau detail wajib yang belum jelas di spesifikasi, tanyakan dulu atau catat asumsi secara eksplisit alih-alih menebak diam-diam.',
-      `5. Bukti Verifikasi Nyata: Jalankan langsung perintah verifikasi (${formattedCmds}) hingga semuanya lulus tanpa error. Dilarang mengklaim selesai atau tes lulus tanpa menjalankannya.`,
-    ];
-  }
+  const formattedCmds = cmds.map((cmd) => `\`${cmd}\``).join(' -> ');
 
   return [
-    'Anti-Hallucination Guardrails (MANDATORY):',
-    '1. Inspect Before Writing: Read `package.json`, `tsconfig.json`, actual directory layout, and existing files before writing code. Never invent import paths, library versions, or non-existent files.',
+    '<CRITICAL_RULES_ANTI_HALLUCINATION>',
+    '1. INSPECT BEFORE EDITING: Read `package.json`, `tsconfig.json` (if present), actual folder layout, and target files BEFORE writing code. NEVER invent import paths, package versions, env var names, or files you have not seen.',
     isStatic
-      ? '2. Strict Spec Adherence: Implement ONLY the pages, sections, and design tokens defined in `docs/specs/*.md`. Do NOT add backend code, databases, or heavy frameworks outside the spec.'
-      : '2. Strict Spec Adherence: Use ONLY the pages, Roles, endpoints, and tables/columns defined in `docs/specs/*.md`. Do NOT invent extra features, tables, Roles, or unrequested dependencies.',
+      ? '2. OBEY THE SPEC STRICTLY: Build ONLY the pages, sections, and design tokens listed in `docs/specs/*.md`. DO NOT add backend servers, databases, `.env`, or heavy JS frameworks.'
+      : '2. OBEY THE SPEC STRICTLY: Implement ONLY the pages, Roles, endpoints, parameters, and tables/columns listed in `docs/specs/*.md`. DO NOT invent extra features, tables, Roles, or unrequested dependencies.',
     isStatic
-      ? '3. Zero Fabricated Code: Never invent fake external API URLs or leave empty sections / `TODO` placeholders.'
-      : '3. Zero Fabricated Code: Never leave `TODO` placeholders, empty handlers, fake API URLs, or mock responses where Prisma/database queries are required.',
-    '4. Never Guess on Ambiguity: If specs conflict or a required business detail is missing, ask or explicitly state the assumption before implementing instead of silently fabricating behavior.',
-    `5. Real Verification Evidence: Actually run (${formattedCmds}) and fix every failure until all pass. Never claim tests or builds pass without running them.`,
+      ? '3. NO FAKE OR INCOMPLETE CODE: Do NOT invent fake external API URLs, leave blank sections, or write `TODO` placeholders.'
+      : '3. NO FAKE OR INCOMPLETE CODE: Do NOT leave `TODO` placeholders, empty handlers, fake URLs, or hardcoded mock arrays where real Prisma database queries are required.',
+    '4. STOP ON AMBIGUITY OR ERROR (DO NOT GUESS): If specs contradict each other, required data is missing, or a command fails in an unexpected way, STOP immediately and ask the user with the exact error text. Never silently guess or bypass checks.',
+    `5. REAL VERIFICATION ONLY: Run ${formattedCmds} in order and fix every error until exit code is 0. NEVER claim "done", "passing", or "verified" unless you actually ran the commands and saw them succeed.`,
+    '</CRITICAL_RULES_ANTI_HALLUCINATION>',
+  ];
+}
+
+export function formatEndpointSecurityAuditLines(_lang?: ProjectLanguage): string[] {
+  return [
+    '<MANDATORY_SECURITY_AUDIT standard="OWASP Top 10:2025 + Basic Security">',
+    'Check ALL 6 items before finishing every server endpoint:',
+    '1. [A01 Access Control & Anti-IDOR]: Verify session and exact Role ON THE SERVER inside the handler/middleware (hiding a UI button is NOT security). When accepting `:id`, query with ownership scope (e.g., `where: { id, userId: session.userId }`) unless caller has an authorized Admin role.',
+    '2. [A05 Input Validation & Anti-Injection]: Parse ALL `:path`, `?query`, and JSON body inputs with Zod BEFORE touching the DB (strict types, min/max lengths, allowed enums). Use parameterized Prisma queries ONLY. FORBIDDEN: string-concatenated raw SQL or unvalidated spreads like `prisma.model.create({ data: req.body })`.',
+    '3. [A02 & A04 Config & Secrets]: Never leak stack traces, SQL errors, or raw exception objects to clients. Hash passwords with `bcrypt` or `argon2`. Restrict CORS to explicit allowed origins. Read credentials ONLY from `process.env` (never read/print `.env`, never hardcode secrets).',
+    '4. [Basic Security Hygiene]: Enforce request body size limits, enforce max pagination caps on list `?query` endpoints (e.g., `limit` clamped 1..100), apply rate limiting on auth/write/delete endpoints, escape untrusted output against XSS, and enforce CSRF protection on cookie-based state-changing requests.',
+    '5. [A09 & A10 Safe Logging & Errors]: Return accurate HTTP statuses (`400` bad input, `401` unauthenticated, `403` forbidden, `404` not found, `500` generic server error). Log error IDs/context safely WITHOUT passwords, tokens, cookies, or `.env` values.',
+    '6. [Mandatory Security Tests]: Add automated tests verifying: (a) unauthenticated request -> `401`, (b) wrong Role -> `403`, (c) invalid param/query/body -> `400`, (d) cross-user record access (IDOR) -> `403` or `404`.',
+    '</MANDATORY_SECURITY_AUDIT>',
   ];
 }
