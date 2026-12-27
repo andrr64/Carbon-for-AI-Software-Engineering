@@ -124,11 +124,48 @@ describe('validation & slug helpers', () => {
         images: [],
       },
     };
+    const pc1: VcmNode = {
+      id: 'pc1',
+      type: 'page_context',
+      position: { x: 200, y: 200 },
+      data: { kind: 'page_context', name: 'Admin', description: '', color: '#0369a1' },
+    };
+    const childPage: VcmNode = {
+      id: 'p_child',
+      type: 'page',
+      position: { x: 220, y: 260 },
+      data: {
+        kind: 'page',
+        name: 'Admin Home',
+        slugCode: '125',
+        pageContextId: 'pc1',
+        description: '',
+        access: { visibility: 'public', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    };
 
     expect(isValidCanvasConnection(page, page2, [])).toEqual({
       valid: true,
       kind: 'page_to_page',
     });
+    expect(isValidCanvasConnection(page, pc1, [])).toEqual({
+      valid: true,
+      kind: 'page_to_page_context',
+    });
+    expect(
+      isValidCanvasConnection(page, pc1, [
+        {
+          id: 'edge_p2pc',
+          source: 'p1',
+          target: 'pc1',
+          kind: 'page_to_page_context',
+          label: 'Buka Admin',
+        },
+      ]).valid,
+    ).toBe(false);
+    expect(isValidCanvasConnection(childPage, pc1, []).valid).toBe(false);
+    expect(isValidCanvasConnection(pc1, page, []).valid).toBe(false);
     expect(
       isValidCanvasConnection(page, page2, [
         { id: 'edge_p2p', source: 'p1', target: 'p2', kind: 'page_to_page', label: 'Navbar' },

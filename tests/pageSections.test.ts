@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeLoadedProject } from '../electron/projectFs';
 import { generateAllProjectFiles } from '../src/shared/generators';
 import {
   formatPageSectionsMarkdown,
   formatPageSectionsPromptBlock,
   getPageSections,
+  getRawPageSections,
   hasLegacySectionHeadings,
   parseLegacySectionsText,
+  resolvePageContentMode,
 } from '../src/shared/pageSections';
 import {
+  generateBuildPageContextPrompt,
+  generateBuildPagePrompt,
   generateDesignPrompt,
   generateFeatureSlicePrompt,
   generatePageNavigationPrompt,
@@ -15,6 +20,7 @@ import {
 } from '../src/shared/prompts';
 import { STATIC_STACK_PRESET } from '../src/shared/stackMode';
 import type { PageNodeData, VcmProject } from '../src/shared/types';
+import { useProjectStore } from '../src/store/useProjectStore';
 
 function makePageData(overrides?: Partial<PageNodeData>): PageNodeData {
   return {
@@ -268,5 +274,82 @@ describe('pageSections helpers and integration', () => {
     expect(files['docs/specs/ARCHITECTURE.md']).toContain('Item 1 (Cepat)');
     expect(generateDesignPrompt(project, 'p1', 'png')).toContain('Grid Layout (3 columns):');
     expect(generateStaticPagePrompt(project, 'p1')).toContain('Grid 1 (Cepat): Proses kurang dari 1 detik');
+  });
+
+  it('switches non-destructively between description and sections contentMode across specs, prompts, sanitizer, and store', () => {
+    expect(resolvePageContentMode(makePageData())).toBe('description');
+    expect(
+      resolvePageContentMode(makePageData({ sections: [{ id: 's1', title: 'Hero', content: 'A' }] })),
+    ).toBe('sections');
+    expect(
+      resolvePageContentMode(
+        makePageData({
+          contentMode: 'description',
+          sections: [{ id: 's1', title: 'Hero', content: 'A' }],
+        }),
+      ),
+    ).toBe('description');
+
+    const project = makeSectionedProject('id', false);
+    project.nodes.unshift({
+      id: 'pc_owner',
+      type: 'page_context',
+      position: { x: 20, y: 20 },
+      data: {
+        kind: 'page_context',
+        name: 'owner',
+        routePrefix: 'owner',
+        description: 'Area owner',
+        color: '#0369a1',
+      },
+    });
+    const p1 = project.nodes.find((n) => n.id === 'p1');
+    if (p1?.type === 'page') {
+      p1.data.pageContextId = 'pc_owner';
+      p1.data.contentMode = 'description';
+      p1.data.description = 'Form tambah unit rumah berisi blok, tipe, harga, dan tombol simpan.';
+    }
+
+    const sanitized = sanitizeLoadedProject(JSON.parse(JSON.stringify(project)))!;
+    const loadedP1 = sanitized.nodes.find((n) => n.id === 'p1');
+    expect(loadedP1?.type === 'page' && loadedP1.data.contentMode).toBe('description');
+    expect(loadedP1?.type === 'page' && getPageSections(loadedP1.data)).toEqual([]);
+    expect(loadedP1?.type === 'page' && getRawPageSections(loadedP1.data)).toHaveLength(2);
+
+    // Invalid contentMode is stripped safely
+    const corrupted = JSON.parse(JSON.stringify(project));
+    corrupted.nodes[1].data.contentMode = 'invalid_mode';
+    const loadedCorrupt = sanitizeLoadedProject(corrupted)!;
+    const loadedCorruptP1 = loadedCorrupt.nodes.find((n) => n.id === 'p1');
+    expect(loadedCorruptP1?.type === 'page' && loadedCorruptP1.data.contentMode).toBeUndefined();
+
+    // Specs & prompts emit description and hide inactive sections
+    const files = generateAllProjectFiles(sanitized);
+    expect(files['docs/specs/PRD.md']).toContain('Form tambah unit rumah berisi blok');
+    expect(files['docs/specs/PRD.md']).not.toContain('Headline besar di kiri');
+    expect(files['docs/specs/ARCHITECTURE.md']).toContain('Form tambah unit rumah berisi blok');
+    expect(files['docs/specs/ARCHITECTURE.md']).not.toContain('Headline besar di kiri');
+
+    const buildPrompt = generateBuildPagePrompt(sanitized, 'p1');
+    const designPrompt = generateDesignPrompt(sanitized, 'p1', 'html');
+    const ctxPrompt = generateBuildPageContextPrompt(sanitized, 'pc_owner');
+    for (const content of [buildPrompt, designPrompt, ctxPrompt]) {
+      expect(content).toContain('Form tambah unit rumah berisi blok');
+      expect(content).not.toContain('Headline besar di kiri');
+    }
+
+    // addPageSection switches mode back to sections while keeping previously stored sections
+    useProjectStore.setState({
+      folderPath: null,
+      project: sanitized,
+      selectedNodeId: null,
+      selectedEdgeId: null,
+    });
+    useProjectStore.getState().addPageSection('p1', { title: 'Ringkasan', content: 'Info baru' });
+    const afterAdd = useProjectStore
+      .getState()
+      .project!.nodes.find((n) => n.id === 'p1');
+    expect(afterAdd?.type === 'page' && afterAdd.data.contentMode).toBe('sections');
+    expect(afterAdd?.type === 'page' && getPageSections(afterAdd.data)).toHaveLength(3);
   });
 });

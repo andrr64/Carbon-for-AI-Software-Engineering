@@ -10,6 +10,7 @@ import {
   sanitizeMaxLength,
 } from '../src/shared/dbTypes';
 import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
+import { normalizeApiPrefix } from '../src/shared/endpointRoutes';
 import {
   DATABASE_ENGINE_LABELS,
   DEFAULT_DB_PORTS,
@@ -22,6 +23,13 @@ import {
 } from '../src/shared/envConfig';
 import { generateAllProjectFiles } from '../src/shared/generators';
 import { hasConflictMarkers } from '../src/shared/gitSafety';
+import {
+  MAX_NAV_ITEMS_PER_CONTEXT,
+  VALID_PAGE_CTX_NAV_ITEM_KINDS,
+  VALID_PAGE_CTX_NAV_TYPES,
+  sanitizeNavTargetUrl,
+} from '../src/shared/pageNavigation';
+import { normalizePageRoutePath, normalizeRoutePrefix } from '../src/shared/pageRoutes';
 import {
   diffProjectHistoryEvents,
   generateHistoryMarkdown,
@@ -56,6 +64,11 @@ import type {
   EndpointParamLocation,
   EndpointParamType,
   OpenProjectResult,
+  PageContentMode,
+  PageContextNavItem,
+  PageContextNavItemKind,
+  PageContextNavType,
+  PageContextNavigation,
   PageDesignImage,
   PageNodeData,
   PageSection,
@@ -71,6 +84,7 @@ import type {
   VcmEdge,
   VcmNode,
   VcmProject,
+  ZoneWidths,
 } from '../src/shared/types';
 import { safeJsonParse } from './security';
 
@@ -296,6 +310,59 @@ function sanitizeSectionGrid(raw: unknown): PageSectionGrid | undefined {
   return { columns, items };
 }
 
+function sanitizeNavigation(raw: unknown): PageContextNavigation | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const navType: PageContextNavType =
+    typeof raw.type === 'string' &&
+    VALID_PAGE_CTX_NAV_TYPES.has(raw.type as PageContextNavType)
+      ? (raw.type as PageContextNavType)
+      : 'none';
+  const navDesc = asBoundedString(raw.description, MAX_LONG_TEXT);
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  const items: PageContextNavItem[] = rawItems
+    .filter(
+      (item): item is Record<string, unknown> =>
+        isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0,
+    )
+    .slice(0, MAX_NAV_ITEMS_PER_CONTEXT)
+    .map((item) => {
+      const kind: PageContextNavItemKind =
+        typeof item.kind === 'string' &&
+        VALID_PAGE_CTX_NAV_ITEM_KINDS.has(item.kind as PageContextNavItemKind)
+          ? (item.kind as PageContextNavItemKind)
+          : 'page';
+      const targetPageId =
+        typeof item.targetPageId === 'string'
+          ? asBoundedString(item.targetPageId, MAX_SHORT_TEXT).trim()
+          : '';
+      const rawUrl =
+        typeof item.targetUrl === 'string'
+          ? asBoundedString(item.targetUrl, MAX_SHORT_TEXT)
+          : '';
+      const targetUrl = sanitizeNavTargetUrl(rawUrl);
+      const itemDesc =
+        typeof item.description === 'string'
+          ? asBoundedString(item.description, MAX_LONG_TEXT).trim()
+          : '';
+      return {
+        id: asBoundedString(item.id, MAX_SHORT_TEXT),
+        label: asBoundedString(item.label, MAX_SHORT_TEXT),
+        kind,
+        ...(targetPageId ? { targetPageId } : {}),
+        ...(targetUrl ? { targetUrl } : {}),
+        ...(itemDesc ? { description: itemDesc } : {}),
+      };
+    });
+  if (navType !== 'none' || navDesc.trim() || items.length > 0) {
+    return {
+      type: navType,
+      description: navDesc,
+      items,
+    };
+  }
+  return undefined;
+}
+
 export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
   if (!isPlainObject(raw)) return null;
   if ((raw.version !== 1 && raw.version !== 2) || !isPlainObject(raw.prd) || !Array.isArray(raw.nodes)) {
@@ -390,6 +457,23 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
             })
         : undefined;
 
+      const pageContextId =
+        typeof d.pageContextId === 'string' && d.pageContextId.length > 0
+          ? asBoundedString(d.pageContextId, MAX_SHORT_TEXT)
+          : null;
+      const parentPageId =
+        typeof d.parentPageId === 'string' && d.parentPageId.trim().length > 0
+          ? asBoundedString(d.parentPageId, MAX_SHORT_TEXT).trim()
+          : undefined;
+      const rawRoutePath =
+        typeof d.routePath === 'string' ? asBoundedString(d.routePath, MAX_SHORT_TEXT) : '';
+      const routePath = rawRoutePath.trim() ? normalizePageRoutePath(rawRoutePath) : '';
+      const contentMode: PageContentMode | undefined =
+        d.contentMode === 'description' || d.contentMode === 'sections'
+          ? d.contentMode
+          : undefined;
+      const navigation = sanitizeNavigation(d.navigation);
+
       nodes.push({
         id: nodeId,
         type: 'page',
@@ -400,13 +484,48 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           kind: 'page',
           name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Halaman'),
           slugCode: asBoundedString(d.slugCode, 32, '100'),
+          ...(pageContextId ? { pageContextId } : {}),
+          ...(parentPageId ? { parentPageId } : {}),
+          ...(routePath ? { routePath } : {}),
+          ...(contentMode ? { contentMode } : {}),
           description: asBoundedString(d.description, MAX_LONG_TEXT),
           ...(sections !== undefined ? { sections } : {}),
+          ...(navigation ? { navigation } : {}),
           access: sanitizeAccessControl(d.access),
           images,
         },
       });
+    } else if (rawNode.type === 'page_context') {
+      const rawPrefix =
+        typeof d.routePrefix === 'string' ? asBoundedString(d.routePrefix, MAX_SHORT_TEXT) : '';
+      const routePrefix = rawPrefix.trim() ? normalizeRoutePrefix(rawPrefix) : '';
+      const defaultAccess = isPlainObject(d.defaultAccess)
+        ? sanitizeAccessControl(d.defaultAccess)
+        : undefined;
+      const navigation = sanitizeNavigation(d.navigation);
+      nodes.push({
+        id: nodeId,
+        type: 'page_context',
+        position: { x, y },
+        ...(size ? { size } : {}),
+        ...(manualSize ? { manualSize } : {}),
+        data: {
+          kind: 'page_context',
+          name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Area Halaman'),
+          ...(routePrefix ? { routePrefix } : {}),
+          description: asBoundedString(d.description, MAX_LONG_TEXT),
+          color: normalizeHexColor(asBoundedString(d.color, 32, '#0369a1'), '#0369a1'),
+          ...(defaultAccess ? { defaultAccess } : {}),
+          ...(navigation ? { navigation } : {}),
+        },
+      });
     } else if (rawNode.type === 'bounded_context') {
+      const rawPrefix =
+        typeof d.routePrefix === 'string' ? asBoundedString(d.routePrefix, MAX_SHORT_TEXT) : '';
+      const routePrefix = rawPrefix.trim() ? normalizeApiPrefix(rawPrefix) : '';
+      const defaultAccess = isPlainObject(d.defaultAccess)
+        ? sanitizeAccessControl(d.defaultAccess)
+        : undefined;
       nodes.push({
         id: nodeId,
         type: 'bounded_context',
@@ -416,8 +535,10 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         data: {
           kind: 'bounded_context',
           name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Bounded Context'),
+          ...(routePrefix ? { routePrefix } : {}),
           description: asBoundedString(d.description, MAX_LONG_TEXT),
           color: normalizeHexColor(asBoundedString(d.color, 32, '#6366f1'), '#6366f1'),
+          ...(defaultAccess ? { defaultAccess } : {}),
         },
       });
     } else if (rawNode.type === 'endpoint') {
@@ -453,6 +574,13 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
             })
             .filter((item) => item.id.length > 0 && item.name.length > 0)
         : [];
+      const rawEpRoutePath =
+        typeof d.routePath === 'string' ? asBoundedString(d.routePath, MAX_SHORT_TEXT) : '';
+      const epRoutePath = rawEpRoutePath.trim() ? normalizePageRoutePath(rawEpRoutePath) : '';
+      const parentEndpointId =
+        typeof d.parentEndpointId === 'string' && d.parentEndpointId.trim().length > 0
+          ? asBoundedString(d.parentEndpointId, MAX_SHORT_TEXT).trim()
+          : undefined;
       const epData: EndpointNodeData = {
         kind: 'endpoint',
         name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
@@ -460,6 +588,8 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           typeof d.boundedContextId === 'string' && d.boundedContextId.length > 0
             ? asBoundedString(d.boundedContextId, MAX_SHORT_TEXT)
             : null,
+        ...(parentEndpointId ? { parentEndpointId } : {}),
+        ...(epRoutePath ? { routePath: epRoutePath } : {}),
         crud,
         access: sanitizeAccessControl(d.access),
         description: asBoundedString(d.description, MAX_LONG_TEXT),
@@ -561,6 +691,27 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           ...(typeof rawEdge.label === 'string'
             ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
             : {}),
+          ...(rawEdge.isChildRoute === true ? { isChildRoute: true } : {}),
+        });
+      } else if (rawEdge.kind === 'page_to_page_context') {
+        edges.push({
+          id: edgeId,
+          source,
+          target,
+          kind: 'page_to_page_context',
+          ...(typeof rawEdge.label === 'string'
+            ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
+            : {}),
+        });
+      } else if (rawEdge.kind === 'endpoint_to_endpoint') {
+        edges.push({
+          id: edgeId,
+          source,
+          target,
+          kind: 'endpoint_to_endpoint',
+          ...(typeof rawEdge.label === 'string'
+            ? { label: asBoundedString(rawEdge.label, MAX_SHORT_TEXT) }
+            : {}),
         });
       } else if (rawEdge.kind === 'page_to_endpoint' || rawEdge.kind === 'page_to_context') {
         const status: SliceStatus =
@@ -626,12 +777,30 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
       typeof zw.database === 'number' &&
       Number.isFinite(zw.database)
     ) {
+      let manualZoneWidths: Partial<ZoneWidths> | undefined;
+      if (isPlainObject(raw.layout.manualZoneWidths)) {
+        const mw = raw.layout.manualZoneWidths;
+        const nextManual: Partial<ZoneWidths> = {};
+        if (typeof mw.browser === 'number' && Number.isFinite(mw.browser)) {
+          nextManual.browser = mw.browser;
+        }
+        if (typeof mw.server === 'number' && Number.isFinite(mw.server)) {
+          nextManual.server = mw.server;
+        }
+        if (typeof mw.database === 'number' && Number.isFinite(mw.database)) {
+          nextManual.database = mw.database;
+        }
+        if (Object.keys(nextManual).length > 0) {
+          manualZoneWidths = nextManual;
+        }
+      }
       layout = {
         zoneWidths: {
           browser: zw.browser,
           server: zw.server,
           database: zw.database,
         },
+        ...(manualZoneWidths ? { manualZoneWidths } : {}),
       };
     }
   }

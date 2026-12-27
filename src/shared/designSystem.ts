@@ -216,7 +216,7 @@ export const DESIGN_SYSTEM_TEMPLATES: readonly DesignTemplateDefinition[] = [
       density: 'Compact / Data-Dense',
       spacingUnit: '4px base grid (padding card 16px, gap 16px)',
       containerMaxWidth: '1440px',
-      gridRule: 'Fixed sidebar 240px + fluid workspace grid, 16px gutter',
+      gridRule: 'Fluid workspace grid (240px sidebar ONLY on Page Bounded Contexts that enable a Sidebar shell in ARCHITECTURE.md), 16px gutter',
     },
     surface: {
       radiusSm: '4px',

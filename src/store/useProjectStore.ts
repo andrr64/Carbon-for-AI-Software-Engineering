@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import {
+  areAccessControlsEqual,
+  cloneAccessControl,
+  collectEndpointDescendantIds,
+  collectPageDescendantIds,
+} from '@/shared/accessCascade';
+import {
   CTX_PAD_BOTTOM,
   CTX_PAD_X,
   ENDPOINT_HEIGHT,
@@ -7,15 +13,22 @@ import {
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
   NODE_DEFAULT_WIDTH,
+  PAGE_SLOT_HEIGHT,
+  PAGE_WIDTH,
+  estimatePageCardHeight,
   findNextFreeContextSlot,
+  findNextFreePageContextSlot,
   fitAllBoundedContextsToChildren,
   getContextSlotPosition,
+  getPageContextSlotPosition,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
 import { captureDbSchemaSnapshot, computePendingDbMigration } from '@/shared/dbMigrations';
 import { normalizeDatabaseColumn } from '@/shared/dbTypes';
-import { getPageSections } from '@/shared/pageSections';
-import { resolveTechStackProfile } from '@/shared/stackMode';
+import { wouldCreateEndpointCycle } from '@/shared/endpointRoutes';
+import { wouldCreatePageCycle } from '@/shared/pageRoutes';
+import { getRawPageSections } from '@/shared/pageSections';
+import { isStaticStack, resolveTechStackProfile } from '@/shared/stackMode';
 import type {
   BoundedContextNodeData,
   DatabaseNodeData,
@@ -23,6 +36,7 @@ import type {
   DbCardinality,
   DbOnDeleteAction,
   EndpointNodeData,
+  PageContextNodeData,
   PageDesignImage,
   PageNodeData,
   PageSection,
@@ -109,13 +123,13 @@ export function computeZoneMetrics(widths?: ZoneWidths): Record<ZoneKey, ZoneMet
 }
 
 export function getZoneForNodeType(type: VcmNodeType): ZoneKey {
-  if (type === 'page') return 'browser';
+  if (type === 'page' || type === 'page_context') return 'browser';
   if (type === 'bounded_context' || type === 'endpoint') return 'server';
   return 'database';
 }
 
 function getNodeWidth(node: VcmNode): number {
-  return node.type === 'bounded_context'
+  return node.type === 'bounded_context' || node.type === 'page_context'
     ? (node.size?.width ?? MIN_CONTEXT_WIDTH)
     : NODE_DEFAULT_WIDTH;
 }
@@ -249,6 +263,29 @@ function findContainingBoundedContext(
   return null;
 }
 
+function findContainingPageContext(
+  pagePos: { x: number; y: number },
+  nodes: VcmNode[],
+): string | null {
+  const cx = pagePos.x + PAGE_WIDTH / 2;
+  const cy = pagePos.y + PAGE_SLOT_HEIGHT / 2;
+
+  for (const node of nodes) {
+    if (node.type !== 'page_context') continue;
+    const width = node.size?.width ?? MIN_CONTEXT_WIDTH;
+    const height = node.size?.height ?? MIN_CONTEXT_HEIGHT;
+    if (
+      cx >= node.position.x &&
+      cx <= node.position.x + width &&
+      cy >= node.position.y &&
+      cy <= node.position.y + height
+    ) {
+      return node.id;
+    }
+  }
+  return null;
+}
+
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -270,6 +307,7 @@ interface ProjectStoreState {
   pickAndOpenProject: () => Promise<void>;
   openProject: (folderPath: string) => Promise<void>;
   flushPendingSync: (options?: { forceOverwrite?: boolean }) => Promise<boolean>;
+  flushIfPending: () => Promise<boolean>;
   cancelPendingSync: () => void;
   reloadCurrentProjectFromDisk: () => Promise<boolean>;
   removeRecent: (folderPath: string) => Promise<void>;
@@ -291,6 +329,7 @@ interface ProjectStoreState {
   deleteRole: (roleId: string) => void;
 
   addNode: (type: VcmNodeType) => void;
+  addPageToContext: (contextId: string) => void;
   addEndpointToContext: (contextId: string) => void;
   resizeZone: (zone: ZoneKey, nextWidth: number) => void;
   updateNodePosition: (
@@ -305,13 +344,18 @@ interface ProjectStoreState {
   ) => void;
   updateNodeSize: (id: string, size: { width: number; height: number }) => void;
   updatePageData: (id: string, partial: Partial<PageNodeData>) => Promise<void>;
+  updatePageContextData: (id: string, partial: Partial<PageContextNodeData>) => void;
+  applyPageContextAccessToChildren: (contextId: string) => void;
   updateBoundedContextData: (id: string, partial: Partial<BoundedContextNodeData>) => void;
+  applyBoundedContextAccessToChildren: (contextId: string) => void;
   updateEndpointData: (id: string, partial: Partial<EndpointNodeData>) => void;
   updateDatabaseData: (id: string, partial: Partial<DatabaseNodeData>) => void;
   deleteNode: (id: string) => Promise<void>;
 
   connectNodes: (sourceId: string, targetId: string) => { ok: boolean; reason?: string };
   updatePageLink: (edgeId: string, label: string) => void;
+  setPageLinkChildRoute: (edgeId: string, isChildRoute: boolean) => void;
+  updateEndpointLink: (edgeId: string, label: string) => void;
   updateSliceStatus: (edgeId: string, status: SliceStatus) => void;
   updateDbRelation: (
     edgeId: string,
@@ -498,6 +542,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       return false;
     },
 
+    flushIfPending: async () => {
+      if (syncTimer === null) return true;
+      return get().flushPendingSync();
+    },
+
     cancelPendingSync: () => {
       if (syncTimer) {
         clearTimeout(syncTimer);
@@ -539,9 +588,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     closeProject: () => {
-      if (syncTimer) {
+      if (syncTimer !== null) {
         clearTimeout(syncTimer);
         syncTimer = null;
+        const { folderPath, project, syncErrorCode } = get();
+        if (folderPath && project && window.vcmApi && syncErrorCode !== 'EXTERNAL_CHANGE') {
+          void window.vcmApi.syncProject(folderPath, project);
+        }
       }
       set({
         folderPath: null,
@@ -755,6 +808,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           ) {
             count++;
           }
+        } else if (
+          (node.type === 'page_context' || node.type === 'bounded_context') &&
+          node.data.defaultAccess &&
+          node.data.defaultAccess.visibility === 'private' &&
+          !node.data.defaultAccess.allRoles &&
+          node.data.defaultAccess.roleIds.includes(roleId)
+        ) {
+          count++;
         }
       }
       return count;
@@ -780,6 +841,21 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               },
             } as VcmNode;
           }
+          if (
+            (node.type === 'page_context' || node.type === 'bounded_context') &&
+            node.data.defaultAccess
+          ) {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                defaultAccess: {
+                  ...node.data.defaultAccess,
+                  roleIds: node.data.defaultAccess.roleIds.filter((id) => id !== roleId),
+                },
+              },
+            } as VcmNode;
+          }
           return node;
         }),
       }));
@@ -788,6 +864,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     addNode: (type) => {
       const { project: proj, selectedNodeId } = get();
       if (!proj) return;
+      if (type === 'page' && selectedNodeId) {
+        const selected = proj.nodes.find((n) => n.id === selectedNodeId);
+        if (selected?.type === 'page_context') {
+          get().addPageToContext(selected.id);
+          return;
+        }
+      }
       if (type === 'endpoint' && selectedNodeId) {
         const selected = proj.nodes.find((n) => n.id === selectedNodeId);
         if (selected?.type === 'bounded_context') {
@@ -806,25 +889,74 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
           .map((n) => n.data.slugCode);
         const slugCode = generateUniqueSlugCode(existingCodes);
+        let pagePos = clampPositionToLayer(
+          'page',
+          snapToCanvasGrid({
+            x: zones.browser.defaultX,
+            y: 90 + countInType * 190,
+          }),
+          zones,
+        );
+        const pageContextId = findContainingPageContext(pagePos, proj.nodes);
+        let inheritedAccess = createDefaultAccess();
+        if (pageContextId) {
+          const ctx = proj.nodes.find(
+            (n): n is VcmNode<PageContextNodeData> =>
+              n.id === pageContextId && n.type === 'page_context',
+          );
+          if (ctx) {
+            const existingChildren = proj.nodes.filter(
+              (n): n is VcmNode<PageNodeData> =>
+                n.type === 'page' && n.data.pageContextId === ctx.id,
+            );
+            const slot = findNextFreePageContextSlot(ctx, existingChildren, 2);
+            pagePos = clampPositionToLayer(
+              'page',
+              getPageContextSlotPosition(ctx.position, slot.col, slot.row),
+              zones,
+            );
+            if (!isStaticStack(proj.prd) && ctx.data.defaultAccess) {
+              inheritedAccess = {
+                ...ctx.data.defaultAccess,
+                roleIds: [...ctx.data.defaultAccess.roleIds],
+              };
+            }
+          }
+        }
         newNode = {
           id,
           type: 'page',
-          position: clampPositionToLayer(
-            'page',
-            snapToCanvasGrid({
-              x: zones.browser.defaultX,
-              y: 90 + countInType * 170,
-            }),
-            zones,
-          ),
+          position: pagePos,
           data: {
             kind: 'page',
             name: `Halaman ${countInType + 1}`,
             slugCode,
+            pageContextId,
             description: '',
             sections: [],
-            access: createDefaultAccess(),
+            access: inheritedAccess,
             images: [],
+          },
+        };
+      } else if (type === 'page_context') {
+        newNode = {
+          id,
+          type: 'page_context',
+          position: clampPositionToLayer(
+            'page_context',
+            snapToCanvasGrid({
+              x: zones.browser.defaultX - 30,
+              y: 80 + countInType * 300,
+            }),
+            zones,
+          ),
+          size: { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+          data: {
+            kind: 'page_context',
+            name: `Area ${countInType + 1}`,
+            description: '',
+            color: '#0369a1',
+            defaultAccess: createDefaultAccess(),
           },
         };
       } else if (type === 'bounded_context') {
@@ -845,6 +977,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             name: `Bounded Context ${countInType + 1}`,
             description: '',
             color: '#4f46e5',
+            defaultAccess: createDefaultAccess(),
           },
         };
       } else if (type === 'endpoint') {
@@ -857,6 +990,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           zones,
         );
         const boundedContextId = findContainingBoundedContext(endpointPos, proj.nodes);
+        let inheritedAccess = createDefaultAccess();
         if (boundedContextId) {
           const ctx = proj.nodes.find(
             (n): n is VcmNode<BoundedContextNodeData> =>
@@ -873,6 +1007,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               getContextSlotPosition(ctx.position, slot.col, slot.row),
               zones,
             );
+            if (ctx.data.defaultAccess) {
+              inheritedAccess = cloneAccessControl(ctx.data.defaultAccess);
+            }
           }
         }
         newNode = {
@@ -884,7 +1021,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             name: `Endpoint ${countInType + 1}`,
             boundedContextId,
             crud: ['read'],
-            access: createDefaultAccess(),
+            access: inheritedAccess,
             description: '',
             validationRules: '',
             expectedResult: '',
@@ -931,6 +1068,66 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       set({ selectedNodeId: id, selectedEdgeId: null });
     },
 
+    addPageToContext: (contextId) => {
+      const proj = get().project;
+      if (!proj) return;
+      const ctx = proj.nodes.find(
+        (n): n is VcmNode<PageContextNodeData> =>
+          n.id === contextId && n.type === 'page_context',
+      );
+      if (!ctx) return;
+
+      const zones = computeZoneMetrics(proj.layout?.zoneWidths);
+      const existingChildren = proj.nodes.filter(
+        (n): n is VcmNode<PageNodeData> =>
+          n.type === 'page' && n.data.pageContextId === contextId,
+      );
+      const slot = findNextFreePageContextSlot(ctx, existingChildren, 2);
+      const allPages = proj.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+      const slugCode = generateUniqueSlugCode(allPages.map((p) => p.data.slugCode));
+      const id = makeId('page');
+
+      const pagePos = clampPositionToLayer(
+        'page',
+        getPageContextSlotPosition(ctx.position, slot.col, slot.row),
+        zones,
+      );
+      const inheritedAccess =
+        !isStaticStack(proj.prd) && ctx.data.defaultAccess
+          ? {
+              ...ctx.data.defaultAccess,
+              roleIds: [...ctx.data.defaultAccess.roleIds],
+            }
+          : createDefaultAccess();
+
+      const newNode: VcmNode = {
+        id,
+        type: 'page',
+        position: pagePos,
+        data: {
+          kind: 'page',
+          name: `Halaman ${allPages.length + 1}`,
+          slugCode,
+          pageContextId: contextId,
+          description: '',
+          sections: [],
+          access: inheritedAccess,
+          images: [],
+        },
+      };
+
+      commitProject((prev) =>
+        fitZoneToNodes(
+          {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
+          },
+          'browser',
+        ),
+      );
+      set({ selectedNodeId: id, selectedEdgeId: null });
+    },
+
     addEndpointToContext: (contextId) => {
       const proj = get().project;
       if (!proj) return;
@@ -955,6 +1152,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         zones,
       );
 
+      const inheritedAccess = ctx.data.defaultAccess
+        ? cloneAccessControl(ctx.data.defaultAccess)
+        : createDefaultAccess();
+
       const newNode: VcmNode = {
         id,
         type: 'endpoint',
@@ -964,7 +1165,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           name: `Endpoint ${totalEndpoints + 1}`,
           boundedContextId: contextId,
           crud: ['read'],
-          access: createDefaultAccess(),
+          access: inheritedAccess,
           description: '',
           validationRules: '',
           expectedResult: '',
@@ -1015,6 +1216,17 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   },
                 };
               }
+              if (!isDragging && node.type === 'page') {
+                const pageContextId = findContainingPageContext(clamped, prev.nodes);
+                return {
+                  ...node,
+                  position: clamped,
+                  data: {
+                    ...node.data,
+                    pageContextId,
+                  },
+                };
+              }
               return { ...node, position: clamped };
             }
             if (
@@ -1026,6 +1238,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 ...node,
                 position: clampPositionToLayer(
                   'endpoint',
+                  {
+                    x: node.position.x + dx,
+                    y: node.position.y + dy,
+                  },
+                  zones,
+                ),
+              };
+            }
+            if (
+              target.type === 'page_context' &&
+              node.type === 'page' &&
+              node.data.pageContextId === id
+            ) {
+              return {
+                ...node,
+                position: clampPositionToLayer(
+                  'page',
                   {
                     x: node.position.x + dx,
                     y: node.position.y + dy,
@@ -1059,7 +1288,48 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const dx = clamped.x - target.position.x;
         const dy = clamped.y - target.position.y;
 
+        let cascadeTargetIds: Set<string> | null = null;
+        let cascadeAccessTemplate: ReturnType<typeof createDefaultAccess> | null = null;
+
+        if (target.type === 'page' && !isStaticStack(prev.prd)) {
+          const prevCtxId = target.data.pageContextId ?? null;
+          if (targetContextId && targetContextId !== prevCtxId) {
+            const ctx = prev.nodes.find(
+              (n): n is VcmNode<PageContextNodeData> =>
+                n.id === targetContextId && n.type === 'page_context',
+            );
+            if (ctx) {
+              cascadeAccessTemplate = ctx.data.defaultAccess
+                ? cloneAccessControl(ctx.data.defaultAccess)
+                : createDefaultAccess();
+              cascadeTargetIds = collectPageDescendantIds(prev.nodes, [id]);
+              cascadeTargetIds.add(id);
+            }
+          }
+        } else if (target.type === 'endpoint') {
+          const prevCtxId = target.data.boundedContextId ?? null;
+          if (targetContextId && targetContextId !== prevCtxId) {
+            const ctx = prev.nodes.find(
+              (n): n is VcmNode<BoundedContextNodeData> =>
+                n.id === targetContextId && n.type === 'bounded_context',
+            );
+            if (ctx) {
+              cascadeAccessTemplate = ctx.data.defaultAccess
+                ? cloneAccessControl(ctx.data.defaultAccess)
+                : createDefaultAccess();
+              cascadeTargetIds = collectEndpointDescendantIds(prev.nodes, [id]);
+              cascadeTargetIds.add(id);
+            }
+          }
+        }
+
         const nextNodes = prev.nodes.map((node) => {
+          const shouldCascadeAccess =
+            cascadeAccessTemplate !== null &&
+            cascadeTargetIds !== null &&
+            cascadeTargetIds.has(node.id) &&
+            (node.type === 'page' || node.type === 'endpoint');
+
           if (node.id === id) {
             if (node.type === 'endpoint') {
               return {
@@ -1068,6 +1338,22 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 data: {
                   ...node.data,
                   boundedContextId: targetContextId ?? null,
+                  ...(shouldCascadeAccess && cascadeAccessTemplate
+                    ? { access: cloneAccessControl(cascadeAccessTemplate) }
+                    : {}),
+                },
+              };
+            }
+            if (node.type === 'page') {
+              return {
+                ...node,
+                position: clamped,
+                data: {
+                  ...node.data,
+                  pageContextId: targetContextId ?? null,
+                  ...(shouldCascadeAccess && cascadeAccessTemplate
+                    ? { access: cloneAccessControl(cascadeAccessTemplate) }
+                    : {}),
                 },
               };
             }
@@ -1090,12 +1376,51 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               ),
             };
           }
+          if (
+            target.type === 'page_context' &&
+            node.type === 'page' &&
+            node.data.pageContextId === id
+          ) {
+            return {
+              ...node,
+              position: clampPositionToLayer(
+                'page',
+                {
+                  x: node.position.x + dx,
+                  y: node.position.y + dy,
+                },
+                zones,
+              ),
+            };
+          }
+          if (shouldCascadeAccess && cascadeAccessTemplate) {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                access: cloneAccessControl(cascadeAccessTemplate),
+              },
+            } as VcmNode;
+          }
           return node;
         });
+
+        const nextEdges =
+          target.type === 'page' && targetContextId
+            ? prev.edges.filter(
+                (e) =>
+                  !(
+                    e.kind === 'page_to_page_context' &&
+                    e.source === id &&
+                    e.target === targetContextId
+                  ),
+              )
+            : prev.edges;
 
         const updated: VcmProject = {
           ...prev,
           nodes: fitAllBoundedContextsToChildren(nextNodes),
+          edges: nextEdges,
         };
         return fitZoneToNodes(updated, getZoneForNodeType(target.type));
       });
@@ -1104,23 +1429,45 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     updateNodeSize: (id, size) => {
       commitProject((prev) => {
         const target = prev.nodes.find((n) => n.id === id);
-        if (!target || target.type !== 'bounded_context') return prev;
-        const children = prev.nodes.filter(
-          (n): n is VcmNode<EndpointNodeData> =>
-            n.type === 'endpoint' && n.data.boundedContextId === id,
-        );
+        if (!target || (target.type !== 'bounded_context' && target.type !== 'page_context')) {
+          return prev;
+        }
         let minChildW = MIN_CONTEXT_WIDTH;
         let minChildH = MIN_CONTEXT_HEIGHT;
-        for (const ep of children) {
-          minChildW = Math.max(
-            minChildW,
-            Math.ceil(ep.position.x + ENDPOINT_WIDTH - target.position.x + CTX_PAD_X),
+
+        if (target.type === 'bounded_context') {
+          const children = prev.nodes.filter(
+            (n): n is VcmNode<EndpointNodeData> =>
+              n.type === 'endpoint' && n.data.boundedContextId === id,
           );
-          minChildH = Math.max(
-            minChildH,
-            Math.ceil(ep.position.y + ENDPOINT_HEIGHT - target.position.y + CTX_PAD_BOTTOM),
+          for (const ep of children) {
+            minChildW = Math.max(
+              minChildW,
+              Math.ceil(ep.position.x + ENDPOINT_WIDTH - target.position.x + CTX_PAD_X),
+            );
+            minChildH = Math.max(
+              minChildH,
+              Math.ceil(ep.position.y + ENDPOINT_HEIGHT - target.position.y + CTX_PAD_BOTTOM),
+            );
+          }
+        } else {
+          const children = prev.nodes.filter(
+            (n): n is VcmNode<PageNodeData> =>
+              n.type === 'page' && n.data.pageContextId === id,
           );
+          for (const pg of children) {
+            const cardH = Math.max(PAGE_SLOT_HEIGHT, estimatePageCardHeight(pg.data));
+            minChildW = Math.max(
+              minChildW,
+              Math.ceil(pg.position.x + PAGE_WIDTH - target.position.x + CTX_PAD_X),
+            );
+            minChildH = Math.max(
+              minChildH,
+              Math.ceil(pg.position.y + cardH - target.position.y + CTX_PAD_BOTTOM),
+            );
+          }
         }
+
         const nextSize = {
           width: Math.max(minChildW, Math.round(size.width)),
           height: Math.max(minChildH, Math.round(size.height)),
@@ -1128,7 +1475,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const updated: VcmProject = {
           ...prev,
           nodes: prev.nodes.map((node) => {
-            if (node.id !== id || node.type !== 'bounded_context') return node;
+            if (
+              node.id !== id ||
+              (node.type !== 'bounded_context' && node.type !== 'page_context')
+            ) {
+              return node;
+            }
             return {
               ...node,
               size: nextSize,
@@ -1166,37 +1518,371 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }
       }
 
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((node) =>
-          node.id === id && node.type === 'page'
-            ? {
+      commitProject((prev) => {
+        const currentPage = prev.nodes.find(
+          (n): n is VcmNode<PageNodeData> => n.id === id && n.type === 'page',
+        );
+        if (!currentPage) return prev;
+
+        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+        let nextPosition = currentPage.position;
+
+        if (partial.pageContextId) {
+          const ctx = prev.nodes.find(
+            (n): n is VcmNode<PageContextNodeData> =>
+              n.id === partial.pageContextId && n.type === 'page_context',
+          );
+          if (ctx) {
+            const ctxW = ctx.size?.width ?? MIN_CONTEXT_WIDTH;
+            const ctxH = ctx.size?.height ?? MIN_CONTEXT_HEIGHT;
+            const cx = currentPage.position.x + PAGE_WIDTH / 2;
+            const cy = currentPage.position.y + PAGE_SLOT_HEIGHT / 2;
+            const isInside =
+              cx >= ctx.position.x &&
+              cx <= ctx.position.x + ctxW &&
+              cy >= ctx.position.y &&
+              cy <= ctx.position.y + ctxH;
+
+            if (!isInside) {
+              const existingChildren = prev.nodes.filter(
+                (n): n is VcmNode<PageNodeData> =>
+                  n.type === 'page' &&
+                  n.id !== id &&
+                  n.data.pageContextId === ctx.id,
+              );
+              const slot = findNextFreePageContextSlot(ctx, existingChildren, 2);
+              nextPosition = clampPositionToLayer(
+                'page',
+                getPageContextSlotPosition(ctx.position, slot.col, slot.row),
+                zones,
+              );
+            }
+          }
+        }
+
+        const nextParentPageId =
+          partial.parentPageId === undefined
+            ? currentPage.data.parentPageId
+            : partial.parentPageId &&
+                !wouldCreatePageCycle(prev.nodes, id, partial.parentPageId)
+              ? partial.parentPageId
+              : partial.parentPageId === null
+                ? null
+                : currentPage.data.parentPageId;
+
+        let effectiveAccess: ReturnType<typeof createDefaultAccess> | null = null;
+        if (partial.access !== undefined) {
+          if (!areAccessControlsEqual(currentPage.data.access, partial.access)) {
+            effectiveAccess = cloneAccessControl(partial.access);
+          }
+        } else if (!isStaticStack(prev.prd)) {
+          const prevParentId = currentPage.data.parentPageId ?? null;
+          const prevCtxId = currentPage.data.pageContextId ?? null;
+          if (
+            partial.parentPageId !== undefined &&
+            nextParentPageId &&
+            nextParentPageId !== prevParentId
+          ) {
+            const parentPage = prev.nodes.find(
+              (n): n is VcmNode<PageNodeData> => n.id === nextParentPageId && n.type === 'page',
+            );
+            if (parentPage) {
+              effectiveAccess = cloneAccessControl(parentPage.data.access);
+            }
+          } else if (
+            partial.pageContextId !== undefined &&
+            partial.pageContextId &&
+            partial.pageContextId !== prevCtxId
+          ) {
+            const targetCtx = prev.nodes.find(
+              (n): n is VcmNode<PageContextNodeData> =>
+                n.id === partial.pageContextId && n.type === 'page_context',
+            );
+            if (targetCtx) {
+              effectiveAccess = targetCtx.data.defaultAccess
+                ? cloneAccessControl(targetCtx.data.defaultAccess)
+                : createDefaultAccess();
+            }
+          }
+        }
+
+        const cascadeDescendantIds = effectiveAccess
+          ? collectPageDescendantIds(prev.nodes, [id])
+          : new Set<string>();
+
+        const nextNodes = prev.nodes.map((node) => {
+          if (node.id === id && node.type === 'page') {
+            return {
+              ...node,
+              position: nextPosition,
+              data: {
+                ...node.data,
+                ...partial,
+                ...(partial.parentPageId !== undefined
+                  ? { parentPageId: nextParentPageId }
+                  : {}),
+                ...(effectiveAccess
+                  ? { access: cloneAccessControl(effectiveAccess) }
+                  : {}),
+                images: partial.images ?? nextImages,
+              },
+            };
+          }
+          if (effectiveAccess && node.type === 'page' && cascadeDescendantIds.has(node.id)) {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                access: cloneAccessControl(effectiveAccess),
+              },
+            };
+          }
+          return node;
+        });
+
+        let nextEdges = partial.pageContextId
+          ? prev.edges.filter(
+              (e) =>
+                !(
+                  e.kind === 'page_to_page_context' &&
+                  e.source === id &&
+                  e.target === partial.pageContextId
+                ),
+            )
+          : prev.edges;
+
+        if (partial.parentPageId !== undefined) {
+          if (nextParentPageId) {
+            let foundMatch = false;
+            nextEdges = nextEdges.map((e) => {
+              if (e.kind !== 'page_to_page' || e.target !== id) return e;
+              if (e.source === nextParentPageId) {
+                foundMatch = true;
+                return { ...e, isChildRoute: true };
+              }
+              if (e.isChildRoute) {
+                const updated = { ...e };
+                delete updated.isChildRoute;
+                return updated;
+              }
+              return e;
+            });
+            if (!foundMatch) {
+              nextEdges = [
+                ...nextEdges,
+                {
+                  id: makeId('edge'),
+                  source: nextParentPageId,
+                  target: id,
+                  kind: 'page_to_page',
+                  isChildRoute: true,
+                  label: '',
+                },
+              ];
+            }
+          } else {
+            nextEdges = nextEdges.flatMap((e) => {
+              if (e.kind === 'page_to_page' && e.target === id && e.isChildRoute) {
+                if (!e.label?.trim()) return [];
+                const updated = { ...e };
+                delete updated.isChildRoute;
+                return [updated];
+              }
+              return [e];
+            });
+          }
+        }
+
+        const shouldFitContainers =
+          partial.pageContextId !== undefined ||
+          partial.contentMode !== undefined ||
+          partial.sections !== undefined ||
+          partial.navigation !== undefined;
+        if (!shouldFitContainers) {
+          return { ...prev, nodes: nextNodes, edges: nextEdges };
+        }
+
+        return fitZoneToNodes(
+          {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren(nextNodes),
+            edges: nextEdges,
+          },
+          'browser',
+        );
+      });
+    },
+
+    updatePageContextData: (id, partial) => {
+      commitProject((prev) => {
+        const directChildIds =
+          partial.defaultAccess !== undefined
+            ? prev.nodes
+                .filter((n) => n.type === 'page' && n.data.pageContextId === id)
+                .map((n) => n.id)
+            : [];
+        const targetIds =
+          partial.defaultAccess !== undefined
+            ? new Set([
+                ...directChildIds,
+                ...collectPageDescendantIds(prev.nodes, directChildIds),
+              ])
+            : null;
+        const accessTemplate =
+          partial.defaultAccess !== undefined
+            ? cloneAccessControl(partial.defaultAccess)
+            : null;
+
+        return {
+          ...prev,
+          nodes: prev.nodes.map((node) => {
+            if (node.id === id && node.type === 'page_context') {
+              return {
                 ...node,
                 data: {
                   ...node.data,
                   ...partial,
-                  images: partial.images ?? nextImages,
+                  ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
                 },
-              }
-            : node,
-        ),
-      }));
+              };
+            }
+            if (accessTemplate && targetIds && node.type === 'page' && targetIds.has(node.id)) {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  access: cloneAccessControl(accessTemplate),
+                },
+              };
+            }
+            return node;
+          }),
+        };
+      });
+    },
+
+    applyPageContextAccessToChildren: (contextId) => {
+      commitProject((prev) => {
+        const ctx = prev.nodes.find(
+          (n): n is VcmNode<PageContextNodeData> =>
+            n.id === contextId && n.type === 'page_context',
+        );
+        if (!ctx) return prev;
+        const accessTemplate = ctx.data.defaultAccess ?? createDefaultAccess();
+        const directChildIds = prev.nodes
+          .filter((n) => n.type === 'page' && n.data.pageContextId === contextId)
+          .map((n) => n.id);
+        const targetIds = new Set([
+          ...directChildIds,
+          ...collectPageDescendantIds(prev.nodes, directChildIds),
+        ]);
+        return {
+          ...prev,
+          nodes: prev.nodes.map((node) =>
+            node.type === 'page' && targetIds.has(node.id)
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    access: cloneAccessControl(accessTemplate),
+                  },
+                }
+              : node,
+          ),
+        };
+      });
     },
 
     updateBoundedContextData: (id, partial) => {
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((node) =>
-          node.id === id && node.type === 'bounded_context'
-            ? { ...node, data: { ...node.data, ...partial } }
-            : node,
-        ),
-      }));
+      commitProject((prev) => {
+        const directChildIds =
+          partial.defaultAccess !== undefined
+            ? prev.nodes
+                .filter((n) => n.type === 'endpoint' && n.data.boundedContextId === id)
+                .map((n) => n.id)
+            : [];
+        const targetIds =
+          partial.defaultAccess !== undefined
+            ? new Set([
+                ...directChildIds,
+                ...collectEndpointDescendantIds(prev.nodes, directChildIds),
+              ])
+            : null;
+        const accessTemplate =
+          partial.defaultAccess !== undefined
+            ? cloneAccessControl(partial.defaultAccess)
+            : null;
+
+        return {
+          ...prev,
+          nodes: prev.nodes.map((node) => {
+            if (node.id === id && node.type === 'bounded_context') {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  ...partial,
+                  ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
+                },
+              };
+            }
+            if (
+              accessTemplate &&
+              targetIds &&
+              node.type === 'endpoint' &&
+              targetIds.has(node.id)
+            ) {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  access: cloneAccessControl(accessTemplate),
+                },
+              };
+            }
+            return node;
+          }),
+        };
+      });
+    },
+
+    applyBoundedContextAccessToChildren: (contextId) => {
+      commitProject((prev) => {
+        const ctx = prev.nodes.find(
+          (n): n is VcmNode<BoundedContextNodeData> =>
+            n.id === contextId && n.type === 'bounded_context',
+        );
+        if (!ctx) return prev;
+        const accessTemplate = ctx.data.defaultAccess ?? createDefaultAccess();
+        const directChildIds = prev.nodes
+          .filter((n) => n.type === 'endpoint' && n.data.boundedContextId === contextId)
+          .map((n) => n.id);
+        const targetIds = new Set([
+          ...directChildIds,
+          ...collectEndpointDescendantIds(prev.nodes, directChildIds),
+        ]);
+        return {
+          ...prev,
+          nodes: prev.nodes.map((node) =>
+            node.type === 'endpoint' && targetIds.has(node.id)
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    access: cloneAccessControl(accessTemplate),
+                  },
+                }
+              : node,
+          ),
+        };
+      });
     },
 
     updateEndpointData: (id, partial) => {
       commitProject((prev) => {
-        const currentEp = prev.nodes.find((n) => n.id === id && n.type === 'endpoint');
+        const currentEp = prev.nodes.find(
+          (n): n is VcmNode<EndpointNodeData> => n.id === id && n.type === 'endpoint',
+        );
         if (!currentEp) return prev;
 
         const zones = computeZoneMetrics(prev.layout?.zoneWidths);
@@ -1235,20 +1921,125 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           }
         }
 
+        const nextParentEndpointId =
+          partial.parentEndpointId === undefined
+            ? currentEp.data.parentEndpointId
+            : partial.parentEndpointId &&
+                !wouldCreateEndpointCycle(prev.nodes, id, partial.parentEndpointId)
+              ? partial.parentEndpointId
+              : partial.parentEndpointId === null
+                ? null
+                : currentEp.data.parentEndpointId;
+
+        let effectiveAccess: ReturnType<typeof createDefaultAccess> | null = null;
+        if (partial.access !== undefined) {
+          if (!areAccessControlsEqual(currentEp.data.access, partial.access)) {
+            effectiveAccess = cloneAccessControl(partial.access);
+          }
+        } else {
+          const prevParentId = currentEp.data.parentEndpointId ?? null;
+          const prevCtxId = currentEp.data.boundedContextId ?? null;
+          if (
+            partial.parentEndpointId !== undefined &&
+            nextParentEndpointId &&
+            nextParentEndpointId !== prevParentId
+          ) {
+            const parentEp = prev.nodes.find(
+              (n): n is VcmNode<EndpointNodeData> =>
+                n.id === nextParentEndpointId && n.type === 'endpoint',
+            );
+            if (parentEp) {
+              effectiveAccess = cloneAccessControl(parentEp.data.access);
+            }
+          } else if (
+            partial.boundedContextId !== undefined &&
+            partial.boundedContextId &&
+            partial.boundedContextId !== prevCtxId
+          ) {
+            const targetCtx = prev.nodes.find(
+              (n): n is VcmNode<BoundedContextNodeData> =>
+                n.id === partial.boundedContextId && n.type === 'bounded_context',
+            );
+            if (targetCtx) {
+              effectiveAccess = targetCtx.data.defaultAccess
+                ? cloneAccessControl(targetCtx.data.defaultAccess)
+                : createDefaultAccess();
+            }
+          }
+        }
+
+        const cascadeDescendantIds = effectiveAccess
+          ? collectEndpointDescendantIds(prev.nodes, [id])
+          : new Set<string>();
+
         const nextNodes = prev.nodes.map((node) => {
           if (node.id === id && node.type === 'endpoint') {
             return {
               ...node,
               position: nextPosition,
-              data: { ...node.data, ...partial },
+              data: {
+                ...node.data,
+                ...partial,
+                ...(partial.parentEndpointId !== undefined
+                  ? { parentEndpointId: nextParentEndpointId }
+                  : {}),
+                ...(effectiveAccess
+                  ? { access: cloneAccessControl(effectiveAccess) }
+                  : {}),
+              },
+            };
+          }
+          if (
+            effectiveAccess &&
+            node.type === 'endpoint' &&
+            cascadeDescendantIds.has(node.id)
+          ) {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                access: cloneAccessControl(effectiveAccess),
+              },
             };
           }
           return node;
         });
 
+        let nextEdges = prev.edges;
+        if (partial.parentEndpointId !== undefined) {
+          if (nextParentEndpointId) {
+            let foundMatch = false;
+            nextEdges = nextEdges.flatMap((e) => {
+              if (e.kind !== 'endpoint_to_endpoint' || e.target !== id) return [e];
+              if (e.source === nextParentEndpointId) {
+                foundMatch = true;
+                return [e];
+              }
+              return [];
+            });
+            if (!foundMatch) {
+              nextEdges = [
+                ...nextEdges,
+                {
+                  id: makeId('edge'),
+                  source: nextParentEndpointId,
+                  target: id,
+                  kind: 'endpoint_to_endpoint',
+                  label: '',
+                },
+              ];
+            }
+          } else {
+            nextEdges = nextEdges.filter(
+              (e) => !(e.kind === 'endpoint_to_endpoint' && e.target === id),
+            );
+          }
+        }
+
         const updated: VcmProject = {
           ...prev,
           nodes: fitAllBoundedContextsToChildren(nextNodes),
+          edges: nextEdges,
         };
 
         return fitZoneToNodes(updated, 'server');
@@ -1458,6 +2249,65 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   .filter((n) => n.id !== id)
                   .map((n) => {
                       if (
+                        target.type === 'page' &&
+                        (n.type === 'page_context' || n.type === 'page') &&
+                        n.data.navigation?.items.some((item) => item.targetPageId === id)
+                      ) {
+                        const cleanedNav = {
+                          ...n.data.navigation,
+                          items: n.data.navigation.items.map((item) => {
+                            if (item.targetPageId !== id) return item;
+                            const cleaned = { ...item };
+                            delete cleaned.targetPageId;
+                            return cleaned;
+                          }),
+                        };
+                        if (n.type === 'page_context') {
+                          return {
+                            ...n,
+                            data: { ...n.data, navigation: cleanedNav },
+                          };
+                        }
+                        return {
+                          ...n,
+                          data: {
+                            ...n.data,
+                            navigation: cleanedNav,
+                            ...(n.data.parentPageId === id ? { parentPageId: null } : {}),
+                          },
+                        };
+                      }
+                      if (
+                        target.type === 'page' &&
+                        n.type === 'page' &&
+                        n.data.parentPageId === id
+                      ) {
+                        return {
+                          ...n,
+                          data: { ...n.data, parentPageId: null },
+                        };
+                      }
+                      if (
+                        target.type === 'endpoint' &&
+                        n.type === 'endpoint' &&
+                        n.data.parentEndpointId === id
+                      ) {
+                        return {
+                          ...n,
+                          data: { ...n.data, parentEndpointId: null },
+                        };
+                      }
+                      if (
+                        target.type === 'page_context' &&
+                        n.type === 'page' &&
+                        n.data.pageContextId === id
+                      ) {
+                        return {
+                          ...n,
+                          data: { ...n.data, pageContextId: null },
+                        };
+                      }
+                      if (
                         target.type === 'bounded_context' &&
                         n.type === 'endpoint' &&
                         n.data.boundedContextId === id
@@ -1512,14 +2362,39 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return { ok: false, reason: validation.reason };
       }
 
+      if (validation.kind === 'endpoint_to_endpoint') {
+        if (wouldCreateEndpointCycle(proj.nodes, targetId, sourceId)) {
+          return {
+            ok: false,
+            reason: 'Tidak bisa membuat hubungan melingkar (siklus) antar proses.',
+          };
+        }
+      }
+
       const id = makeId('edge');
       let newEdge: VcmEdge;
       if (validation.kind === 'page_to_page') {
         newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_page', label: '' };
+      } else if (validation.kind === 'page_to_page_context') {
+        newEdge = {
+          id,
+          source: sourceId,
+          target: targetId,
+          kind: 'page_to_page_context',
+          label: '',
+        };
       } else if (validation.kind === 'page_to_endpoint') {
         newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_endpoint', status: 'todo' };
       } else if (validation.kind === 'page_to_context') {
         newEdge = { id, source: sourceId, target: targetId, kind: 'page_to_context', status: 'todo' };
+      } else if (validation.kind === 'endpoint_to_endpoint') {
+        newEdge = {
+          id,
+          source: sourceId,
+          target: targetId,
+          kind: 'endpoint_to_endpoint',
+          label: '',
+        };
       } else {
         newEdge = {
           id,
@@ -1530,10 +2405,53 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         };
       }
 
-      commitProject((prev) => ({
-        ...prev,
-        edges: [...prev.edges, newEdge],
-      }));
+      commitProject((prev) => {
+        if (validation.kind === 'endpoint_to_endpoint') {
+          const sourceEp = prev.nodes.find(
+            (n): n is VcmNode<EndpointNodeData> => n.id === sourceId && n.type === 'endpoint',
+          );
+          const inheritedAccess = sourceEp ? cloneAccessControl(sourceEp.data.access) : null;
+          const cascadeIds = inheritedAccess
+            ? new Set([targetId, ...collectEndpointDescendantIds(prev.nodes, [targetId])])
+            : new Set<string>();
+          return {
+            ...prev,
+            nodes: prev.nodes.map((n) => {
+              if (n.type !== 'endpoint') return n;
+              if (n.id === targetId) {
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    parentEndpointId: sourceId,
+                    ...(inheritedAccess ? { access: cloneAccessControl(inheritedAccess) } : {}),
+                  },
+                };
+              }
+              if (inheritedAccess && cascadeIds.has(n.id)) {
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    access: cloneAccessControl(inheritedAccess),
+                  },
+                };
+              }
+              return n;
+            }),
+            edges: [
+              ...prev.edges.filter(
+                (e) => !(e.kind === 'endpoint_to_endpoint' && e.target === targetId),
+              ),
+              newEdge,
+            ],
+          };
+        }
+        return {
+          ...prev,
+          edges: [...prev.edges, newEdge],
+        };
+      });
       set({ selectedNodeId: null, selectedEdgeId: id });
       return { ok: true };
     },
@@ -1542,7 +2460,91 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       commitProject((prev) => ({
         ...prev,
         edges: prev.edges.map((e) =>
-          e.id === edgeId && e.kind === 'page_to_page' ? { ...e, label } : e,
+          e.id === edgeId &&
+          (e.kind === 'page_to_page' || e.kind === 'page_to_page_context')
+            ? { ...e, label }
+            : e,
+        ),
+      }));
+    },
+
+    setPageLinkChildRoute: (edgeId, isChildRoute) => {
+      const proj = get().project;
+      if (!proj) return;
+      const edge = proj.edges.find((e) => e.id === edgeId && e.kind === 'page_to_page');
+      if (!edge) return;
+      if (isChildRoute && wouldCreatePageCycle(proj.nodes, edge.target, edge.source)) {
+        get().showToast('Tidak bisa membuat sub-halaman melingkar (siklus).');
+        return;
+      }
+
+      commitProject((prev) => {
+        const sourcePage =
+          isChildRoute && !isStaticStack(prev.prd)
+            ? prev.nodes.find(
+                (n): n is VcmNode<PageNodeData> => n.id === edge.source && n.type === 'page',
+              )
+            : undefined;
+        const inheritedAccess = sourcePage ? cloneAccessControl(sourcePage.data.access) : null;
+        const cascadeIds = inheritedAccess
+          ? new Set([edge.target, ...collectPageDescendantIds(prev.nodes, [edge.target])])
+          : new Set<string>();
+
+        return {
+          ...prev,
+          nodes: prev.nodes.map((n) => {
+            if (n.type !== 'page') return n;
+            if (n.id === edge.target) {
+              if (isChildRoute) {
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    parentPageId: edge.source,
+                    ...(inheritedAccess ? { access: cloneAccessControl(inheritedAccess) } : {}),
+                  },
+                };
+              }
+              if (n.data.parentPageId === edge.source) {
+                return { ...n, data: { ...n.data, parentPageId: null } };
+              }
+              return n;
+            }
+            if (inheritedAccess && cascadeIds.has(n.id)) {
+              return {
+                ...n,
+                data: {
+                  ...n.data,
+                  access: cloneAccessControl(inheritedAccess),
+                },
+              };
+            }
+            return n;
+          }),
+          edges: prev.edges.map((e) => {
+            if (e.kind !== 'page_to_page') return e;
+            if (e.id === edgeId) {
+              if (isChildRoute) return { ...e, isChildRoute: true };
+              const cleaned = { ...e };
+              delete cleaned.isChildRoute;
+              return cleaned;
+            }
+            if (isChildRoute && e.target === edge.target && e.isChildRoute) {
+              const cleaned = { ...e };
+              delete cleaned.isChildRoute;
+              return cleaned;
+            }
+            return e;
+          }),
+        };
+      });
+    },
+
+    updateEndpointLink: (edgeId, label) => {
+      commitProject((prev) => ({
+        ...prev,
+        edges: prev.edges.map((e) =>
+          e.id === edgeId && e.kind === 'endpoint_to_endpoint' ? { ...e, label } : e,
         ),
       }));
     },
@@ -1648,6 +2650,32 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       commitProject((prev) => {
         const targetEdge = prev.edges.find((e) => e.id === edgeId);
         const nextEdges = prev.edges.filter((e) => e.id !== edgeId);
+        if (targetEdge?.kind === 'page_to_page' && targetEdge.isChildRoute) {
+          return {
+            ...prev,
+            nodes: prev.nodes.map((node) =>
+              node.id === targetEdge.target &&
+              node.type === 'page' &&
+              node.data.parentPageId === targetEdge.source
+                ? { ...node, data: { ...node.data, parentPageId: null } }
+                : node,
+            ),
+            edges: nextEdges,
+          };
+        }
+        if (targetEdge?.kind === 'endpoint_to_endpoint') {
+          return {
+            ...prev,
+            nodes: prev.nodes.map((node) =>
+              node.id === targetEdge.target &&
+              node.type === 'endpoint' &&
+              node.data.parentEndpointId === targetEdge.source
+                ? { ...node, data: { ...node.data, parentEndpointId: null } }
+                : node,
+            ),
+            edges: nextEdges,
+          };
+        }
         if (targetEdge?.kind === 'database_relation' && targetEdge.originColumnId) {
           const nextNodes = prev.nodes.map((node) => {
             if (node.id !== targetEdge.target || node.type !== 'database') return node;
@@ -1816,20 +2844,27 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         content: options?.content ?? '',
       };
 
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => {
-          if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
-          const next = [...current];
-          const insertIdx =
-            typeof options?.insertAt === 'number'
-              ? Math.max(0, Math.min(current.length, options.insertAt))
-              : current.length;
-          next.splice(insertIdx, 0, newSection);
-          return { ...n, data: { ...n.data, sections: next } };
-        }),
-      }));
+      commitProject((prev) =>
+        fitZoneToNodes(
+          {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren(
+              prev.nodes.map((n) => {
+                if (n.id !== pageId || n.type !== 'page') return n;
+                const current = getRawPageSections(n.data);
+                const next = [...current];
+                const insertIdx =
+                  typeof options?.insertAt === 'number'
+                    ? Math.max(0, Math.min(current.length, options.insertAt))
+                    : current.length;
+                next.splice(insertIdx, 0, newSection);
+                return { ...n, data: { ...n.data, contentMode: 'sections', sections: next } };
+              }),
+            ),
+          },
+          'browser',
+        ),
+      );
 
       if (options?.selectPage) {
         set({ selectedNodeId: pageId, selectedEdgeId: null });
@@ -1843,7 +2878,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -1862,7 +2897,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = [...getPageSections(n.data)];
+          const current = [...getRawPageSections(n.data)];
           if (
             fromIndex < 0 ||
             toIndex < 0 ||
@@ -1880,20 +2915,27 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     removePageSection: (pageId, sectionId) => {
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => {
-          if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              sections: current.filter((sec) => sec.id !== sectionId),
-            },
-          };
-        }),
-      }));
+      commitProject((prev) =>
+        fitZoneToNodes(
+          {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren(
+              prev.nodes.map((n) => {
+                if (n.id !== pageId || n.type !== 'page') return n;
+                const current = getRawPageSections(n.data);
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    sections: current.filter((sec) => sec.id !== sectionId),
+                  },
+                };
+              }),
+            ),
+          },
+          'browser',
+        ),
+      );
     },
 
     setPageSectionGrid: (pageId, sectionId, columns) => {
@@ -1901,7 +2943,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -1933,7 +2975,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -1956,7 +2998,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
       );
       if (!page) return null;
-      const section = getPageSections(page.data).find((s) => s.id === sectionId);
+      const section = getRawPageSections(page.data).find((s) => s.id === sectionId);
       if (!section) return null;
 
       const itemId = makeId('gitem');
@@ -1966,7 +3008,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -1995,7 +3037,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -2023,7 +3065,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {
@@ -2055,7 +3097,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         ...prev,
         nodes: prev.nodes.map((n) => {
           if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getPageSections(n.data);
+          const current = getRawPageSections(n.data);
           return {
             ...n,
             data: {

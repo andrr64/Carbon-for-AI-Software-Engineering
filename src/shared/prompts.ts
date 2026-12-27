@@ -1,16 +1,38 @@
+import {
+  areAccessControlsEqual,
+  sortEndpointsParentFirst,
+  sortPagesParentFirst,
+} from './accessCascade';
 import { formatDbMigrationContextLines } from './dbMigrations';
 import { normalizeUiDesignSystem, resolveDesignTokens } from './designSystem';
+import {
+  resolveBoundedContextPrefix,
+  resolveEndpointHierarchy,
+} from './endpointRoutes';
 import {
   DATABASE_ENGINE_LABELS,
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import {
+  formatPageContextAwarenessPromptBlock,
+  formatPageContextNavigationPromptBlock,
+  formatPageNavigationScopePromptBlock,
+  formatPageOwnNavigationPromptBlock,
+} from './pageNavigation';
+import {
+  buildPageContextMap,
+  resolvePageContextPrefix,
+  resolvePageHierarchy,
+  resolveStackRouteHint,
+} from './pageRoutes';
 import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { PROJECT_PATHS } from './projectStructure';
 import {
   formatAntiHallucinationRules,
   formatEndpointSecurityAuditLines,
   formatFinalReportFormatLines,
+  formatFrontendSecurityAuditLines,
   formatStackBlueprintLines,
   formatStackSliceHintLines,
   formatTargetAppLanguageRule,
@@ -21,13 +43,16 @@ import type {
   BoundedContextNodeData,
   DatabaseNodeData,
   EndpointNodeData,
+  PageContextNodeData,
   PageNodeData,
+  PageToPageContextEdge,
   PageToPageEdge,
   ProjectLanguage,
   VcmNode,
   VcmProject,
 } from './types';
 import {
+  createDefaultAccess,
   formatAccessSummary,
   formatEndpointParamsSummary,
   resolveVerticalSlice,
@@ -90,13 +115,36 @@ export function generateDesignPrompt(
       .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
       .map((p) => [p.id, p]),
   );
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const pageCtx = page.data.pageContextId
+    ? pageContextMap.get(page.data.pageContextId)
+    : undefined;
+  const pageUrl = pageRouteMap.get(page.id)?.fullUrl ?? '/';
   const outgoingPageLinks = project.edges
-    .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
-    .map((e) => ({
-      targetName: pageMap.get(e.target)?.data.name ?? '',
-      label: e.label?.trim() ?? '',
-    }))
-    .filter((item) => Boolean(item.targetName));
+    .filter(
+      (e): e is PageToPageEdge | PageToPageContextEdge =>
+        (e.kind === 'page_to_page' || e.kind === 'page_to_page_context') && e.source === page.id,
+    )
+    .map((e) => {
+      if (e.kind === 'page_to_page_context') {
+        const targetCtx = pageContextMap.get(e.target);
+        if (!targetCtx) return null;
+        return {
+          targetName: `Page Bounded Context "${targetCtx.data.name}"`,
+          targetUrl: `/${resolvePageContextPrefix(targetCtx.data)}`,
+          label: e.label?.trim() ?? '',
+        };
+      }
+      const targetPage = pageMap.get(e.target);
+      if (!targetPage) return null;
+      return {
+        targetName: targetPage.data.name,
+        targetUrl: pageRouteMap.get(targetPage.id)?.fullUrl ?? '/',
+        label: e.label?.trim() ?? '',
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const designRule = normalizeUiDesignSystem(project.prd.uiDesignSystem, project.prd.visualTheme);
   const tokens = resolveDesignTokens(designRule);
@@ -123,7 +171,7 @@ export function generateDesignPrompt(
   const lines: string[] = [
     `<TASK type="ui_design" format="${mode}">`,
     mode === 'png'
-      ? `Create a full-page vertical web UI mockup (tall portrait layout from header to footer) for page ${pageTagEn}.`
+      ? `Create a full-page vertical web UI mockup (tall portrait layout from top to bottom rendering ONLY the sections and navigation shell specified in <SPEC_DATA>) for page ${pageTagEn}.`
       : `Create an interactive single-file HTML + Tailwind CSS preview page for ${pageTagEn}, scrollable from top to bottom.`,
     'Render EVERY section completely without cropping text, buttons, cards, or footers.',
     '</TASK>',
@@ -145,6 +193,23 @@ export function generateDesignPrompt(
     '<SPEC_DATA>',
     `- Application Name: ${project.prd.projectName || 'Target App'}`,
     `- Application Summary: ${project.prd.description.trim() || '-'}`,
+    `- Page URL / Area: \`${pageUrl}\`${pageCtx ? ` (Bounded Context: "${pageCtx.data.name}")` : ''}`,
+    ...formatPageContextAwarenessPromptBlock({
+      page,
+      pageCtx,
+      nodes: project.nodes,
+      edges: project.edges,
+      pageRouteMap,
+      isStatic: staticMode,
+      roles,
+    }),
+    ...formatPageNavigationScopePromptBlock(
+      page,
+      pageCtx,
+      project.nodes,
+      pageRouteMap,
+      outgoingPageLinks.length,
+    ),
     ...(pageDescEn || sectionsEn.length === 0
       ? [`- Page Flow & Interaction Description: ${pageDescEn || '(Design a clean, intuitive layout suited for this page)'}`]
       : []),
@@ -170,7 +235,7 @@ export function generateDesignPrompt(
     lines.push('- Navigation Links to Other Pages:');
     for (const link of outgoingPageLinks) {
       lines.push(
-        `  - Navigate to "${link.targetName}"${link.label ? ` (trigger: ${link.label})` : ''}`,
+        `  - Navigate to "${link.targetName}"${link.label ? ` (trigger: ${link.label})` : ''} -> \`${link.targetUrl}\``,
       );
     }
   }
@@ -185,6 +250,12 @@ export function generateDesignPrompt(
     mode === 'html'
       ? '4. Include clean responsive layout for both mobile (390px) and desktop (1280px) with working client-side tabs/menus/modals.'
       : '4. Output a crisp, uncropped high-resolution vertical mockup showing every section cleanly.',
+    '5. STRICT LAYOUT & NAVIGATION SCOPE: Render ONLY the sections, shared navigation shell (if any), and outgoing links listed in <SPEC_DATA>. Do NOT invent a top navbar, sidebar, or links to unrelated pages.',
+    ...(mode === 'html'
+      ? [
+          '6. FRONTEND SECURITY: Never use `innerHTML`, `eval`, inline event handlers, or `javascript:`/`data:` URLs; use `textContent`/safe DOM APIs, `rel="noopener noreferrer"` on external links, and strict client-side form validation.',
+        ]
+      : []),
     '</QUALITY_CHECKLIST>',
   );
 
@@ -197,6 +268,16 @@ export function generateBootstrapPrompt(project: VcmProject): string {
   const stackProfile = resolveTechStackProfile(project.prd);
   const useDocker = Boolean(project.prd.useDocker);
   const projectName = project.prd.projectName || 'New Application';
+  const pageContexts = project.nodes.filter(
+    (n): n is VcmNode<PageContextNodeData> => n.type === 'page_context',
+  );
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const pageContextListText = pageContexts
+    .map((ctx) => `/${resolvePageContextPrefix(ctx.data)}`)
+    .join(', ');
+  const pageContextNavLines = pageContexts.flatMap((ctx) =>
+    formatPageContextNavigationPromptBlock(ctx, project.nodes, pageRouteMap, '  '),
+  );
 
   const migrationLines: string[] = migration
     ? [
@@ -239,10 +320,22 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       `1. Read \`${PROJECT_PATHS.gemini}\` and \`${PROJECT_PATHS.agents}\` first.`,
       `2. Read \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, and \`${PROJECT_PATHS.architecture}\`.`,
       '3. Create the exact static directory layout: `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, and `assets/`.',
-      `4. Write ALL CSS custom properties (50-950 primary color scale, Light/Dark surface tokens, typography, radii, and optional icon library setup) into \`styles/tokens.css\` strictly from \`${PROJECT_PATHS.designSystem}\`.`,
-      '5. Confirm zero backend server, zero database, zero `.env`, and zero auth/Role code exist (100% Static HTML + CSS + JS).',
-      '6. Verify `index.html` loads cleanly with 0 console errors.',
+      ...(pageContexts.length > 0
+        ? [
+            `4. Create subfolders matching each Page Bounded Context prefix from \`${PROJECT_PATHS.architecture}\`: ${pageContextListText}. Mount any shared navigation shell EXCLUSIVELY inside its own subfolder pages (FORBIDDEN: NO global shared navbar on standalone root HTML pages).`,
+            ...pageContextNavLines,
+            `5. Write ALL CSS custom properties (50-950 primary color scale, Light/Dark surface tokens, typography, radii, and optional icon library setup) into \`styles/tokens.css\` strictly from \`${PROJECT_PATHS.designSystem}\`.`,
+            '6. Confirm zero backend server, zero database, zero `.env`, and zero auth/Role code exist (100% Static HTML + CSS + JS).',
+            '7. Verify `index.html` loads cleanly with 0 console errors.',
+          ]
+        : [
+            `4. Write ALL CSS custom properties (50-950 primary color scale, Light/Dark surface tokens, typography, radii, and optional icon library setup) into \`styles/tokens.css\` strictly from \`${PROJECT_PATHS.designSystem}\`. Do NOT invent a global shared navbar on standalone pages unless specified in \`${PROJECT_PATHS.architecture}\`.`,
+            '5. Confirm zero backend server, zero database, zero `.env`, and zero auth/Role code exist (100% Static HTML + CSS + JS).',
+            '6. Verify `index.html` loads cleanly with 0 console errors.',
+          ]),
       '</EXACT_EXECUTION_STEPS>',
+      '',
+      ...formatFrontendSecurityAuditLines({ isStatic: true }),
       '',
       ...antiHallucinationLines,
       '',
@@ -287,7 +380,13 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     `1. Read \`${PROJECT_PATHS.gemini}\` and \`${PROJECT_PATHS.agents}\` completely.`,
     `2. Read \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
     '3. Inspect the current directory tree and `package.json` (if present). Do NOT invent dependencies or overwrite unrelated files.',
-    `4. Create the exact folder layout from <TECH_STACK_CONTRACT> and organize domain folders by the Bounded Contexts in \`${PROJECT_PATHS.architecture}\` (create a shared/standalone module if unbounded endpoints exist).`,
+    `4. Create the exact folder layout from <TECH_STACK_CONTRACT> and organize domain folders by the Bounded Contexts in \`${PROJECT_PATHS.architecture}\` (create a shared/standalone module if unbounded endpoints exist). Keep the root layout (\`src/app/layout.tsx\` or \`client/src/App.tsx\`) BARE (fonts, CSS tokens, and providers ONLY - FORBIDDEN: NO global navbar, NO global sidebar, NO links to inner pages).`,
+    ...(pageContexts.length > 0
+      ? [
+          `4b. Create Page Bounded Context route directories and scoped layout shells matching \`${PROJECT_PATHS.architecture}\`: ${pageContextListText}. Mount each Page Bounded Context's shared navigation shell EXCLUSIVELY inside its own scoped layout (e.g., \`src/app/<prefix>/layout.tsx\` or nested \`<Route path="/<prefix>">\`) - NEVER in the root layout or on standalone/other-context pages.`,
+          ...pageContextNavLines,
+        ]
+      : []),
     `5. Initialize UI theme tokens (50-950 color scale CSS variables, Light/Dark surface tokens, typography, radii, and optional icon library) strictly from \`${PROJECT_PATHS.designSystem}\`.`,
     `6. Wire the ${dbEngineLabel} database connection via Prisma ORM using the variable names in \`.env.example\`. NEVER read, print, or overwrite the real \`.env\` file; keep \`.env\` in \`.gitignore\`.`,
     `7. Write the initial \`${schemaFile}\` matching \`${PROJECT_PATHS.schema}\` 100%, including all relationships and standard \`id\`, \`createdAt\`/\`created_at\`, and \`updatedAt\`/\`updated_at\` fields on every model.`,
@@ -301,6 +400,10 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     '<ENV_EXAMPLE_STRUCTURE note="Variable names and placeholder structure ONLY - NO real secrets">',
     ...envExampleLines,
     '</ENV_EXAMPLE_STRUCTURE>',
+    '',
+    ...formatEndpointSecurityAuditLines(),
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: false }),
     '',
     ...antiHallucinationLines,
     '',
@@ -330,6 +433,20 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   const dbMigrationLines = formatDbMigrationContextLines(project);
 
   const pageAccess = formatAccessSummary(page.data.access, roles, 'en');
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const pageCtx = page.data.pageContextId
+    ? pageContextMap.get(page.data.pageContextId)
+    : undefined;
+  const pageUrl = pageRouteMap.get(page.id)?.fullUrl ?? '/';
+  const pageCtxPrefix = pageCtx ? resolvePageContextPrefix(pageCtx.data) : undefined;
+  const routeHint = resolveStackRouteHint(pageUrl, stackProfile.id, pageCtxPrefix);
+  const outgoingLinksCount = project.edges.filter(
+    (e) =>
+      e.source === page.id &&
+      (e.kind === 'page_to_page' || e.kind === 'page_to_page_context'),
+  ).length;
   const sortedImages = [...page.data.images].sort((a, b) => a.order - b.order);
   const allDbNames = project.nodes
     .filter((n): n is VcmNode<DatabaseNodeData> => n.type === 'database')
@@ -346,6 +463,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     const endpointAccess = formatAccessSummary(endpoint.data.access, roles, 'en');
     const crudText = endpoint.data.crud.length > 0 ? endpoint.data.crud.join(', ') : '-';
     const paramsText = formatEndpointParamsSummary(endpoint.data.params, 'en');
+    const epRoute = endpointRouteMap.get(endpoint.id);
+    const epApiPath = epRoute?.fullPath ?? '/api';
     const domainLabel = boundedContext
       ? `Bounded Context "${boundedContext.data.name}"`
       : 'Standalone (outside Bounded Context)';
@@ -363,13 +482,34 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       ...stackHintLines,
       '',
       '<SPEC_DATA>',
-      `- Frontend Page: "${page.data.name}" (Access: ${pageAccess})`,
+      `- Frontend Page: "${page.data.name}" (Route: \`${pageUrl}\`${pageCtx ? `, Page Context: "${pageCtx.data.name}"` : ''}, Access: ${pageAccess})`,
+      `  - Target Route File Hint: \`${routeHint.filePath}\`${routeHint.layoutPath ? ` (shared layout: \`${routeHint.layoutPath}\`)` : ''}`,
+      ...formatPageContextAwarenessPromptBlock({
+        page,
+        pageCtx,
+        nodes: project.nodes,
+        edges: project.edges,
+        pageRouteMap,
+        layoutPath: routeHint.layoutPath,
+        isStatic: false,
+        roles,
+        indent: '  ',
+      }),
+      ...formatPageNavigationScopePromptBlock(
+        page,
+        pageCtx,
+        project.nodes,
+        pageRouteMap,
+        outgoingLinksCount,
+        '  ',
+      ),
       ...(pageDescEn || pageSectionsEn.length === 0
         ? [`  - UI Flow: ${pageDescEn || '-'}`]
         : []),
       ...formatPageSectionsPromptBlock(page.data, 'en', '  '),
       `  - Design References (ordered top-to-bottom): ${designRef}`,
       `- Backend Endpoint: "${endpoint.data.name}" in ${domainLabel}`,
+      `  - API Path: \`${epApiPath}\`${epRoute?.parentEndpointName ? ` (child of "${epRoute.parentEndpointName}")` : ''}`,
       `  - CRUD Operations: ${crudText} (choose the idiomatic HTTP method & route path for this framework)`,
       ...(paramsText ? [`  - Parameters (Path / Query): ${paramsText}`] : []),
       `  - Endpoint Access: ${endpointAccess}`,
@@ -397,6 +537,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
       ...endpointSecurityLines,
       '',
+      ...formatFrontendSecurityAuditLines({ isStatic: false }),
+      '',
       ...antiHallucinationLines,
       '',
       ...formatFinalReportFormatLines(),
@@ -413,7 +555,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
             const epAccess = formatAccessSummary(ep.data.access, roles, 'en');
             const crud = ep.data.crud.length > 0 ? ep.data.crud.join(', ') : '-';
             const epParams = formatEndpointParamsSummary(ep.data.params, 'en');
-            return `    - "${ep.data.name}" (CRUD: ${crud} | Access: ${epAccess}${epParams ? ` | Params: ${epParams}` : ''})${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
+            const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
+            return `    - "${ep.data.name}" (\`${epPath}\` | CRUD: ${crud} | Access: ${epAccess}${epParams ? ` | Params: ${epParams}` : ''})${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
           }),
           '  - Add any extra endpoints required by this page workflow inside the same Bounded Context.',
         ]
@@ -434,7 +577,27 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     ...stackHintLines,
     '',
     '<SPEC_DATA>',
-    `- Frontend Page: "${page.data.name}" (Access: ${pageAccess})`,
+    `- Frontend Page: "${page.data.name}" (Route: \`${pageUrl}\`${pageCtx ? `, Page Context: "${pageCtx.data.name}"` : ''}, Access: ${pageAccess})`,
+    `  - Target Route File Hint: \`${routeHint.filePath}\`${routeHint.layoutPath ? ` (shared layout: \`${routeHint.layoutPath}\`)` : ''}`,
+    ...formatPageContextAwarenessPromptBlock({
+      page,
+      pageCtx,
+      nodes: project.nodes,
+      edges: project.edges,
+      pageRouteMap,
+      layoutPath: routeHint.layoutPath,
+      isStatic: false,
+      roles,
+      indent: '  ',
+    }),
+    ...formatPageNavigationScopePromptBlock(
+      page,
+      pageCtx,
+      project.nodes,
+      pageRouteMap,
+      outgoingLinksCount,
+      '  ',
+    ),
     ...(pageDescEn || pageSectionsEn.length === 0 ? [`  - UI Flow: ${pageDescEn || '-'}`] : []),
     ...formatPageSectionsPromptBlock(page.data, 'en', '  '),
     `  - Design References (ordered top-to-bottom): ${designRef}`,
@@ -461,6 +624,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     '',
     ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
     ...endpointSecurityLines,
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: false }),
     '',
     ...antiHallucinationLines,
     '',
@@ -490,20 +655,62 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
       .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
       .map((p) => [p.id, p]),
   );
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const pageCtx = page.data.pageContextId
+    ? pageContextMap.get(page.data.pageContextId)
+    : undefined;
+  const pageCtxPrefix = pageCtx ? resolvePageContextPrefix(pageCtx.data) : undefined;
+  const pageRoute = pageRouteMap.get(page.id);
+  const pageUrl = pageRoute?.fullUrl ?? '/';
+  const routeHint = resolveStackRouteHint(pageUrl, staticProfile.id, pageCtxPrefix);
   const outgoingLinks = project.edges
-    .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
-    .map((e) => ({
-      targetName: pageMap.get(e.target)?.data.name ?? '',
-      label: e.label?.trim() ?? '',
-    }))
-    .filter((item) => Boolean(item.targetName));
+    .filter(
+      (e): e is PageToPageEdge | PageToPageContextEdge =>
+        (e.kind === 'page_to_page' || e.kind === 'page_to_page_context') && e.source === page.id,
+    )
+    .map((e) => {
+      if (e.kind === 'page_to_page_context') {
+        const targetCtx = pageContextMap.get(e.target);
+        if (!targetCtx) return null;
+        const prefix = resolvePageContextPrefix(targetCtx.data);
+        const childPages = project.nodes.filter(
+          (n): n is VcmNode<PageNodeData> =>
+            n.type === 'page' && n.data.pageContextId === targetCtx.id,
+        );
+        const childHint =
+          childPages.length > 0
+            ? ` (child routes: ${childPages.map((p) => `\`${pageRouteMap.get(p.id)?.fullUrl ?? '/'}\``).join(', ')})`
+            : '';
+        return {
+          targetName: `Page Bounded Context "${targetCtx.data.name}"`,
+          targetUrl: `/${prefix}`,
+          label: e.label?.trim() ?? '',
+          extra: childHint,
+          isContext: true,
+        };
+      }
+      const targetPage = pageMap.get(e.target);
+      if (!targetPage) return null;
+      return {
+        targetName: targetPage.data.name,
+        targetUrl: pageRouteMap.get(targetPage.id)?.fullUrl ?? '/',
+        label: e.label?.trim() ?? '',
+        extra: '',
+        isContext: false,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const pageSectionsEn = getPageSections(page.data);
   const pageDescEn = page.data.description.trim();
 
   return [
     `<TASK type="build_static_page" page="${page.data.name}">`,
-    `Build the static page "${page.data.name}" using semantic HTML5 + modular CSS + Vanilla JS.`,
+    `Build the static page "${page.data.name}" using semantic HTML5 + modular CSS + Vanilla JS (route \`${pageUrl}\`${pageCtx ? `, INSIDE Page Bounded Context "${pageCtx.data.name}" (\`/${pageCtxPrefix}\`)` : ''}${pageRoute?.parentPageName ? `, child sub-page of "${pageRoute.parentPageName}"` : ''}).`,
+    ...(pageCtx || pageRoute?.parentPageName
+      ? ['Integrate into the existing area subfolder and parent/sibling page hierarchy; DO NOT build this as an isolated standalone page.']
+      : []),
     'NO backend server, NO database, NO `.env`, and NO auth/Role system.',
     '</TASK>',
     '',
@@ -513,6 +720,30 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     '',
     '<SPEC_DATA>',
     `- Page (Browser): "${page.data.name}"`,
+    `- Route URL: \`${pageUrl}\``,
+    `- Target Route File Hint: \`${routeHint.filePath}\``,
+    ...(pageCtx
+      ? [
+          `- Page Bounded Context: "${pageCtx.data.name}" (prefix \`/${pageCtxPrefix}\`)${pageCtx.data.description.trim() ? ` - ${pageCtx.data.description.trim()}` : ''}`,
+        ]
+      : []),
+    ...formatPageContextAwarenessPromptBlock({
+      page,
+      pageCtx,
+      nodes: project.nodes,
+      edges: project.edges,
+      pageRouteMap,
+      isStatic: true,
+      indent: '  ',
+    }),
+    ...formatPageNavigationScopePromptBlock(
+      page,
+      pageCtx,
+      project.nodes,
+      pageRouteMap,
+      outgoingLinks.length,
+      '  ',
+    ),
     ...(pageDescEn || pageSectionsEn.length === 0
       ? [`  - UI Flow & Interactions: ${pageDescEn || '-'}`]
       : []),
@@ -521,8 +752,10 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     ...(outgoingLinks.length > 0
       ? [
           '- Navigation Links to Other Pages:',
-          ...outgoingLinks.map(
-            (link) => `  - Link to "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+          ...outgoingLinks.map((link) =>
+            link.isContext
+              ? `  - Link to ${link.targetName}${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\`${link.extra}`
+              : `  - Link to "${link.targetName}"${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\``,
           ),
         ]
       : []),
@@ -530,11 +763,15 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     '',
     '<EXACT_EXECUTION_STEPS>',
     `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, and \`${PROJECT_PATHS.architecture}\`.`,
-    '2. Inspect existing `index.html`, `styles/tokens.css`, `styles/main.css`, and `scripts/main.js` before editing.',
-    `3. Build EVERY section and grid item in <SPEC_DATA> in exact top-to-bottom order using tokens from \`${PROJECT_PATHS.designSystem}\`.`,
-    '4. Wire client-side interactions (menus, tabs, modals, form feedback, navigation links) in modular Vanilla JS.',
+    pageCtx || pageRoute?.parentPageName
+      ? `2. Inspect existing \`index.html\`, \`styles/tokens.css\`, \`styles/main.css\`, \`scripts/main.js\`, and existing parent/sibling pages${pageCtxPrefix ? ` under \`/${pageCtxPrefix}/\`` : ''} before editing (preserve sibling/parent pages intact).`
+      : '2. Inspect existing `index.html`, `styles/tokens.css`, `styles/main.css`, and `scripts/main.js` before editing.',
+    `3. Create/update \`${routeHint.filePath}\` for route \`${pageUrl}\` and build EVERY section and grid item in <SPEC_DATA> in exact top-to-bottom order using tokens from \`${PROJECT_PATHS.designSystem}\`.`,
+    '4. Wire client-side interactions (menus, tabs, modals, form feedback, navigation links) in modular Vanilla JS. Verify layout isolation: render `Page-Own Navigation` (if defined) ONLY inside this page, render a shared navigation shell ONLY when configured for this page\'s own Page Bounded Context, and do NOT add a global navbar, sidebar, or unlinked pages.',
     '5. Verify responsive layout on mobile (390px) and desktop (1280px) with 0 console errors.',
     '</EXACT_EXECUTION_STEPS>',
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: true }),
     '',
     ...staticAntiHallucinationLines,
     '',
@@ -544,17 +781,15 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
 
 export function generatePageNavigationPrompt(project: VcmProject, edgeId: string): string {
   const edge = project.edges.find(
-    (e): e is PageToPageEdge => e.id === edgeId && e.kind === 'page_to_page',
+    (e): e is PageToPageEdge | PageToPageContextEdge =>
+      e.id === edgeId && (e.kind === 'page_to_page' || e.kind === 'page_to_page_context'),
   );
   if (!edge) return '';
 
   const sourcePage = project.nodes.find(
     (n): n is VcmNode<PageNodeData> => n.id === edge.source && n.type === 'page',
   );
-  const targetPage = project.nodes.find(
-    (n): n is VcmNode<PageNodeData> => n.id === edge.target && n.type === 'page',
-  );
-  if (!sourcePage || !targetPage) return '';
+  if (!sourcePage) return '';
 
   const appLang = project.prd.language;
   const staticMode = isStaticStack(project.prd);
@@ -577,12 +812,94 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     : `\`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\``;
   const sourceSectionsEn = getPageSections(sourcePage.data);
   const sourceDescEn = sourcePage.data.description.trim();
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const sourceUrl = pageRouteMap.get(sourcePage.id)?.fullUrl ?? '/';
+
+  if (edge.kind === 'page_to_page_context') {
+    const targetContext = pageContextMap.get(edge.target);
+    if (!targetContext) return '';
+    const prefix = resolvePageContextPrefix(targetContext.data);
+    const childPages = project.nodes.filter(
+      (n): n is VcmNode<PageNodeData> =>
+        n.type === 'page' && n.data.pageContextId === targetContext.id,
+    );
+    const defaultAccessLine =
+      !staticMode && targetContext.data.defaultAccess
+        ? `  - Default Access: ${formatAccessSummary(targetContext.data.defaultAccess, project.prd.roles, 'en')}`
+        : null;
+    const childLines =
+      childPages.length > 0
+        ? [
+            '  - Child Pages inside this Area:',
+            ...childPages.map((pg) => {
+              const pgUrl = pageRouteMap.get(pg.id)?.fullUrl ?? '/';
+              return `    - "${pg.data.name}" -> \`${pgUrl}\``;
+            }),
+          ]
+        : [
+            `  - Child Pages inside this Area: None yet (route entry point to \`/${prefix}\`).`,
+          ];
+
+    return [
+      `<TASK type="page_navigation" kind="page_to_page_context" from="${sourcePage.data.name}" to="${targetContext.data.name}">`,
+      `Build and wire navigation from "${sourcePage.data.name}" into Page Bounded Context "${targetContext.data.name}" (${stackDesc}; \`${sourceUrl}\` -> \`/${prefix}\`).`,
+      `Routing Rule: ${stackProfile.routingConvention.en}`,
+      '</TASK>',
+      '',
+      buildUntrustedDataBoundaryNote(appLang),
+      '',
+      formatTargetAppLanguageRule(appLang),
+      '',
+      '<SPEC_DATA>',
+      `- Source Page: "${sourcePage.data.name}"`,
+      `  - Source Route: \`${sourceUrl}\``,
+      ...(sourceDescEn || sourceSectionsEn.length === 0
+        ? [`  - UI Flow & Interactions: ${sourceDescEn || '-'}`]
+        : []),
+      ...formatPageSectionsPromptBlock(sourcePage.data, 'en', '  '),
+      `  - Design References: ${formatImages(sourcePage)}`,
+      `- Navigation Trigger / Action: "${triggerLabel}"`,
+      `- Target Page Bounded Context: "${targetContext.data.name}"`,
+      `  - Target Route Prefix: \`/${prefix}\``,
+      ...(targetContext.data.description.trim()
+        ? [`  - Area Description: ${targetContext.data.description.trim()}`]
+        : []),
+      ...(defaultAccessLine ? [defaultAccessLine] : []),
+      ...formatPageContextNavigationPromptBlock(targetContext, project.nodes, pageRouteMap, '  '),
+      ...childLines,
+      '</SPEC_DATA>',
+      '',
+      '<EXACT_EXECUTION_STEPS>',
+      `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, and ${contextFiles}.`,
+      `2. Inspect existing route/page files for "${sourcePage.data.name}" and the \`/${prefix}\` area before editing.`,
+      `3. Wire the "${triggerLabel}" control on "${sourcePage.data.name}" (\`${sourceUrl}\`) to navigate cleanly to the "${targetContext.data.name}" area (\`/${prefix}\` or its primary entry page).`,
+      ...(defaultAccessLine
+        ? ['4. Enforce area access control/guards before rendering protected pages inside this area.']
+        : ['4. Ensure navigation works seamlessly across desktop and mobile with zero broken links.']),
+      `5. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until all pass.`,
+      '</EXACT_EXECUTION_STEPS>',
+      '',
+      ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
+      '',
+      ...navAntiHallucinationLines,
+      '',
+      ...formatFinalReportFormatLines(),
+    ].join('\n');
+  }
+
+  const targetPage = project.nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === edge.target && n.type === 'page',
+  );
+  if (!targetPage) return '';
+
   const targetSectionsEn = getPageSections(targetPage.data);
   const targetDescEn = targetPage.data.description.trim();
+  const targetUrl = pageRouteMap.get(targetPage.id)?.fullUrl ?? '/';
 
   return [
     `<TASK type="page_navigation" from="${sourcePage.data.name}" to="${targetPage.data.name}">`,
-    `Build and wire navigation from "${sourcePage.data.name}" to "${targetPage.data.name}" (${stackDesc}).`,
+    `Build and wire navigation from "${sourcePage.data.name}" to "${targetPage.data.name}" (${stackDesc}; \`${sourceUrl}\` -> \`${targetUrl}\`).`,
     `Routing Rule: ${stackProfile.routingConvention.en}`,
     '</TASK>',
     '',
@@ -592,6 +909,7 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     '',
     '<SPEC_DATA>',
     `- Source Page: "${sourcePage.data.name}"`,
+    `  - Source Route: \`${sourceUrl}\``,
     ...(sourceDescEn || sourceSectionsEn.length === 0
       ? [`  - UI Flow & Interactions: ${sourceDescEn || '-'}`]
       : []),
@@ -599,6 +917,12 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     `  - Design References: ${formatImages(sourcePage)}`,
     `- Navigation Trigger / Action: "${triggerLabel}"`,
     `- Target Page: "${targetPage.data.name}"`,
+    `  - Target Route: \`${targetUrl}\``,
+    ...(edge.isChildRoute
+      ? [
+          `  - Hierarchy: Target page is a nested child route directly under "${sourcePage.data.name}" (\`${sourceUrl}\` -> \`${targetUrl}\`).`,
+        ]
+      : []),
     ...(targetDescEn || targetSectionsEn.length === 0
       ? [`  - UI Flow & Interactions: ${targetDescEn || '-'}`]
       : []),
@@ -610,9 +934,11 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, and ${contextFiles}.`,
     '2. Inspect existing route/page files before editing.',
     `3. Ensure both pages follow \`${PROJECT_PATHS.designSystem}\` strictly and adapt cleanly across mobile and desktop.`,
-    `4. Wire the "${triggerLabel}" control on "${sourcePage.data.name}" to navigate cleanly to "${targetPage.data.name}" with zero broken links or console errors.`,
+    `4. Wire the "${triggerLabel}" control on "${sourcePage.data.name}" (\`${sourceUrl}\`) to navigate cleanly to "${targetPage.data.name}" (\`${targetUrl}\`) with zero broken links or console errors.`,
     `5. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until all pass.`,
     '</EXACT_EXECUTION_STEPS>',
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
     '',
     ...navAntiHallucinationLines,
     '',
@@ -676,19 +1002,62 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
       .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
       .map((p) => [p.id, p]),
   );
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const pageCtx = page.data.pageContextId
+    ? pageContextMap.get(page.data.pageContextId)
+    : undefined;
+  const pageCtxPrefix = pageCtx ? resolvePageContextPrefix(pageCtx.data) : undefined;
+  const pageRoute = pageRouteMap.get(page.id);
+  const pageUrl = pageRoute?.fullUrl ?? '/';
+  const routeHint = resolveStackRouteHint(pageUrl, stackProfile.id, pageCtxPrefix);
   const outgoingLinks = project.edges
-    .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
-    .map((e) => ({
-      targetName: pageMap.get(e.target)?.data.name ?? '',
-      label: e.label?.trim() ?? '',
-    }))
-    .filter((item) => Boolean(item.targetName));
+    .filter(
+      (e): e is PageToPageEdge | PageToPageContextEdge =>
+        (e.kind === 'page_to_page' || e.kind === 'page_to_page_context') && e.source === page.id,
+    )
+    .map((e) => {
+      if (e.kind === 'page_to_page_context') {
+        const targetCtx = pageContextMap.get(e.target);
+        if (!targetCtx) return null;
+        const prefix = resolvePageContextPrefix(targetCtx.data);
+        const childPages = project.nodes.filter(
+          (n): n is VcmNode<PageNodeData> =>
+            n.type === 'page' && n.data.pageContextId === targetCtx.id,
+        );
+        const childHint =
+          childPages.length > 0
+            ? ` (child routes: ${childPages.map((p) => `\`${pageRouteMap.get(p.id)?.fullUrl ?? '/'}\``).join(', ')})`
+            : '';
+        return {
+          targetName: `Page Bounded Context "${targetCtx.data.name}"`,
+          targetUrl: `/${prefix}`,
+          label: e.label?.trim() ?? '',
+          extra: childHint,
+          isContext: true,
+        };
+      }
+      const targetPage = pageMap.get(e.target);
+      if (!targetPage) return null;
+      return {
+        targetName: targetPage.data.name,
+        targetUrl: pageRouteMap.get(targetPage.id)?.fullUrl ?? '/',
+        label: e.label?.trim() ?? '',
+        extra: '',
+        isContext: false,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const hasBackendConnections = connectedEndpoints.length > 0 || connectedContexts.length > 0;
 
   return [
     `<TASK type="build_page" page="${page.data.name}" stack="${stackProfile.shortName}">`,
-    `Build the "${page.data.name}" page using "${stackProfile.shortName}".`,
+    `Build the "${page.data.name}" page using "${stackProfile.shortName}" (route \`${pageUrl}\`${pageCtx ? `, INSIDE Page Bounded Context "${pageCtx.data.name}" (\`/${pageCtxPrefix}\`)` : ''}${pageRoute?.parentPageName ? `, child sub-page of "${pageRoute.parentPageName}"` : ''}).`,
+    ...(pageCtx || pageRoute?.parentPageName
+      ? ['Integrate into the existing area layout and parent/sibling route hierarchy; DO NOT build this as an isolated standalone page.']
+      : []),
     hasBackendConnections
       ? 'Implement the full page UI AND connect all listed server capabilities with real database backing and security checks.'
       : 'Implement the complete page UI, layout sections, access guard, and navigation links.',
@@ -702,6 +1071,32 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     '',
     '<SPEC_DATA>',
     `- Page (Browser): "${page.data.name}" (Access: ${pageAccess})`,
+    `- Route URL: \`${pageUrl}\``,
+    `- Target Route File Hint: \`${routeHint.filePath}\`${routeHint.layoutPath ? ` (shared layout: \`${routeHint.layoutPath}\`)` : ''}`,
+    ...(pageCtx
+      ? [
+          `- Page Bounded Context: "${pageCtx.data.name}" (prefix \`/${pageCtxPrefix}\`)${pageCtx.data.description.trim() ? ` - ${pageCtx.data.description.trim()}` : ''}`,
+        ]
+      : []),
+    ...formatPageContextAwarenessPromptBlock({
+      page,
+      pageCtx,
+      nodes: project.nodes,
+      edges: project.edges,
+      pageRouteMap,
+      layoutPath: routeHint.layoutPath,
+      isStatic: false,
+      roles: project.prd.roles,
+      indent: '  ',
+    }),
+    ...formatPageNavigationScopePromptBlock(
+      page,
+      pageCtx,
+      project.nodes,
+      pageRouteMap,
+      outgoingLinks.length,
+      '  ',
+    ),
     ...(pageDesc || pageSections.length === 0 ? [`  - UI Flow: ${pageDesc || '-'}`] : []),
     ...formatPageSectionsPromptBlock(page.data, 'en', '  '),
     `  - Design References (ordered top-to-bottom): ${designRef}`,
@@ -711,7 +1106,8 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
           ...connectedEndpoints.map((ep) => {
             const crudText = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
             const epParams = formatEndpointParamsSummary(ep.data.params, 'en');
-            return `  - Endpoint "${ep.data.name}"${crudText}${epParams ? ` [Params: ${epParams}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
+            const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
+            return `  - Endpoint "${ep.data.name}" (\`${epPath}\`)${crudText}${epParams ? ` [Params: ${epParams}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
           }),
           ...connectedContexts.map(
             (ctx) =>
@@ -722,8 +1118,10 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     ...(outgoingLinks.length > 0
       ? [
           '- Navigation Links to Other Pages:',
-          ...outgoingLinks.map(
-            (link) => `  - Navigate to "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+          ...outgoingLinks.map((link) =>
+            link.isContext
+              ? `  - Navigate to ${link.targetName}${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\`${link.extra}`
+              : `  - Navigate to "${link.targetName}"${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\``,
           ),
         ]
       : []),
@@ -731,8 +1129,21 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     '',
     '<EXACT_EXECUTION_STEPS>',
     `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
-    '2. Inspect existing routes, shared UI components, and auth guards before editing.',
-    `3. Build EVERY section and grid item in <SPEC_DATA> in exact top-to-bottom order using tokens from \`${PROJECT_PATHS.designSystem}\`.`,
+    pageCtx || pageRoute?.parentPageName
+      ? `2. Inspect existing routes, \`${routeHint.layoutPath ?? `/${pageCtxPrefix ?? ''}`}\` scoped layout, parent/sibling pages, shared UI components, and auth guards before editing (preserve existing sibling/parent pages).`
+      : '2. Inspect existing routes, shared UI components, and auth guards before editing.',
+    pageCtx && routeHint.layoutPath
+      ? `3. Ensure the scoped layout (\`${routeHint.layoutPath}\`) exists and wraps this page without duplicating the Shared Navigation Shell inside \`${routeHint.filePath}\`. Mount the page at exact route \`${pageUrl}\` (\`${routeHint.filePath}\`) and build EVERY section and grid item in <SPEC_DATA> in exact top-to-bottom order using tokens from \`${PROJECT_PATHS.designSystem}\`.`
+      : `3. Mount the page at exact route \`${pageUrl}\` (\`${routeHint.filePath}\`${routeHint.layoutPath ? `, using shared layout \`${routeHint.layoutPath}\`` : ''}) and build EVERY section and grid item in <SPEC_DATA> in exact top-to-bottom order using tokens from \`${PROJECT_PATHS.designSystem}\`.`,
+    `3b. Verify layout & navigation isolation: keep the root layout bare (no global navbar/sidebar). ${
+      pageCtx?.data.navigation && pageCtx.data.navigation.type !== 'none'
+        ? `Mount "${pageCtx.data.name}"'s shared shell ONLY inside \`${routeHint.layoutPath ?? `/${pageCtxPrefix} layout`}\` with ONLY its defined menu items.`
+        : 'Confirm ZERO global navbar, sidebar, or unrelated Page Bounded Context menus render on this page.'
+    }${
+      page.data.navigation && page.data.navigation.type !== 'none'
+        ? ` Render "${page.data.name}"'s Page-Own Navigation ONLY inside this page component with ONLY its defined menu items.`
+        : ''
+    }`,
     `4. Enforce page access control (${pageAccess}) in both UI and route/middleware guard.`,
     hasBackendConnections
       ? '5. Wire all connected endpoints/contexts with loading, empty, error, and success states (NO mock responses where Prisma queries apply).'
@@ -743,6 +1154,368 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     ...(hasBackendConnections
       ? [...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []), ...endpointSecurityLines, '']
       : []),
+    ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...antiHallucinationLines,
+    '',
+    ...formatFinalReportFormatLines(),
+  ].join('\n');
+}
+
+export function generateBuildPageContextPrompt(
+  project: VcmProject,
+  pageContextId: string,
+): string {
+  const pageCtx = project.nodes.find(
+    (n): n is VcmNode<PageContextNodeData> =>
+      n.id === pageContextId && n.type === 'page_context',
+  );
+  if (!pageCtx) return '';
+
+  const appLang = project.prd.language;
+  const staticMode = isStaticStack(project.prd);
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const prefix = resolvePageContextPrefix(pageCtx.data);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageMap = new Map(
+    project.nodes
+      .filter((n): n is VcmNode<PageNodeData> => n.type === 'page')
+      .map((p) => [p.id, p]),
+  );
+  const defaultAccess = pageCtx.data.defaultAccess ?? createDefaultAccess();
+  const defaultAccessText = formatAccessSummary(defaultAccess, project.prd.roles, 'en');
+
+  const childPages = sortPagesParentFirst(
+    project.nodes.filter(
+      (n): n is VcmNode<PageNodeData> =>
+        n.type === 'page' && n.data.pageContextId === pageCtx.id,
+    ),
+  );
+  const areaLayoutHint = resolveStackRouteHint(`/${prefix}`, stackProfile.id, prefix).layoutPath;
+
+  const hasAnyBackendLink =
+    !staticMode &&
+    childPages.some((pg) =>
+      project.edges.some(
+        (e) =>
+          (e.kind === 'page_to_endpoint' || e.kind === 'page_to_context') &&
+          e.source === pg.id,
+      ),
+    );
+
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
+  const stackLines = staticMode
+    ? formatStackBlueprintLines(stackProfile, {
+        dbEngine: 'postgresql',
+        dbEngineLabel: '',
+        useDocker: false,
+      })
+    : formatStackSliceHintLines(stackProfile, {
+        dbEngine: dbCfg.engine,
+        dbEngineLabel,
+      });
+  const antiHallucinationLines = formatAntiHallucinationRules({
+    isStatic: staticMode,
+    verifyCommands: stackProfile.verifyCommands,
+  });
+  const dbMigrationLines = hasAnyBackendLink ? formatDbMigrationContextLines(project) : [];
+  const securityLines = hasAnyBackendLink ? formatEndpointSecurityAuditLines() : [];
+
+  const hasSharedShell = Boolean(
+    pageCtx.data.navigation && pageCtx.data.navigation.type !== 'none',
+  );
+  const shellLines = hasSharedShell
+    ? formatPageContextNavigationPromptBlock(pageCtx, project.nodes, pageRouteMap, '  ')
+    : [
+        `  - Shared Navigation Shell for "${pageCtx.data.name}" (\`/${prefix}\`): **NONE**`,
+        '    - STRICT NO-NAVBAR RULE: Do NOT render a shared sidebar, top navbar, or bottom navbar in this area layout unless explicitly specified on an individual page below.',
+      ];
+
+  const childPageLines: string[] = [];
+  if (childPages.length === 0) {
+    childPageLines.push(
+      `  - None yet. Build the scoped layout shell, navigation shell (if any), and route guard for \`/${prefix}\` so future child pages mount cleanly.`,
+    );
+  } else {
+    childPages.forEach((pg, idx) => {
+      const pgRoute = pageRouteMap.get(pg.id);
+      const pgUrl = pgRoute?.fullUrl ?? `/${prefix}`;
+      const pgHint = resolveStackRouteHint(pgUrl, stackProfile.id, prefix);
+      const pgAccess = formatAccessSummary(pg.data.access, project.prd.roles, 'en');
+      const isCustomAccess =
+        !staticMode && !areAccessControlsEqual(pg.data.access, defaultAccess);
+      const sortedImgs = [...pg.data.images].sort((a, b) => a.order - b.order);
+      const designRef =
+        sortedImgs.length > 0
+          ? sortedImgs.map((img) => `docs/designs/${img.filename}`).join(', ')
+          : `No screenshots yet (follow ${PROJECT_PATHS.designSystem})`;
+      const pgSections = getPageSections(pg.data);
+      const pgDesc = pg.data.description.trim();
+
+      const outgoing = project.edges
+        .filter(
+          (e): e is PageToPageEdge | PageToPageContextEdge =>
+            (e.kind === 'page_to_page' || e.kind === 'page_to_page_context') &&
+            e.source === pg.id,
+        )
+        .map((e) => {
+          if (e.kind === 'page_to_page_context') {
+            const targetCtx = pageContextMap.get(e.target);
+            if (!targetCtx) return null;
+            return `Page Bounded Context "${targetCtx.data.name}" -> \`/${resolvePageContextPrefix(targetCtx.data)}\`${e.label?.trim() ? ` (${e.label.trim()})` : ''}`;
+          }
+          const targetPage = pageMap.get(e.target);
+          if (!targetPage) return null;
+          return `"${targetPage.data.name}" -> \`${pageRouteMap.get(targetPage.id)?.fullUrl ?? '/'}\`${e.label?.trim() ? ` (${e.label.trim()})` : ''}`;
+        })
+        .filter((item): item is string => Boolean(item));
+
+      const connectedEps = staticMode
+        ? []
+        : project.edges
+            .filter((e) => e.kind === 'page_to_endpoint' && e.source === pg.id)
+            .map((e) =>
+              project.nodes.find(
+                (n): n is VcmNode<EndpointNodeData> =>
+                  n.id === e.target && n.type === 'endpoint',
+              ),
+            )
+            .filter((ep): ep is VcmNode<EndpointNodeData> => Boolean(ep));
+      const connectedCtxs = staticMode
+        ? []
+        : project.edges
+            .filter((e) => e.kind === 'page_to_context' && e.source === pg.id)
+            .map((e) =>
+              project.nodes.find(
+                (n): n is VcmNode<BoundedContextNodeData> =>
+                  n.id === e.target && n.type === 'bounded_context',
+              ),
+            )
+            .filter((ctx): ctx is VcmNode<BoundedContextNodeData> => Boolean(ctx));
+
+      childPageLines.push(
+        `  ${idx + 1}. **Page "${pg.data.name}"** (Route: \`${pgUrl}\` | File: \`${pgHint.filePath}\`)`,
+      );
+      if (pgRoute?.parentPageName) {
+        childPageLines.push(
+          `     - Parent Page: "${pgRoute.parentPageName}" (nested route under \`${pgRoute.parentPrefixPath}\`)`,
+        );
+      }
+      if (!staticMode) {
+        childPageLines.push(
+          `     - Access: ${pgAccess}${isCustomAccess ? ' [CUSTOM OVERRIDE - differs from area default]' : ''}`,
+        );
+      }
+      if (pg.data.navigation && pg.data.navigation.type !== 'none') {
+        childPageLines.push(
+          ...formatPageOwnNavigationPromptBlock(pg, project.nodes, pageRouteMap, '     '),
+        );
+      }
+      if (pgDesc || pgSections.length === 0) {
+        childPageLines.push(`     - UI Flow: ${pgDesc || '-'}`);
+      }
+      childPageLines.push(...formatPageSectionsPromptBlock(pg.data, 'en', '     '));
+      childPageLines.push(`     - Design References: ${designRef}`);
+      if (outgoing.length > 0) {
+        childPageLines.push(`     - Outgoing Links: ${outgoing.join('; ')}`);
+      }
+      if (connectedEps.length > 0 || connectedCtxs.length > 0) {
+        childPageLines.push('     - Connected Server Capabilities:');
+        for (const ep of connectedEps) {
+          const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
+          const crud = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
+          const params = formatEndpointParamsSummary(ep.data.params, 'en');
+          childPageLines.push(
+            `       - Endpoint "${ep.data.name}" (\`${epPath}\`)${crud}${params ? ` [Params: ${params}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`,
+          );
+        }
+        for (const ctx of connectedCtxs) {
+          childPageLines.push(
+            `       - Bounded Context "${ctx.data.name}"${ctx.data.description.trim() ? `: ${ctx.data.description.trim()}` : ''}`,
+          );
+        }
+      }
+    });
+  }
+
+  return [
+    `<TASK type="build_page_context" context="${pageCtx.data.name}" stack="${stackProfile.shortName}">`,
+    `Build the complete Page Bounded Context "${pageCtx.data.name}" (\`/${prefix}\`) and ALL ${childPages.length} child pages inside it (ordered parent -> child).`,
+    staticMode
+      ? `Mount every static page strictly under \`/${prefix}/\` with NO backend server, NO database, NO \`.env\`, and NO auth/Role code.`
+      : `Implement the scoped area layout, route guard, shared navigation shell (if configured), and ALL child pages end-to-end.`,
+    '</TASK>',
+    '',
+    buildUntrustedDataBoundaryNote(appLang),
+    '',
+    formatTargetAppLanguageRule(appLang),
+    '',
+    ...stackLines,
+    '',
+    '<SPEC_DATA>',
+    `- Page Bounded Context: "${pageCtx.data.name}" (Prefix: \`/${prefix}\`)`,
+    ...(pageCtx.data.description.trim()
+      ? [`  - Area Responsibility: ${pageCtx.data.description.trim()}`]
+      : []),
+    ...(areaLayoutHint
+      ? [`  - Scoped Area Layout Hint: \`${areaLayoutHint}\``]
+      : []),
+    ...(!staticMode ? [`  - Default Access Control: ${defaultAccessText}`] : []),
+    '  - STRICT ROOT ISOLATION: Keep the root layout BARE (fonts, CSS tokens, providers ONLY). NEVER place this area\'s navigation shell or links in the root layout or on pages outside `/' +
+      prefix +
+      '`.',
+    ...shellLines,
+    `- Child Pages (${childPages.length}, ordered parent -> child):`,
+    ...childPageLines,
+    '</SPEC_DATA>',
+    '',
+    '<EXACT_EXECUTION_STEPS>',
+    staticMode
+      ? `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, and \`${PROJECT_PATHS.architecture}\`.`
+      : `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
+    `2. Inspect existing files under \`/${prefix}\` and shared UI components before editing.`,
+    hasSharedShell
+      ? `3. Build the scoped layout${areaLayoutHint ? ` (\`${areaLayoutHint}\`)` : ''} containing ONLY "${pageCtx.data.name}"'s defined Shared Navigation Shell and its exact whitelisted menu items. Keep the root layout BARE.`
+      : `3. Keep both the root layout and \`/${prefix}\` shared layout BARE (no invented navbar/sidebar).`,
+    ...(!staticMode
+      ? [
+          `4. Enforce default area access (${defaultAccessText}) in the area guard AND apply any [CUSTOM OVERRIDE] page-level access rules strictly on both UI and server/middleware.`,
+          `5. Build ALL ${childPages.length} child pages in exact parent -> child order following \`${PROJECT_PATHS.designSystem}\`. Render any Page-Own Navigation strictly inside that individual page only.`,
+          hasAnyBackendLink
+            ? '6. Wire all connected server capabilities with loading, empty, error, and success states (Zod validation + auth/Role checks + real Prisma queries, NO mock data).'
+            : '6. Wire all page interactions, modals, actions, and explicit navigation links with zero console errors.',
+          `7. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
+        ]
+      : [
+          `4. Build ALL ${childPages.length} static pages in exact parent -> child order under \`/${prefix}/\` following \`${PROJECT_PATHS.designSystem}\`. Render any Page-Own Navigation strictly inside that individual HTML page only.`,
+          '5. Wire client-side interactions and verify responsive layout (390px mobile & 1280px desktop) with 0 console errors.',
+        ]),
+    '</EXACT_EXECUTION_STEPS>',
+    ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+    ...(securityLines.length > 0 ? ['', ...securityLines] : []),
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
+    '',
+    ...antiHallucinationLines,
+    '',
+    ...formatFinalReportFormatLines(),
+  ].join('\n');
+}
+
+export function generateBuildServerContextPrompt(
+  project: VcmProject,
+  boundedContextId: string,
+): string {
+  const ctx = project.nodes.find(
+    (n): n is VcmNode<BoundedContextNodeData> =>
+      n.id === boundedContextId && n.type === 'bounded_context',
+  );
+  if (!ctx) return '';
+
+  const appLang = project.prd.language;
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const ctxPrefix = resolveBoundedContextPrefix(ctx.data);
+  const defaultAccess = ctx.data.defaultAccess ?? createDefaultAccess();
+  const defaultAccessText = formatAccessSummary(defaultAccess, project.prd.roles, 'en');
+
+  const childEndpoints = sortEndpointsParentFirst(
+    project.nodes.filter(
+      (n): n is VcmNode<EndpointNodeData> =>
+        n.type === 'endpoint' && n.data.boundedContextId === ctx.id,
+    ),
+  );
+  const allDbNames = project.nodes
+    .filter((n): n is VcmNode<DatabaseNodeData> => n.type === 'database')
+    .map((d) => d.data.name);
+
+  const stackHintLines = formatStackSliceHintLines(stackProfile, {
+    dbEngine: dbCfg.engine,
+    dbEngineLabel,
+  });
+  const dbMigrationLines = formatDbMigrationContextLines(project);
+  const securityLines = formatEndpointSecurityAuditLines();
+  const antiHallucinationLines = formatAntiHallucinationRules({
+    isStatic: false,
+    verifyCommands: stackProfile.verifyCommands,
+  });
+
+  const endpointLines: string[] = [];
+  if (childEndpoints.length === 0) {
+    endpointLines.push(
+      `  - No explicit child endpoints defined yet. Scaffold the domain module structure (router/route handlers, Zod validators, service/repository, auth/Role middleware) under \`/api/${ctxPrefix}\` ready for endpoints.`,
+    );
+  } else {
+    childEndpoints.forEach((ep, idx) => {
+      const epRoute = endpointRouteMap.get(ep.id);
+      const epPath = epRoute?.fullPath ?? `/api/${ctxPrefix}`;
+      const epAccess = formatAccessSummary(ep.data.access, project.prd.roles, 'en');
+      const isCustomAccess = !areAccessControlsEqual(ep.data.access, defaultAccess);
+      const crudText = ep.data.crud.length > 0 ? ep.data.crud.join(', ') : '-';
+      const paramsText = formatEndpointParamsSummary(ep.data.params, 'en');
+      endpointLines.push(`  ${idx + 1}. **Endpoint "${ep.data.name}"** (\`${epPath}\`)`);
+      if (epRoute?.parentEndpointName) {
+        endpointLines.push(
+          `     - Parent Endpoint: "${epRoute.parentEndpointName}" (nested under \`${epRoute.parentPrefixPath}\`)`,
+        );
+      }
+      endpointLines.push(
+        `     - CRUD Operations: ${crudText} (choose idiomatic HTTP method for this framework)`,
+      );
+      if (paramsText) {
+        endpointLines.push(`     - Parameters (Path / Query): ${paramsText}`);
+      }
+      endpointLines.push(
+        `     - Access: ${epAccess}${isCustomAccess ? ' [CUSTOM OVERRIDE - differs from context default]' : ''}`,
+      );
+      endpointLines.push(`     - Business Logic: ${ep.data.description.trim() || '-'}`);
+      endpointLines.push(
+        `     - Validation / Preconditions: ${ep.data.validationRules.trim() || '-'}`,
+      );
+      endpointLines.push(`     - Expected Result: ${ep.data.expectedResult.trim() || '-'}`);
+    });
+  }
+
+  return [
+    `<TASK type="build_server_context" context="${ctx.data.name}" stack="${stackProfile.shortName}">`,
+    `Build the complete Server Bounded Context "${ctx.data.name}" (\`/api/${ctxPrefix}\`) and ALL ${childEndpoints.length} child endpoints inside it (ordered parent -> child).`,
+    'Scope strictly to the Server/API/Prisma/Security/Test layer for this domain module.',
+    '</TASK>',
+    '',
+    buildUntrustedDataBoundaryNote(appLang),
+    '',
+    formatTargetAppLanguageRule(appLang),
+    '',
+    ...stackHintLines,
+    '',
+    '<SPEC_DATA>',
+    `- Server Bounded Context: "${ctx.data.name}" (API Prefix: \`/api/${ctxPrefix}\`)`,
+    `- Domain Responsibility: ${ctx.data.description.trim() || '-'}`,
+    `- Default Access Control: ${defaultAccessText}`,
+    `- Database (${dbEngineLabel}, auto-mapped from ${PROJECT_PATHS.schema}; use .env.example names only, NEVER read .env): Determine which tables and relations in \`${PROJECT_PATHS.schema}\` this domain uses${
+      allDbNames.length > 0 ? ` (available tables: ${allDbNames.join(', ')})` : ''
+    }.`,
+    `- Child Endpoints (${childEndpoints.length}, ordered parent -> child):`,
+    ...endpointLines,
+    '</SPEC_DATA>',
+    '',
+    '<EXACT_EXECUTION_STEPS>',
+    `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
+    '2. Inspect existing domain modules, routes, Prisma models, and auth/Role middleware before editing.',
+    `3. Scaffold or update the "${ctx.data.name}" domain module following <ACTIVE_STACK> directory conventions (Zod validators, service/repository, route handlers, auth/Role middleware).`,
+    `4. Implement ALL ${childEndpoints.length} child endpoints in exact parent -> child order with real Prisma queries (NO mock data), honoring default access (${defaultAccessText}) and any [CUSTOM OVERRIDE] access rules.`,
+    '5. Write automated tests covering happy paths, invalid input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership checks where `:id` is used.',
+    `6. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
+    '</EXACT_EXECUTION_STEPS>',
+    ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+    '',
+    ...securityLines,
+    '',
     ...antiHallucinationLines,
     '',
     ...formatFinalReportFormatLines(),

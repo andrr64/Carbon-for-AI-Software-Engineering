@@ -1,5 +1,17 @@
 import { formatDbMigrationContextLines } from './dbMigrations';
+import { resolveEndpointHierarchy } from './endpointRoutes';
 import { DATABASE_ENGINE_LABELS, buildEnvLines, normalizeDatabaseConfig } from './envConfig';
+import {
+  formatPageContextAwarenessPromptBlock,
+  formatPageContextNavigationPromptBlock,
+  formatPageNavigationScopePromptBlock,
+} from './pageNavigation';
+import {
+  buildPageContextMap,
+  resolvePageContextPrefix,
+  resolvePageHierarchy,
+  resolveStackRouteHint,
+} from './pageRoutes';
 import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { PROJECT_PATHS } from './projectStructure';
 import { buildUntrustedDataBoundaryNote } from './prompts';
@@ -7,6 +19,7 @@ import {
   formatAntiHallucinationRules,
   formatEndpointSecurityAuditLines,
   formatFinalReportFormatLines,
+  formatFrontendSecurityAuditLines,
   formatStackBlueprintLines,
   formatTargetAppLanguageRule,
   isStaticStack,
@@ -15,7 +28,9 @@ import {
 import type {
   BoundedContextNodeData,
   EndpointNodeData,
+  PageContextNodeData,
   PageNodeData,
+  PageToPageContextEdge,
   PageToPageEdge,
   VcmNode,
   VcmProject,
@@ -60,6 +75,13 @@ export function generateStackMigrationSteps(
   const pages = sortPagesByReadingOrder(
     project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page'),
   );
+  const pageContexts = project.nodes.filter(
+    (n): n is VcmNode<PageContextNodeData> => n.type === 'page_context',
+  );
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageContextListText = pageContexts
+    .map((ctx) => `/${resolvePageContextPrefix(ctx.data)}`)
+    .join(', ');
   const endpoints = project.nodes.filter(
     (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
   );
@@ -119,6 +141,11 @@ export function generateStackMigrationSteps(
     ].join('\n'),
   });
 
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const pageContextNavLines = pageContexts.flatMap((ctx) =>
+    formatPageContextNavigationPromptBlock(ctx, project.nodes, pageRouteMap, '  '),
+  );
   // Step 2: Scaffold target stack foundation
   const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
   const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
@@ -138,6 +165,7 @@ export function generateStackMigrationSteps(
     useDocker,
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
+  const frontendSecurityLines = formatFrontendSecurityAuditLines({ isStatic: targetIsStatic });
   const dbMigrationLines = formatDbMigrationContextLines(project);
 
   steps.push({
@@ -166,10 +194,18 @@ export function generateStackMigrationSteps(
           `1. Read \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, and \`${PROJECT_PATHS.architecture}\`.`,
           `2. Read \`${BACKUP_DIR}/INVENTORY.md\` to see all reusable assets from the old stack.`,
           '3. Create the exact static directory layout: `index.html`, `styles/tokens.css`, `styles/main.css`, `scripts/main.js`, and `assets/`.',
+          ...(pageContexts.length > 0
+            ? [
+                `3b. Create subfolders for Page Bounded Contexts: ${pageContextListText}. Mount any shared navigation shell EXCLUSIVELY inside its own subfolder pages (FORBIDDEN: NO global shared navbar on standalone root HTML pages).`,
+                ...pageContextNavLines,
+              ]
+            : ['3b. Do NOT invent a global shared navbar on standalone pages unless specified in `docs/specs/ARCHITECTURE.md`.']),
           `4. Copy reusable images/fonts/icons from \`${BACKUP_DIR}/\` into \`assets/\`.`,
           `5. Initialize global CSS tokens strictly from \`${PROJECT_PATHS.designSystem}\` (NO backend, NO database, NO \`.env\`, NO auth/Role code).`,
           '6. Confirm the base shell loads cleanly with 0 console errors.',
           '</EXACT_EXECUTION_STEPS>',
+          '',
+          ...frontendSecurityLines,
           '',
           ...antiHallucinationLines,
           '',
@@ -191,7 +227,13 @@ export function generateStackMigrationSteps(
           '<EXACT_EXECUTION_STEPS>',
           `1. Read \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
           `2. Read \`${BACKUP_DIR}/INVENTORY.md\` to identify reusable static assets.`,
-          `3. Initialize "${targetProfile.shortName}" with the EXACT directory layout in <TECH_STACK_CONTRACT> and Bounded Context modules from \`${PROJECT_PATHS.architecture}\`.`,
+          `3. Initialize "${targetProfile.shortName}" with the EXACT directory layout in <TECH_STACK_CONTRACT> and Bounded Context modules from \`${PROJECT_PATHS.architecture}\`. Keep the root layout (\`src/app/layout.tsx\` or \`client/src/App.tsx\`) BARE (fonts, CSS tokens, and providers ONLY - FORBIDDEN: NO global navbar, NO global sidebar, NO links to inner pages).`,
+          ...(pageContexts.length > 0
+            ? [
+                `3b. Create Page Bounded Context route directories and scoped layout shells matching \`${PROJECT_PATHS.architecture}\`: ${pageContextListText}. Mount each Page Bounded Context's shared navigation shell EXCLUSIVELY inside its own scoped layout (e.g., \`src/app/<prefix>/layout.tsx\` or nested \`<Route path="/<prefix>">\`) - NEVER in the root layout or on standalone/other-context pages.`,
+                ...pageContextNavLines,
+              ]
+            : []),
           `4. Copy reusable images/fonts/icons from \`${BACKUP_DIR}/\` into the new stack's public/assets folder.`,
           `5. Initialize global CSS theme tokens (50-950 color scale, Light/Dark surfaces, radii, typography) strictly from \`${PROJECT_PATHS.designSystem}\`.`,
           `6. Wire the ${dbEngineLabel} database connection via Prisma ORM using variable names from \`.env.example\` (NEVER read, print, or overwrite real \`.env\`).`,
@@ -205,6 +247,10 @@ export function generateStackMigrationSteps(
           '<ENV_EXAMPLE_STRUCTURE note="Variable names and placeholders ONLY - NO real secrets">',
           ...envExampleLines,
           '</ENV_EXAMPLE_STRUCTURE>',
+          '',
+          ...endpointSecurityLines,
+          '',
+          ...frontendSecurityLines,
           '',
           ...antiHallucinationLines,
           '',
@@ -227,12 +273,46 @@ export function generateStackMigrationSteps(
           .map((e) => contextById.get(e.target))
           .filter((ctx): ctx is VcmNode<BoundedContextNodeData> => Boolean(ctx));
     const outgoingLinks = project.edges
-      .filter((e): e is PageToPageEdge => e.kind === 'page_to_page' && e.source === page.id)
-      .map((e) => ({
-        targetName: pageById.get(e.target)?.data.name ?? '',
-        label: e.label?.trim() ?? '',
-      }))
-      .filter((item) => Boolean(item.targetName));
+      .filter(
+        (e): e is PageToPageEdge | PageToPageContextEdge =>
+          (e.kind === 'page_to_page' || e.kind === 'page_to_page_context') && e.source === page.id,
+      )
+      .map((e) => {
+        if (e.kind === 'page_to_page_context') {
+          const targetCtx = pageContextMap.get(e.target);
+          if (!targetCtx) return null;
+          const prefix = resolvePageContextPrefix(targetCtx.data);
+          const childPages = pages.filter((p) => p.data.pageContextId === targetCtx.id);
+          const extra =
+            childPages.length > 0
+              ? ` (child routes: ${childPages.map((p) => `\`${pageRouteMap.get(p.id)?.fullUrl ?? '/'}\``).join(', ')})`
+              : '';
+          return {
+            targetName: `Page Bounded Context "${targetCtx.data.name}"`,
+            targetUrl: `/${prefix}`,
+            label: e.label?.trim() ?? '',
+            extra,
+            isContext: true,
+          };
+        }
+        const targetPage = pageById.get(e.target);
+        if (!targetPage) return null;
+        return {
+          targetName: targetPage.data.name,
+          targetUrl: pageRouteMap.get(targetPage.id)?.fullUrl ?? '/',
+          label: e.label?.trim() ?? '',
+          extra: '',
+          isContext: false,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    const pageCtx = page.data.pageContextId
+      ? pageContextMap.get(page.data.pageContextId)
+      : undefined;
+    const pageCtxPrefix = pageCtx ? resolvePageContextPrefix(pageCtx.data) : undefined;
+    const pageUrl = pageRouteMap.get(page.id)?.fullUrl ?? '/';
+    const routeHint = resolveStackRouteHint(pageUrl, targetProfile.id, pageCtxPrefix);
 
     const hasBackendConnections = connectedEndpoints.length > 0 || connectedContexts.length > 0;
     const sortedImages = [...page.data.images].sort((a, b) => a.order - b.order);
@@ -269,7 +349,8 @@ export function generateStackMigrationSteps(
           ...connectedEndpoints.map((ep) => {
             const crud = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
             const epParams = formatEndpointParamsSummary(ep.data.params, 'en');
-            return `  - Endpoint "${ep.data.name}"${crud}${epParams ? ` [Params: ${epParams}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
+            const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
+            return `  - Endpoint "${ep.data.name}" (\`${epPath}\`)${crud}${epParams ? ` [Params: ${epParams}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
           }),
           ...connectedContexts.map(
             (ctx) =>
@@ -320,14 +401,39 @@ export function generateStackMigrationSteps(
         '</PRESERVATION_RULES>',
         '',
         '<SPEC_DATA>',
+        `- Target Route URL: \`${pageUrl}\` (\`${routeHint.filePath}\`${routeHint.layoutPath ? `, shared layout: \`${routeHint.layoutPath}\`` : ''})`,
+        ...(pageCtx
+          ? [`- Page Bounded Context: "${pageCtx.data.name}" (\`/${pageCtxPrefix}\`)`]
+          : []),
+        ...formatPageContextAwarenessPromptBlock({
+          page,
+          pageCtx,
+          nodes: project.nodes,
+          edges: project.edges,
+          pageRouteMap,
+          layoutPath: routeHint.layoutPath,
+          isStatic: targetIsStatic,
+          roles: project.prd.roles,
+          indent: '  ',
+        }),
+        ...formatPageNavigationScopePromptBlock(
+          page,
+          pageCtx,
+          project.nodes,
+          pageRouteMap,
+          outgoingLinks.length,
+          '  ',
+        ),
         ...(pageDesc || pageSections.length === 0 ? [`- UI Summary: ${pageDesc || '-'}`] : []),
         ...formatPageSectionsPromptBlock(page.data, 'en'),
         ...dataRules,
         ...(outgoingLinks.length > 0
           ? [
               '- Navigation Links to Preserve:',
-              ...outgoingLinks.map(
-                (link) => `  - Navigate to "${link.targetName}"${link.label ? ` (${link.label})` : ''}`,
+              ...outgoingLinks.map((link) =>
+                link.isContext
+                  ? `  - Navigate to ${link.targetName}${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\`${link.extra}`
+                  : `  - Navigate to "${link.targetName}"${link.label ? ` (${link.label})` : ''} -> \`${link.targetUrl}\``,
               ),
             ]
           : []),
@@ -347,6 +453,8 @@ export function generateStackMigrationSteps(
         ...(hasBackendConnections
           ? [...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []), ...endpointSecurityLines, '']
           : []),
+        ...frontendSecurityLines,
+        '',
         ...antiHallucinationLines,
         '',
         ...formatFinalReportFormatLines(),

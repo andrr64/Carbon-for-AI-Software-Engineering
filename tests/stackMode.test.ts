@@ -3,8 +3,13 @@ import { generateAllProjectFiles } from '../src/shared/generators';
 import { generateStackMigrationSteps } from '../src/shared/migrationPrompts';
 import {
   generateBootstrapPrompt,
+  generateBuildPageContextPrompt,
   generateBuildPagePrompt,
+  generateBuildServerContextPrompt,
+  generateDesignPrompt,
   generateFeatureSlicePrompt,
+  generatePageNavigationPrompt,
+  generateStaticPagePrompt,
 } from '../src/shared/prompts';
 import {
   NEXTJS_PRISMA_PRESET,
@@ -229,22 +234,97 @@ describe('locked TypeScript + Prisma stack profiles', () => {
       expect(text).toContain('`?cari` (query, string, optional, example: kopi)');
     }
 
-    // Mandatory OWASP Top 10:2025 & Basic Security audit in all endpoint prompts + AGENTS.md
+    // Mandatory OWASP Top 10:2025, Cybersecurity, Anti-Injection, Strict Validation & Anti-Traversal audit
     const agentsId = generateAllProjectFiles(proj)['AGENTS.md'];
     for (const text of [agentsId, slice, page, mig[2].prompt]) {
       expect(text).toContain('OWASP Top 10:2025');
-      expect(text).toContain('Basic Security');
-      expect(text).toContain('A01 Access Control & Anti-IDOR');
-      expect(text).toContain('A05 Input Validation & Anti-Injection');
+      expect(text).toContain('Cybersecurity');
+      expect(text).toContain('A01 Access Control, Anti-IDOR & A07 Auth Hardening');
+      expect(text).toContain('Zod `.strict()`');
+      expect(text).toContain('Anti-Injection');
+      expect(text).toContain('Anti-Path-Traversal');
+      expect(text).toContain('Anti-Traversal & Anti-Open-Redirect');
     }
+    expect(slice).toContain('Server Cybersecurity');
+
+    // Frontend security audit across AGENTS.md, bootstrap, standalone page, static page, navigation, design HTML, context, and migration prompts
+    const fullBoot = generateBootstrapPrompt(proj);
+    const staticProj = makeProject({ language: 'id', techStackPreset: STATIC_STACK_PRESET });
+    const staticAgents = generateAllProjectFiles(staticProj)['AGENTS.md'];
+    const staticBoot = generateBootstrapPrompt(staticProj);
+    const staticPage = generateStaticPagePrompt(staticProj, 'p1');
+    const htmlDesign = generateDesignPrompt(staticProj, 'p1', 'html');
+    const migStatic = generateStackMigrationSteps(staticProj, NEXTJS_PRISMA_PRESET);
+
+    proj.nodes.push(
+      {
+        id: 'pc_test',
+        type: 'page_context',
+        position: { x: 20, y: 20 },
+        data: { kind: 'page_context', name: 'Area', description: '', color: '#0369a1' },
+      },
+      {
+        id: 'bc_test',
+        type: 'bounded_context',
+        position: { x: 520, y: 20 },
+        data: { kind: 'bounded_context', name: 'Domain', description: '', color: '#4f46e5' },
+      },
+    );
+    proj.nodes.push({
+      id: 'p2',
+      type: 'page',
+      position: { x: 40, y: 260 },
+      data: {
+        kind: 'page',
+        name: 'Info',
+        slugCode: '202',
+        description: '',
+        access: { visibility: 'public', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    });
+    proj.edges.push({ id: 'nav_sec', source: 'p1', target: 'p2', kind: 'page_to_page', label: 'Info' });
+    const navPrompt = generatePageNavigationPrompt(proj, 'nav_sec');
+    const pageCtxPrompt = generateBuildPageContextPrompt(proj, 'pc_test');
+    const serverCtxPrompt = generateBuildServerContextPrompt(proj, 'bc_test');
+    const standaloneBuild = generateBuildPagePrompt(proj, 'p2');
+
+    for (const text of [
+      fullBoot,
+      staticAgents,
+      staticBoot,
+      staticPage,
+      standaloneBuild,
+      navPrompt,
+      pageCtxPrompt,
+      mig[1].prompt,
+      migStatic[1].prompt,
+      migStatic[2].prompt,
+    ]) {
+      expect(text).toContain('OWASP Top 10:2025');
+      expect(text).toContain('Cybersecurity');
+      expect(text).toContain('Anti-Injection & Anti-XSS');
+      expect(text).toContain('dangerouslySetInnerHTML');
+      expect(text).toContain('Strict Frontend Validation');
+      expect(text).toContain('Anti-Traversal & Anti-Open-Redirect');
+    }
+    expect(fullBoot).toContain('Frontend Cybersecurity');
+    expect(staticBoot).toContain('Frontend Cybersecurity');
+    expect(htmlDesign).toContain('FRONTEND SECURITY');
+    expect(serverCtxPrompt).toContain('Anti-Path-Traversal');
+    expect(serverCtxPrompt).toContain('Zod `.strict()`');
+    expect(staticAgents).not.toContain('Mandatory Server Security Audit');
+    expect(staticBoot).not.toContain('<MANDATORY_SECURITY_AUDIT');
+    expect(slice).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
 
     const projEn = makeProject({ language: 'en' });
     const agentsEn = generateAllProjectFiles(projEn)['AGENTS.md'];
     const sliceEn = generateFeatureSlicePrompt(projEn, 's1');
     for (const text of [agentsEn, sliceEn]) {
       expect(text).toContain('OWASP Top 10:2025');
-      expect(text).toContain('A01 Access Control & Anti-IDOR');
-      expect(text).toContain('Basic Security Hygiene');
+      expect(text).toContain('A01 Access Control, Anti-IDOR & A07 Auth Hardening');
+      expect(text).toContain('Cybersecurity Headers, Secrets & Supply Chain');
+      expect(text).toContain('Anti-Path-Traversal');
     }
   });
 });

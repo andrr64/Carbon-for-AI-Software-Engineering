@@ -11,7 +11,7 @@ interface AccessControlEditorProps {
 }
 
 export function AccessControlEditor({
-  label = 'Hak Akses',
+  label = 'Siapa yang boleh buka?',
   value,
   roles,
   onChange,
@@ -28,7 +28,7 @@ export function AccessControlEditor({
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <Label>{label}</Label>
 
       <div className="grid grid-cols-2 rounded-lg border border-border/60 bg-secondary p-0.5">
@@ -37,7 +37,7 @@ export function AccessControlEditor({
           aria-pressed={value.visibility === 'public'}
           onClick={() => onChange({ ...value, visibility: 'public' })}
           className={cn(
-            'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             value.visibility === 'public'
               ? 'bg-card text-foreground shadow-2xs'
               : 'text-muted-foreground hover:text-foreground',
@@ -46,13 +46,13 @@ export function AccessControlEditor({
           <Globe
             aria-hidden="true"
             className={cn(
-              'h-3.5 w-3.5 shrink-0',
+              'h-4 w-4 shrink-0',
               value.visibility === 'public'
                 ? 'text-emerald-600 dark:text-emerald-400'
                 : 'text-muted-foreground',
             )}
           />
-          <span>Public</span>
+          <span>Semua Orang</span>
         </button>
 
         <button
@@ -60,7 +60,7 @@ export function AccessControlEditor({
           aria-pressed={value.visibility === 'private'}
           onClick={() => onChange({ ...value, visibility: 'private' })}
           className={cn(
-            'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+            'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             value.visibility === 'private'
               ? 'bg-card text-foreground shadow-2xs'
               : 'text-muted-foreground hover:text-foreground',
@@ -69,50 +69,50 @@ export function AccessControlEditor({
           <Lock
             aria-hidden="true"
             className={cn(
-              'h-3.5 w-3.5 shrink-0',
+              'h-4 w-4 shrink-0',
               value.visibility === 'private'
                 ? 'text-amber-600 dark:text-amber-400'
                 : 'text-muted-foreground',
             )}
           />
-          <span>Private</span>
+          <span>Harus Login</span>
         </button>
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs leading-relaxed text-muted-foreground">
         {value.visibility === 'public'
-          ? 'Siapa saja bisa mengakses tanpa login.'
-          : 'Hanya pengguna yang sudah login.'}
+          ? 'Siapa saja bisa membuka tanpa perlu masuk akun.'
+          : 'Pengguna harus login terlebih dahulu.'}
       </p>
 
       {value.visibility === 'private' && (
-        <div className="space-y-2 border-l-2 border-border pl-3">
-          <div className="flex flex-col gap-1.5 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-foreground">
+        <div className="space-y-2.5 border-l-2 border-border pl-3.5">
+          <div className="flex flex-col gap-2 text-[13px]">
+            <label className="flex cursor-pointer items-center gap-2.5 text-foreground">
               <input
                 type="radio"
                 checked={value.allRoles}
                 onChange={() => onChange({ ...value, allRoles: true })}
-                className="accent-primary"
+                className="h-4 w-4 accent-primary"
               />
-              <span>Semua role terdaftar</span>
+              <span>Semua akun yang terdaftar</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-foreground">
+            <label className="flex cursor-pointer items-center gap-2.5 text-foreground">
               <input
                 type="radio"
                 checked={!value.allRoles}
                 onChange={() => onChange({ ...value, allRoles: false })}
-                className="accent-primary"
+                className="h-4 w-4 accent-primary"
               />
-              <span>Role tertentu</span>
+              <span>Hanya peran (role) tertentu</span>
             </label>
           </div>
 
           {!value.allRoles && (
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-2 pt-1">
               {roles.length === 0 ? (
                 <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-                  Belum ada role. Tambahkan terlebih dahulu di tab Pengaturan PRD.
+                  Belum ada peran (role). Tambah dulu di tab Pengaturan PRD.
                 </p>
               ) : (
                 roles.map((role) => {
@@ -120,13 +120,13 @@ export function AccessControlEditor({
                   return (
                     <label
                       key={role.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-ring"
+                      className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-background/60 px-3 py-2 text-[13px] text-foreground transition-colors hover:border-ring"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleRole(role.id)}
-                        className="accent-primary"
+                        className="h-4 w-4 accent-primary"
                       />
                       <span className="truncate font-medium">{role.name}</span>
                     </label>

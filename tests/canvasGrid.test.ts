@@ -125,7 +125,7 @@ describe('canvasGrid dynamic Bounded Context & ghost shadow helpers', () => {
     // Dragged from inside right past edge (within elastic halo) -> expands ctx to col 1
     const haloDrag = resolveEndpointDragTarget(
       'e2',
-      { x: 500 + 270, y: 100 + CTX_HEADER_H },
+      { x: 500 + MIN_CONTEXT_WIDTH + 40, y: 100 + CTX_HEADER_H },
       'bc1',
       nodes,
     );

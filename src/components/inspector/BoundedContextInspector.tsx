@@ -1,16 +1,29 @@
-import { Box, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Box, Copy, FileCode2, Plus } from 'lucide-react';
+import { areAccessControlsEqual } from '@/shared/accessCascade';
+import {
+  normalizeApiPrefix,
+  resolveBoundedContextPrefix,
+  resolveEndpointHierarchy,
+} from '@/shared/endpointRoutes';
+import { generateBuildServerContextPrompt } from '@/shared/prompts';
 import type { BoundedContextNodeData, EndpointNodeData, VcmNode } from '@/shared/types';
+import { createDefaultAccess } from '@/shared/validation';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { InspectorLayout } from './InspectorLayout';
+import { AccessControlEditor } from './AccessControlEditor';
+import { InspectorDisclosure } from './InspectorDisclosure';
+import { InspectorCard, InspectorLayout, type InspectorTab } from './InspectorLayout';
 
 interface BoundedContextInspectorProps {
   node: VcmNode<BoundedContextNodeData>;
 }
+
+type BoundedContextInspectorTabId = 'general' | 'ai';
 
 const PRESET_COLORS = ['#4f46e5', '#7c3aed', '#0369a1', '#047857', '#b45309', '#be185d'];
 
@@ -18,104 +31,276 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
   const {
     project,
     updateBoundedContextData,
+    applyBoundedContextAccessToChildren,
     addEndpointToContext,
     setSelection,
     deleteNode,
+    showToast,
   } = useProjectStore();
+  const [activeTab, setActiveTab] = useState<BoundedContextInspectorTabId>('general');
+  const [showCustomPrefix, setShowCustomPrefix] = useState(false);
 
-  const childEndpoints =
-    project?.nodes.filter(
-      (n): n is VcmNode<EndpointNodeData> =>
-        n.type === 'endpoint' && n.data.boundedContextId === node.id,
-    ) ?? [];
+  useEffect(() => {
+    setActiveTab('general');
+    setShowCustomPrefix(false);
+  }, [node.id]);
+
+  if (!project) return null;
+
+  const childEndpoints = project.nodes.filter(
+    (n): n is VcmNode<EndpointNodeData> =>
+      n.type === 'endpoint' && n.data.boundedContextId === node.id,
+  );
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const apiPrefix = resolveBoundedContextPrefix(node.data);
+  const autoPrefix = normalizeApiPrefix(node.data.name) || 'api-group';
+  const hasCustomPrefix = Boolean(node.data.routePrefix?.trim());
+
+  const defaultAccess = node.data.defaultAccess ?? createDefaultAccess();
+  const hasDivergentChildren = childEndpoints.some(
+    (ep) => !areAccessControlsEqual(ep.data.access, defaultAccess),
+  );
+  const buildServerPromptText = generateBuildServerContextPrompt(project, node.id);
+
+  const handleCopyServerPrompt = async () => {
+    await window.vcmApi.copyText(buildServerPromptText);
+    showToast('Prompt Build Grup Server tersalin');
+  };
+
+  const tabs: InspectorTab[] = [
+    {
+      id: 'general',
+      label: 'Umum & Proses',
+      icon: <Box className="h-3.5 w-3.5" aria-hidden="true" />,
+      count: childEndpoints.length,
+    },
+    {
+      id: 'ai',
+      label: 'Buat dengan AI',
+      icon: <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+  ];
 
   return (
     <InspectorLayout
-      icon={<Box className="h-4 w-4" />}
+      icon={<Box className="h-4 w-4" aria-hidden="true" />}
       iconBadgeClass="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
-      typeLabel="Kelompok Domain"
-      title={node.data.name.trim() || 'Kelompok Tanpa Nama'}
-      deleteLabel="Hapus kelompok ini"
+      typeLabel="Konteks Server"
+      title={node.data.name.trim() || 'Tanpa nama'}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={(id) => setActiveTab(id as BoundedContextInspectorTabId)}
+      scrollResetKey={node.id}
+      deleteLabel="Hapus grup ini"
       onDelete={() => void deleteNode(node.id)}
     >
-      <div className="space-y-3">
-        <div>
-          <Label htmlFor="ctx-name" className="mb-1.5">Nama Kelompok</Label>
-          <Input
-            id="ctx-name"
-            value={node.data.name}
-            onChange={(e) => updateBoundedContextData(node.id, { name: e.target.value })}
-            placeholder="Contoh: Transaksi, Stok Barang"
-          />
-        </div>
+      {activeTab === 'general' && (
+        <>
+          <InspectorCard>
+            <div>
+              <Label htmlFor="ctx-name" className="mb-1.5">Nama Grup</Label>
+              <Input
+                id="ctx-name"
+                value={node.data.name}
+                onChange={(e) => updateBoundedContextData(node.id, { name: e.target.value })}
+                placeholder="Mis. Transaksi, Stok Barang"
+              />
+            </div>
 
-        <div>
-          <Label htmlFor="ctx-desc" className="mb-1.5">Penjelasan</Label>
-          <Textarea
-            id="ctx-desc"
-            rows={3}
-            value={node.data.description}
-            onChange={(e) => updateBoundedContextData(node.id, { description: e.target.value })}
-            placeholder="Apa saja tugas kelompok ini..."
-          />
-        </div>
-      </div>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-secondary/65 px-3 py-2">
+                <div className="min-w-0 flex items-center gap-1.5 text-xs">
+                  <span className="shrink-0 text-muted-foreground">Awalan API:</span>
+                  <code className="truncate font-mono text-xs font-semibold text-foreground">
+                    /api/{apiPrefix}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  aria-expanded={showCustomPrefix}
+                  onClick={() => setShowCustomPrefix((v) => !v)}
+                  className="shrink-0 cursor-pointer rounded-sm text-xs font-medium text-indigo-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-indigo-300"
+                >
+                  {showCustomPrefix ? 'Tutup' : 'Ubah'}
+                </button>
+              </div>
 
-      <div className="space-y-2 border-t border-border/70 pt-4">
-        <Label>Warna Penanda</Label>
-        <div className="flex items-center gap-2">
-          {PRESET_COLORS.map((color) => (
-            <button
-              key={color}
-              type="button"
-              aria-pressed={node.data.color === color}
-              onClick={() => updateBoundedContextData(node.id, { color })}
-              className={cn(
-                'h-6 w-6 cursor-pointer rounded-full border-2 transition-transform',
-                node.data.color === color ? 'scale-110 border-foreground' : 'border-transparent',
+              {showCustomPrefix && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="ctx-prefix-input" className="text-xs">
+                      Awalan API kustom
+                    </Label>
+                    {hasCustomPrefix && (
+                      <button
+                        type="button"
+                        onClick={() => updateBoundedContextData(node.id, { routePrefix: '' })}
+                        className="cursor-pointer rounded-sm text-xs font-medium text-indigo-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-indigo-300"
+                      >
+                        Ikuti nama
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex h-9 items-center overflow-hidden rounded-lg border border-input bg-background/60 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 select-none border-r border-border bg-secondary/60 px-2.5 py-2 font-mono text-xs text-muted-foreground"
+                    >
+                      /api/
+                    </span>
+                    <input
+                      id="ctx-prefix-input"
+                      type="text"
+                      value={node.data.routePrefix ?? ''}
+                      onChange={(e) =>
+                        updateBoundedContextData(node.id, { routePrefix: e.target.value })
+                      }
+                      onBlur={(e) => {
+                        const normalized = normalizeApiPrefix(e.target.value);
+                        if (normalized !== (node.data.routePrefix ?? '')) {
+                          updateBoundedContextData(node.id, { routePrefix: normalized });
+                        }
+                      }}
+                      placeholder={autoPrefix}
+                      className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    />
+                  </div>
+                </div>
               )}
-              style={{ backgroundColor: color }}
-              aria-label={`Pilih warna ${color}`}
+            </div>
+
+            <div>
+              <Label htmlFor="ctx-desc" className="mb-1.5">Untuk apa grup ini?</Label>
+              <Textarea
+                id="ctx-desc"
+                rows={3}
+                value={node.data.description}
+                onChange={(e) => updateBoundedContextData(node.id, { description: e.target.value })}
+                placeholder="Catatan singkat tugas grup proses ini..."
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <Label>Warna Grup</Label>
+              <div className="flex items-center gap-2.5">
+                {PRESET_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    aria-pressed={node.data.color === color}
+                    onClick={() => updateBoundedContextData(node.id, { color })}
+                    className={cn(
+                      'h-7 w-7 cursor-pointer rounded-full border-2 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card',
+                      node.data.color === color ? 'scale-110 border-foreground' : 'border-transparent',
+                    )}
+                    style={{ backgroundColor: color }}
+                    aria-label={`Pilih warna ${color}`}
+                  />
+                ))}
+              </div>
+            </div>
+          </InspectorCard>
+
+          <InspectorCard>
+            <AccessControlEditor
+              label="Aturan akses bawaan"
+              value={defaultAccess}
+              roles={project.prd.roles}
+              onChange={(nextAccess) =>
+                updateBoundedContextData(node.id, { defaultAccess: nextAccess })
+              }
             />
-          ))}
-        </div>
-      </div>
-
-      <div className="space-y-2.5 border-t border-border/70 pt-4">
-        <div className="flex items-center justify-between gap-2">
-          <Label>Proses di Dalam ({childEndpoints.length})</Label>
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => addEndpointToContext(node.id)}
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Tambah proses</span>
-          </Button>
-        </div>
-
-        {childEndpoints.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            Belum ada proses. Klik Tambah proses atau geser kotak Proses ke dalam kelompok ini.
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {childEndpoints.map((ep) => (
-              <button
-                key={ep.id}
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Default Public. Mengubah aturan ini otomatis mengubah akses semua proses di dalam grup
+              (tetap bisa diubah manual per proses).
+            </p>
+            {hasDivergentChildren && (
+              <Button
                 type="button"
-                onClick={() => setSelection(ep.id, null)}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-ring hover:bg-background"
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  applyBoundedContextAccessToChildren(node.id);
+                  showToast('Akses semua proses di grup ini sudah disamakan');
+                }}
               >
-                <span className="truncate font-medium">{ep.data.name}</span>
-                <span className="shrink-0 font-mono text-[10px] uppercase text-muted-foreground">
-                  {ep.data.crud.join(', ') || '-'}
-                </span>
-              </button>
-            ))}
+                Samakan ulang ke {childEndpoints.length} proses
+              </Button>
+            )}
+          </InspectorCard>
+
+          <InspectorCard>
+            <div className="flex items-center justify-between gap-2">
+              <Label>Daftar Proses ({childEndpoints.length})</Label>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => addEndpointToContext(node.id)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tambah</span>
+              </Button>
+            </div>
+
+            {childEndpoints.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border bg-secondary/30 p-3.5 text-xs leading-relaxed text-muted-foreground">
+                Belum ada proses. Klik Tambah atau tarik proses ke kotak ini.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {childEndpoints.map((ep) => {
+                  const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? `/api/${apiPrefix}`;
+                  return (
+                    <button
+                      key={ep.id}
+                      type="button"
+                      onClick={() => setSelection(ep.id, null)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-secondary/35 px-3 py-2.5 text-left transition-colors hover:border-ring hover:bg-secondary/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-foreground">
+                          {ep.data.name}
+                        </span>
+                        <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          {epPath}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs uppercase text-muted-foreground">
+                        {ep.data.crud.join(', ') || '-'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </InspectorCard>
+        </>
+      )}
+
+      {activeTab === 'ai' && (
+        <InspectorCard>
+          <div>
+            <Label>Buat Semua Proses Grup Ini</Label>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Bangun modul server <code className="font-mono text-foreground">/api/{apiPrefix}</code>,
+              validasi input, autentikasi, pemeriksaan keamanan OWASP, dan seluruh{' '}
+              {childEndpoints.length} proses di grup ini secara berurutan.
+            </p>
           </div>
-        )}
-      </div>
+
+          <Button onClick={() => void handleCopyServerPrompt()} className="w-full">
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            <span>Salin Perintah Buat Grup Server</span>
+          </Button>
+
+          <InspectorDisclosure title="Lihat isi perintah">
+            <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground">
+              {buildServerPromptText}
+            </pre>
+          </InspectorDisclosure>
+        </InspectorCard>
+      )}
     </InspectorLayout>
   );
 }

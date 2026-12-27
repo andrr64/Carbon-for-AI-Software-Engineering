@@ -1,4 +1,12 @@
 import { normalizeUiDesignSystem } from './designSystem';
+import {
+  resolveBoundedContextPrefix,
+  resolveEndpointHierarchy,
+} from './endpointRoutes';
+import {
+  resolvePageContextPrefix,
+  resolvePageHierarchy,
+} from './pageRoutes';
 import { withCarbonManagedHeader } from './projectStructure';
 import { isStaticStack } from './stackMode';
 import type {
@@ -24,6 +32,7 @@ const VALID_CATEGORIES = new Set<HistoryCategory>([
 
 const NODE_TYPE_LABELS: Record<VcmNode['type'], { id: string; en: string }> = {
   page: { id: 'Halaman', en: 'Page' },
+  page_context: { id: 'Konteks Halaman', en: 'Page Context' },
   bounded_context: { id: 'Bounded Context', en: 'Bounded Context' },
   endpoint: { id: 'Endpoint', en: 'Endpoint' },
   database: { id: 'Tabel', en: 'Table' },
@@ -63,6 +72,17 @@ function endpointParamsSignature(node: VcmNode<EndpointNodeData>): string {
     .map((p) => `${p.in}:${p.name}:${p.type}:${p.required ? '1' : '0'}`)
     .sort()
     .join('|');
+}
+
+function pageNavSignature(node: VcmNode): string {
+  if ((node.type !== 'page_context' && node.type !== 'page') || !node.data.navigation) {
+    return 'none';
+  }
+  const nav = node.data.navigation;
+  const items = nav.items
+    .map((item) => `${item.label}:${item.kind}:${item.targetPageId ?? ''}:${item.targetUrl ?? ''}:${item.description ?? ''}`)
+    .join(';');
+  return `${nav.type}|${nav.description}|${items}`;
 }
 
 function stripUnsafeKeys(key: string, value: unknown): unknown {
@@ -218,9 +238,13 @@ export function diffProjectHistoryEvents(
     }
   }
 
-  // Nodes added, deleted, access changed, DB columns changed
+  // Nodes added, deleted, access changed, route changed, DB columns changed
   const prevNodeMap = new Map(prev.nodes.map((n) => [n.id, n]));
   const nextNodeMap = new Map(next.nodes.map((n) => [n.id, n]));
+  const prevPageRouteMap = resolvePageHierarchy(prev.nodes);
+  const nextPageRouteMap = resolvePageHierarchy(next.nodes);
+  const prevEpRouteMap = resolveEndpointHierarchy(prev.nodes);
+  const nextEpRouteMap = resolveEndpointHierarchy(next.nodes);
   for (const node of next.nodes) {
     const prevNode = prevNodeMap.get(node.id);
     const typeLabel = NODE_TYPE_LABELS[node.type][lang];
@@ -233,6 +257,106 @@ export function diffProjectHistoryEvents(
           : `${typeLabel} added: "${node.data.name}"`,
       );
       continue;
+    }
+
+    if (prevNode.type === 'page' && node.type === 'page') {
+      const prevUrl = prevPageRouteMap.get(node.id)?.fullUrl;
+      const nextUrl = nextPageRouteMap.get(node.id)?.fullUrl;
+      if (prevUrl && nextUrl && prevUrl !== nextUrl) {
+        push(
+          'structure',
+          'page.route_changed',
+          lang === 'id'
+            ? `URL Halaman "${node.data.name}" berubah: ${prevUrl} -> ${nextUrl}`
+            : `Page "${node.data.name}" URL changed: ${prevUrl} -> ${nextUrl}`,
+        );
+      }
+      if (pageNavSignature(prevNode) !== pageNavSignature(node)) {
+        const navType = node.data.navigation?.type ?? 'none';
+        const itemCount = node.data.navigation?.items.length ?? 0;
+        push(
+          'structure',
+          'page.navigation_updated',
+          lang === 'id'
+            ? `Navigasi Halaman "${node.data.name}" diperbarui (${navType}, ${itemCount} menu)`
+            : `Page "${node.data.name}" navigation updated (${navType}, ${itemCount} items)`,
+        );
+      }
+    }
+
+    if (prevNode.type === 'page_context' && node.type === 'page_context') {
+      const prevPrefix = resolvePageContextPrefix(prevNode.data);
+      const nextPrefix = resolvePageContextPrefix(node.data);
+      if (prevPrefix !== nextPrefix) {
+        push(
+          'structure',
+          'page_context.prefix_changed',
+          lang === 'id'
+            ? `Awalan URL "${node.data.name}" diubah: /${prevPrefix} -> /${nextPrefix}`
+            : `Page Context "${node.data.name}" prefix changed: /${prevPrefix} -> /${nextPrefix}`,
+        );
+      }
+      if (pageNavSignature(prevNode) !== pageNavSignature(node)) {
+        const navType = node.data.navigation?.type ?? 'none';
+        const itemCount = node.data.navigation?.items.length ?? 0;
+        push(
+          'structure',
+          'page_context.navigation_updated',
+          lang === 'id'
+            ? `Navigasi "${node.data.name}" diperbarui (${navType}, ${itemCount} menu)`
+            : `Navigation for "${node.data.name}" updated (${navType}, ${itemCount} items)`,
+        );
+      }
+      const prevDefault = prevNode.data.defaultAccess ?? { visibility: 'public', allRoles: true, roleIds: [] };
+      const nextDefault = node.data.defaultAccess ?? { visibility: 'public', allRoles: true, roleIds: [] };
+      if (accessSignature(prevDefault) !== accessSignature(nextDefault)) {
+        push(
+          'access',
+          'page_context.access_changed',
+          lang === 'id'
+            ? `Akses default Konteks Halaman "${node.data.name}" diubah (${prevDefault.visibility} -> ${nextDefault.visibility})`
+            : `Page Context "${node.data.name}" default access changed (${prevDefault.visibility} -> ${nextDefault.visibility})`,
+        );
+      }
+    }
+
+    if (prevNode.type === 'bounded_context' && node.type === 'bounded_context') {
+      const prevPrefix = resolveBoundedContextPrefix(prevNode.data);
+      const nextPrefix = resolveBoundedContextPrefix(node.data);
+      if (prevPrefix !== nextPrefix) {
+        push(
+          'structure',
+          'bounded_context.prefix_changed',
+          lang === 'id'
+            ? `Awalan API "${node.data.name}" diubah: /api/${prevPrefix} -> /api/${nextPrefix}`
+            : `Bounded Context "${node.data.name}" API prefix changed: /api/${prevPrefix} -> /api/${nextPrefix}`,
+        );
+      }
+      const prevDefault = prevNode.data.defaultAccess ?? { visibility: 'public', allRoles: true, roleIds: [] };
+      const nextDefault = node.data.defaultAccess ?? { visibility: 'public', allRoles: true, roleIds: [] };
+      if (accessSignature(prevDefault) !== accessSignature(nextDefault)) {
+        push(
+          'access',
+          'bounded_context.access_changed',
+          lang === 'id'
+            ? `Akses default Bounded Context "${node.data.name}" diubah (${prevDefault.visibility} -> ${nextDefault.visibility})`
+            : `Bounded Context "${node.data.name}" default access changed (${prevDefault.visibility} -> ${nextDefault.visibility})`,
+        );
+      }
+    }
+
+    if (prevNode.type === 'endpoint' && node.type === 'endpoint') {
+      const prevPath = prevEpRouteMap.get(node.id)?.fullPath;
+      const nextPath = nextEpRouteMap.get(node.id)?.fullPath;
+      if (prevPath && nextPath && prevPath !== nextPath) {
+        push(
+          'structure',
+          'endpoint.route_changed',
+          lang === 'id'
+            ? `Path API "${node.data.name}" berubah: ${prevPath} -> ${nextPath}`
+            : `Endpoint "${node.data.name}" API path changed: ${prevPath} -> ${nextPath}`,
+        );
+      }
     }
 
     if (

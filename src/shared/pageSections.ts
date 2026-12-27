@@ -1,4 +1,5 @@
 import type {
+  PageContentMode,
   PageNodeData,
   PageSection,
   PageSectionGridColumns,
@@ -60,8 +61,29 @@ const LEGACY_SECTION_DETECT_RE = /^\s*(?:#{1,6}\s*)?(?:section|bagian)\s+\d+\b/i
 const LEGACY_SECTION_HEADING_RE =
   /^\s*(?:#{1,6}\s*)?(?:section|bagian)\s+(\d+)\s*(?:[:.\-—–]\s*(.*))?$/i;
 
-export function getPageSections(pageData: PageNodeData): PageSection[] {
+export function resolvePageContentMode(
+  pageData: Pick<PageNodeData, 'contentMode' | 'sections'>,
+): PageContentMode {
+  if (pageData.contentMode === 'description' || pageData.contentMode === 'sections') {
+    return pageData.contentMode;
+  }
+  return Array.isArray(pageData.sections) && pageData.sections.length > 0
+    ? 'sections'
+    : 'description';
+}
+
+export function getRawPageSections(
+  pageData: Pick<PageNodeData, 'sections'>,
+): PageSection[] {
   return Array.isArray(pageData.sections) ? pageData.sections : [];
+}
+
+export function getPageSections(
+  pageData: Pick<PageNodeData, 'contentMode' | 'sections'>,
+): PageSection[] {
+  return resolvePageContentMode(pageData) === 'sections'
+    ? getRawPageSections(pageData)
+    : [];
 }
 
 export function hasLegacySectionHeadings(rawText: string): boolean {

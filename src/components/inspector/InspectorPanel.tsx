@@ -3,6 +3,8 @@ import { BoundedContextInspector } from './BoundedContextInspector';
 import { DatabaseInspector } from './DatabaseInspector';
 import { DbRelationInspector } from './DbRelationInspector';
 import { EndpointInspector } from './EndpointInspector';
+import { EndpointLinkInspector } from './EndpointLinkInspector';
+import { PageContextInspector } from './PageContextInspector';
 import { PageInspector } from './PageInspector';
 import { PageLinkInspector } from './PageLinkInspector';
 import { SliceEdgeInspector } from './SliceEdgeInspector';
@@ -21,20 +23,27 @@ export function InspectorPanel() {
   if (!selectedNode && !selectedEdge) return null;
 
   return (
-    <aside className="flex h-full w-[400px] shrink-0 flex-col overflow-hidden border-l border-border bg-card">
+    <aside className="flex h-full w-[432px] shrink-0 flex-col overflow-hidden border-l border-border bg-card">
       {selectedNode?.type === 'page' && <PageInspector node={selectedNode} />}
+      {selectedNode?.type === 'page_context' && (
+        <PageContextInspector node={selectedNode} />
+      )}
       {selectedNode?.type === 'bounded_context' && (
         <BoundedContextInspector node={selectedNode} />
       )}
       {selectedNode?.type === 'endpoint' && <EndpointInspector node={selectedNode} />}
       {selectedNode?.type === 'database' && <DatabaseInspector node={selectedNode} />}
 
-      {selectedEdge?.kind === 'page_to_page' && (
+      {(selectedEdge?.kind === 'page_to_page' ||
+        selectedEdge?.kind === 'page_to_page_context') && (
         <PageLinkInspector edge={selectedEdge} />
       )}
       {(selectedEdge?.kind === 'page_to_endpoint' ||
         selectedEdge?.kind === 'page_to_context') && (
         <SliceEdgeInspector edgeId={selectedEdge.id} />
+      )}
+      {selectedEdge?.kind === 'endpoint_to_endpoint' && (
+        <EndpointLinkInspector edge={selectedEdge} />
       )}
       {selectedEdge?.kind === 'database_relation' && (
         <DbRelationInspector edge={selectedEdge} />

@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileText, Link2, Plus, Server, Shield, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, FileText, Link2, Plus, Server, Shield, ShieldCheck, X } from 'lucide-react';
+import {
+  areAccessControlsEqual,
+  cloneAccessControl,
+  collectEndpointDescendantIds,
+} from '@/shared/accessCascade';
+import {
+  findDuplicateEndpointPaths,
+  resolveEndpointHierarchy,
+  wouldCreateEndpointCycle,
+} from '@/shared/endpointRoutes';
+import { normalizePageRoutePath } from '@/shared/pageRoutes';
 import type {
   BoundedContextNodeData,
   CrudOperation,
@@ -9,6 +20,7 @@ import type {
   EndpointParamType,
   VcmNode,
 } from '@/shared/types';
+import { createDefaultAccess, slugify } from '@/shared/validation';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
@@ -17,7 +29,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { AccessControlEditor } from './AccessControlEditor';
-import { InspectorLayout, type InspectorTab } from './InspectorLayout';
+import { InspectorCard, InspectorLayout, type InspectorTab } from './InspectorLayout';
 import { ParamTokenTextarea } from './ParamTokenTextarea';
 
 interface EndpointInspectorProps {
@@ -29,31 +41,31 @@ type EndpointInspectorTabId = 'workflow' | 'params' | 'access';
 const CRUD_OPTIONS: Array<{
   value: CrudOperation;
   label: string;
-  meaning: string;
+  techLabel: string;
   dotClass: string;
 }> = [
   {
     value: 'create',
-    label: 'Create',
-    meaning: 'Tambah',
+    label: 'Tambah',
+    techLabel: 'Create',
     dotClass: 'bg-emerald-600 dark:bg-emerald-400',
   },
   {
     value: 'read',
-    label: 'Read',
-    meaning: 'Ambil',
+    label: 'Lihat',
+    techLabel: 'Read',
     dotClass: 'bg-sky-600 dark:bg-sky-400',
   },
   {
     value: 'update',
-    label: 'Update',
-    meaning: 'Ubah',
+    label: 'Ubah',
+    techLabel: 'Update',
     dotClass: 'bg-amber-600 dark:bg-amber-400',
   },
   {
     value: 'delete',
-    label: 'Delete',
-    meaning: 'Hapus',
+    label: 'Hapus',
+    techLabel: 'Delete',
     dotClass: 'bg-rose-600 dark:bg-rose-400',
   },
 ];
@@ -72,15 +84,16 @@ const QUICK_PARAM_PRESETS: Array<{
   required: boolean;
   example: string;
 }> = [
-  { label: '+ id (Path)', name: 'id', in: 'path', type: 'string', required: true, example: '42' },
-  { label: '+ cari (Query)', name: 'cari', in: 'query', type: 'string', required: false, example: 'kopi' },
-  { label: '+ halaman (Query)', name: 'halaman', in: 'query', type: 'number', required: false, example: '1' },
+  { label: '+ ID data (:id)', name: 'id', in: 'path', type: 'string', required: true, example: '42' },
+  { label: '+ Pencarian (?cari)', name: 'cari', in: 'query', type: 'string', required: false, example: 'kopi' },
+  { label: '+ Halaman (?halaman)', name: 'halaman', in: 'query', type: 'number', required: false, example: '1' },
 ];
 
 export function EndpointInspector({ node }: EndpointInspectorProps) {
   const { project, updateEndpointData, deleteNode } = useProjectStore();
   const params = node.data.params ?? [];
   const [activeTab, setActiveTab] = useState<EndpointInspectorTabId>('workflow');
+  const [showCustomRoute, setShowCustomRoute] = useState(false);
   const [newParamName, setNewParamName] = useState('');
   const [newParamIn, setNewParamIn] = useState<EndpointParamLocation>('query');
   const descRef = useRef<HTMLTextAreaElement | null>(null);
@@ -88,6 +101,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
 
   useEffect(() => {
     setActiveTab('workflow');
+    setShowCustomRoute(false);
     setNewParamName('');
     setNewParamIn('query');
   }, [node.id]);
@@ -97,8 +111,48 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
   const contexts = project.nodes.filter(
     (n): n is VcmNode<BoundedContextNodeData> => n.type === 'bounded_context',
   );
+  const epRouteMap = resolveEndpointHierarchy(project.nodes);
+  const epRoute = epRouteMap.get(node.id);
+  const candidateParentEndpoints = project.nodes.filter(
+    (n): n is VcmNode<EndpointNodeData> =>
+      n.type === 'endpoint' && !wouldCreateEndpointCycle(project.nodes, node.id, n.id),
+  );
+  const fullPath = epRoute?.fullPath ?? `/api/${slugify(node.data.name)}`;
+  const routePrefixDisplay = `${epRoute?.parentPrefixPath ?? '/api'}/`;
+  const autoSegment = slugify(node.data.name);
+  const hasCustomRoute = Boolean(node.data.routePath?.trim());
+  const duplicatePaths = findDuplicateEndpointPaths(project.nodes);
+  const conflictingIds = (duplicatePaths.get(fullPath) ?? []).filter((id) => id !== node.id);
+  const isThisNodeConflicting = duplicatePaths.get(fullPath)?.includes(node.id) ?? false;
+  const conflictingNames = isThisNodeConflicting
+    ? conflictingIds.map((id) => project.nodes.find((n) => n.id === id)?.data.name ?? id)
+    : [];
+  const isRouteEditorOpen = showCustomRoute || conflictingNames.length > 0;
   const pathParams = params.filter((p) => p.in === 'path');
   const queryParams = params.filter((p) => p.in === 'query');
+  const descendantEndpointCount = collectEndpointDescendantIds(project.nodes, [node.id]).size;
+  const parentEndpoint = node.data.parentEndpointId
+    ? project.nodes.find(
+        (n): n is VcmNode<EndpointNodeData> =>
+          n.id === node.data.parentEndpointId && n.type === 'endpoint',
+      )
+    : undefined;
+  const activeContext = node.data.boundedContextId
+    ? contexts.find((ctx) => ctx.id === node.data.boundedContextId)
+    : undefined;
+  const accessSource = parentEndpoint
+    ? {
+        label: parentEndpoint.data.name,
+        access: parentEndpoint.data.access,
+      }
+    : activeContext
+      ? {
+          label: `grup ${activeContext.data.name}`,
+          access: activeContext.data.defaultAccess ?? createDefaultAccess(),
+        }
+      : null;
+  const isManualAccessOverride =
+    accessSource !== null && !areAccessControlsEqual(node.data.access, accessSource.access);
 
   const toggleCrud = (op: CrudOperation) => {
     const exists = node.data.crud.includes(op);
@@ -188,17 +242,17 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     <section className="space-y-2">
       <div>
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-xs font-semibold text-foreground">{title}</h3>
-          <span className="font-mono text-[11px] text-muted-foreground">{items.length}</span>
+          <h3 className="text-[13px] font-semibold text-foreground">{title}</h3>
+          <span className="font-mono text-xs text-muted-foreground">{items.length}</span>
         </div>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">{subtitle}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
       </div>
 
       <div className="divide-y divide-border/70 border-y border-border/70">
         {items.map((item) => {
           const isPath = item.in === 'path';
           return (
-            <div key={item.id} className="space-y-1.5 py-2.5">
+            <div key={item.id} className="space-y-2 py-3">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -208,23 +262,23 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                       required: isPath ? false : true,
                     })
                   }
-                  title={isPath ? 'Klik untuk ubah ke Query' : 'Klik untuk ubah ke Path'}
-                  aria-label={`Ubah jenis parameter ${item.name}`}
+                  title={isPath ? 'Klik untuk ubah ke Filter' : 'Klik untuk ubah ke ID'}
+                  aria-label={`Ubah jenis input ${item.name}`}
                   className={cn(
-                    'shrink-0 cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors',
+                    'shrink-0 cursor-pointer rounded border px-1.5 py-1 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     isPath
                       ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
                       : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
                   )}
                 >
-                  {isPath ? ':path' : '?query'}
+                  {isPath ? ':ID' : '?Filter'}
                 </button>
 
                 <Input
                   value={item.name}
                   onChange={(e) => updateParam(item.id, { name: e.target.value })}
-                  aria-label={`Nama parameter ${item.name}`}
-                  className="h-7 min-w-0 flex-1 bg-background/60 px-2 font-mono text-xs"
+                  aria-label={`Nama input ${item.name}`}
+                  className="h-8 min-w-0 flex-1 bg-background/60 px-2 font-mono text-xs"
                 />
 
                 <Select
@@ -232,8 +286,8 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   onChange={(e) =>
                     updateParam(item.id, { type: e.target.value as EndpointParamType })
                   }
-                  aria-label={`Tipe parameter ${item.name}`}
-                  className="h-7 w-auto bg-background/60 px-1.5 text-xs"
+                  aria-label={`Jenis nilai ${item.name}`}
+                  className="h-8 w-auto bg-background/60 px-2 text-xs"
                 >
                   {PARAM_TYPES.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -247,37 +301,37 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   variant="ghost"
                   size="icon"
                   onClick={() => removeParam(item.id)}
-                  className="h-7 w-7 shrink-0 hover:bg-destructive/10 hover:text-destructive"
-                  aria-label={`Hapus parameter ${item.name}`}
-                  title="Hapus parameter"
+                  className="h-8 w-8 shrink-0 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                  aria-label={`Hapus input ${item.name}`}
+                  title="Hapus"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-3">
                 <label
                   className={cn(
-                    'flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground',
+                    'flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground',
                     isPath ? 'cursor-not-allowed opacity-75' : 'cursor-pointer',
                   )}
-                  title={isPath ? 'Parameter Path selalu wajib' : 'Tandai wajib diisi'}
+                  title={isPath ? 'ID di alamat web selalu wajib' : 'Tandai wajib diisi'}
                 >
                   <input
                     type="checkbox"
                     checked={isPath ? true : item.required}
                     disabled={isPath}
                     onChange={(e) => updateParam(item.id, { required: e.target.checked })}
-                    className="accent-primary"
+                    className="h-3.5 w-3.5 accent-primary"
                   />
                   <span>Wajib</span>
                 </label>
                 <Input
                   value={item.example}
                   onChange={(e) => updateParam(item.id, { example: e.target.value })}
-                  aria-label={`Contoh nilai parameter ${item.name}`}
+                  aria-label={`Contoh nilai ${item.name}`}
                   placeholder="Contoh nilai (opsional)"
-                  className="h-7 min-w-0 flex-1 bg-background/60 px-2 text-xs"
+                  className="h-8 min-w-0 flex-1 bg-background/60 px-2.5 text-xs"
                 />
               </div>
             </div>
@@ -295,13 +349,13 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     },
     {
       id: 'params',
-      label: 'Parameter',
+      label: 'Input Alamat',
       icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
       count: params.length,
     },
     {
       id: 'access',
-      label: 'Akses & Aturan',
+      label: 'Akses & Syarat',
       icon: <Shield className="h-3.5 w-3.5" aria-hidden="true" />,
     },
   ];
@@ -321,57 +375,175 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     >
       {activeTab === 'workflow' && (
         <>
-          <div>
-            <Label htmlFor="endpoint-name" className="mb-1.5">
-              Nama Proses
-            </Label>
-            <Input
-              id="endpoint-name"
-              value={node.data.name}
-              onChange={(e) => updateEndpointData(node.id, { name: e.target.value })}
-              placeholder="Contoh: Simpan Transaksi, Ambil Daftar Barang"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label>Operasi Data</Label>
-            <div className="grid grid-cols-4 gap-1.5">
-              {CRUD_OPTIONS.map((opt) => {
-                const active = node.data.crud.includes(opt.value);
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleCrud(opt.value)}
-                    className={cn(
-                      'flex cursor-pointer flex-col items-start rounded-lg border px-2 py-1.5 text-left transition-colors',
-                      active
-                        ? 'border-foreground/70 bg-foreground/6 text-foreground'
-                        : 'border-border bg-background/50 text-muted-foreground hover:border-ring hover:text-foreground',
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className={cn('h-1.5 w-1.5 shrink-0 rounded-full', opt.dotClass)}
-                        />
-                      )}
-                      <span>{opt.label}</span>
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">{opt.meaning}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2 border-t border-border/70 pt-4">
+          <InspectorCard>
             <div>
-              <Label htmlFor="endpoint-desc">Cara Kerja</Label>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Jelaskan alur kerja server. Token parameter bisa disisipkan langsung.
+              <Label htmlFor="endpoint-name" className="mb-1.5">
+                Nama Proses
+              </Label>
+              <Input
+                id="endpoint-name"
+                value={node.data.name}
+                onChange={(e) => updateEndpointData(node.id, { name: e.target.value })}
+                placeholder="Mis. Simpan Pesanan, Ambil Daftar Barang"
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="endpoint-parent-select" className="mb-1.5">
+                Proses induk (opsional)
+              </Label>
+              <Select
+                id="endpoint-parent-select"
+                value={node.data.parentEndpointId ?? ''}
+                onChange={(e) =>
+                  updateEndpointData(node.id, {
+                    parentEndpointId: e.target.value || null,
+                  })
+                }
+              >
+                <option value="">Tidak ada (berdiri sendiri)</option>
+                {candidateParentEndpoints.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.data.name} ({epRouteMap.get(ep.id)?.fullPath ?? '/api'})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-secondary/65 px-3 py-2">
+                <div className="min-w-0 flex items-center gap-1.5 text-xs">
+                  <span className="shrink-0 text-muted-foreground">Alamat API:</span>
+                  <code className="truncate font-mono text-xs font-semibold text-foreground">
+                    {fullPath}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  aria-expanded={isRouteEditorOpen}
+                  onClick={() => setShowCustomRoute((v) => !v)}
+                  className="shrink-0 cursor-pointer rounded-sm text-xs font-medium text-violet-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-violet-300"
+                >
+                  {isRouteEditorOpen ? 'Tutup' : 'Ubah'}
+                </button>
+              </div>
+
+              {epRoute?.parentEndpointName && (
+                <p className="text-xs text-muted-foreground">
+                  Sub-proses dari{' '}
+                  <span className="font-medium text-foreground">
+                    {epRoute.parentEndpointName}
+                  </span>.
+                </p>
+              )}
+
+              {conflictingNames.length > 0 && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Alamat <code className="font-mono font-medium">{fullPath}</code> bentrok
+                    dengan proses: {conflictingNames.join(', ')} (jenis aksi sama). Ganti salah
+                    satunya supaya tidak tabrakan.
+                  </span>
+                </p>
+              )}
+
+              {isRouteEditorOpen && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="endpoint-route-input" className="text-xs">
+                      Alamat API kustom
+                    </Label>
+                    {hasCustomRoute && (
+                      <button
+                        type="button"
+                        onClick={() => updateEndpointData(node.id, { routePath: '' })}
+                        className="cursor-pointer rounded-sm text-xs font-medium text-violet-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-violet-300"
+                      >
+                        Ikuti nama
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex h-9 items-center overflow-hidden rounded-lg border border-input bg-background/60 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+                    <span
+                      aria-hidden="true"
+                      className="max-w-[160px] shrink-0 select-none truncate border-r border-border bg-secondary/60 px-2.5 py-2 font-mono text-xs text-muted-foreground"
+                      title={routePrefixDisplay}
+                    >
+                      {routePrefixDisplay}
+                    </span>
+                    <input
+                      id="endpoint-route-input"
+                      type="text"
+                      value={node.data.routePath ?? ''}
+                      onChange={(e) =>
+                        updateEndpointData(node.id, { routePath: e.target.value })
+                      }
+                      onBlur={(e) => {
+                        const normalized = normalizePageRoutePath(e.target.value);
+                        if (normalized !== (node.data.routePath ?? '')) {
+                          updateEndpointData(node.id, { routePath: normalized });
+                        }
+                      }}
+                      placeholder={autoSegment}
+                      className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    />
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Isi <code className="font-mono">/</code> untuk memakai path induk, atau{' '}
+                    <code className="font-mono">:id</code> untuk detail data (mis.{' '}
+                    <code className="font-mono">:id</code>).
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <Label>Jenis Aksi</Label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {CRUD_OPTIONS.map((opt) => {
+                  const active = node.data.crud.includes(opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleCrud(opt.value)}
+                      className={cn(
+                        'flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        active
+                          ? 'border-foreground/70 bg-secondary text-foreground'
+                          : 'border-border bg-background/50 text-muted-foreground hover:border-ring hover:text-foreground',
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold">
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className={cn('h-1.5 w-1.5 shrink-0 rounded-full', opt.dotClass)}
+                          />
+                        )}
+                        <span>{opt.label}</span>
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">{opt.techLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </InspectorCard>
+
+          <InspectorCard>
+            <div>
+              <Label htmlFor="endpoint-desc">Langkah Kerja</Label>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                Ceritakan alur kerjanya dengan bahasa biasa.
               </p>
             </div>
             <ParamTokenTextarea
@@ -380,28 +552,28 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
               value={node.data.description}
               onChange={(next) => updateEndpointData(node.id, { description: next })}
               params={params}
-              placeholder="Contoh: Ambil detail produk berdasarkan :id, atau cari daftar produk memakai ?cari..."
+              placeholder="Mis. Ambil detail barang berdasarkan :id, atau cari daftar barang memakai ?cari..."
             />
 
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {params.length === 0 ? (
                 <>
-                  <span className="text-[11px] text-muted-foreground">
-                    Belum ada parameter URL.
+                  <span className="text-xs text-muted-foreground">
+                    Perlu ID atau kata pencarian?
                   </span>
                   <Button
                     type="button"
                     variant="secondary"
-                    size="xs"
+                    size="sm"
                     onClick={goToParamsTab}
                   >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
-                    <span>Atur Parameter</span>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Atur input alamat</span>
                   </Button>
                 </>
               ) : (
                 <>
-                  <span className="text-[11px] text-muted-foreground">Sisipkan:</span>
+                  <span className="text-xs text-muted-foreground">Sisipkan:</span>
                   {params.map((item) => {
                     const isPath = item.in === 'path';
                     const token = `${isPath ? ':' : '?'}${item.name}`;
@@ -410,16 +582,16 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                         key={item.id}
                         type="button"
                         onClick={() => insertParamTokenIntoDesc(item.in, item.name)}
-                        title={`Sisipkan ${token} ke Cara Kerja`}
+                        title={`Sisipkan ${token} ke Langkah Kerja`}
                         className={cn(
-                          'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/10',
+                          'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 font-mono text-xs font-medium transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10',
                           isPath
                             ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
                             : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
                         )}
                       >
-                        <span className="font-sans text-[9px] font-semibold uppercase tracking-wide opacity-70">
-                          {isPath ? 'Path' : 'Query'}
+                        <span className="font-sans text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                          {isPath ? 'ID' : 'Filter'}
                         </span>
                         <span>{token}</span>
                       </button>
@@ -428,29 +600,31 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   <button
                     type="button"
                     onClick={goToParamsTab}
-                    className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    Atur
+                    Ubah
                   </button>
                 </>
               )}
             </div>
-          </div>
+          </InspectorCard>
         </>
       )}
 
       {activeTab === 'params' && (
         <>
-          <div className="space-y-2.5">
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              <strong>Path</strong> untuk ID di alamat (<code className="font-mono">/produk/:id</code>).{' '}
-              <strong>Query</strong> untuk filter atau pencarian (<code className="font-mono">?cari=kopi</code>).
+          <InspectorCard>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Tambahkan <strong>ID di alamat web</strong> (mis.{' '}
+              <code className="font-mono">/produk/42</code>) atau{' '}
+              <strong>kata kunci pencarian</strong> (mis.{' '}
+              <code className="font-mono">?cari=kopi</code>).
             </p>
 
             <form onSubmit={handleAddParamSubmit} className="flex items-center gap-1.5">
               <div
                 role="group"
-                aria-label="Jenis parameter baru"
+                aria-label="Jenis input baru"
                 className="inline-flex shrink-0 rounded-md border border-border/60 bg-secondary p-0.5"
               >
                 <button
@@ -458,26 +632,26 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   aria-pressed={newParamIn === 'path'}
                   onClick={() => setNewParamIn('path')}
                   className={cn(
-                    'cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors',
+                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'path'
                       ? 'bg-card text-foreground shadow-2xs'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Path
+                  ID (:id)
                 </button>
                 <button
                   type="button"
                   aria-pressed={newParamIn === 'query'}
                   onClick={() => setNewParamIn('query')}
                   className={cn(
-                    'cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors',
+                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'query'
                       ? 'bg-card text-foreground shadow-2xs'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Query
+                  Filter (?cari)
                 </button>
               </div>
 
@@ -485,137 +659,166 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                 ref={newParamInputRef}
                 value={newParamName}
                 onChange={(e) => setNewParamName(e.target.value)}
-                aria-label="Nama parameter baru"
-                placeholder={newParamIn === 'path' ? 'mis. id, slug' : 'mis. cari, halaman'}
-                className="h-8 min-w-0 flex-1 bg-background/60 px-2.5 font-mono text-xs"
+                aria-label="Nama input baru"
+                placeholder={newParamIn === 'path' ? 'mis. id' : 'mis. cari'}
+                className="h-9 min-w-0 flex-1 bg-background/60 px-2.5 font-mono text-xs"
               />
 
-              <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2.5">
+              <Button type="submit" size="sm" variant="secondary" className="h-9 shrink-0 px-2.5">
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Tambah</span>
               </Button>
             </form>
-          </div>
+          </InspectorCard>
 
-          {params.length === 0 ? (
-            <div className="space-y-2.5 rounded-lg border border-dashed border-border p-3">
-              <p className="text-xs text-muted-foreground">
-                Belum ada parameter. Tambahkan di atas atau pilih contoh umum:
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_PARAM_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() =>
-                      addParam({
-                        name: preset.name,
-                        in: preset.in,
-                        type: preset.type,
-                        required: preset.required,
-                        example: preset.example,
-                      })
-                    }
-                    className="cursor-pointer rounded-md border border-border bg-background/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+          <InspectorCard>
+            {params.length === 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Belum ada input alamat. Tambah di atas atau pilih contoh umum:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_PARAM_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        addParam({
+                          name: preset.name,
+                          in: preset.in,
+                          type: preset.type,
+                          required: preset.required,
+                          example: preset.example,
+                        })
+                      }
+                      className="cursor-pointer rounded-md border border-border bg-secondary/45 px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="space-y-5">
-              {pathParams.length > 0 &&
-                renderParamList(
-                  'Path Parameter',
-                  ':param — bagian dari alamat URL, selalu wajib',
-                  pathParams,
-                )}
-              {queryParams.length > 0 &&
-                renderParamList(
-                  'Query Parameter',
-                  '?param — filter, pencarian, atau halaman',
-                  queryParams,
-                )}
-              <p className="text-[11px] text-muted-foreground">
-                Token parameter yang dibuat di sini dapat langsung disisipkan di tab Cara Kerja.
-              </p>
-            </div>
-          )}
+            ) : (
+              <div className="space-y-5">
+                {pathParams.length > 0 &&
+                  renderParamList(
+                    'ID di Alamat Web',
+                    'Selalu wajib diisi, misalnya /produk/42.',
+                    pathParams,
+                  )}
+                {queryParams.length > 0 &&
+                  renderParamList(
+                    'Filter & Pencarian',
+                    'Opsional untuk saring data, pencarian, atau nomor halaman.',
+                    queryParams,
+                  )}
+                <p className="text-xs text-muted-foreground">
+                  Input yang dibuat di sini bisa langsung disisipkan di tab Cara Kerja.
+                </p>
+              </div>
+            )}
+          </InspectorCard>
         </>
       )}
 
       {activeTab === 'access' && (
         <>
-          <div>
-            <Label htmlFor="endpoint-context" className="mb-1.5">
-              Kelompok Domain
-            </Label>
-            <Select
-              id="endpoint-context"
-              value={node.data.boundedContextId ?? ''}
-              onChange={(e) =>
-                updateEndpointData(node.id, {
-                  boundedContextId: e.target.value || null,
-                })
-              }
-            >
-              <option value="">Berdiri sendiri</option>
-              {contexts.map((ctx) => (
-                <option key={ctx.id} value={ctx.id}>
-                  {ctx.data.name}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <InspectorCard>
+            <div>
+              <Label htmlFor="endpoint-context" className="mb-1.5">
+                Masuk ke grup server
+              </Label>
+              <Select
+                id="endpoint-context"
+                value={node.data.boundedContextId ?? ''}
+                onChange={(e) =>
+                  updateEndpointData(node.id, {
+                    boundedContextId: e.target.value || null,
+                  })
+                }
+              >
+                <option value="">Berdiri sendiri</option>
+                {contexts.map((ctx) => (
+                  <option key={ctx.id} value={ctx.id}>
+                    {ctx.data.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
 
-          <div className="border-t border-border/70 pt-4">
-            <AccessControlEditor
-              value={node.data.access}
-              roles={project.prd.roles}
-              onChange={(access) => updateEndpointData(node.id, { access })}
-            />
-          </div>
+            <div className="space-y-2.5 border-t border-border/70 pt-4">
+              <AccessControlEditor
+                label="Siapa yang boleh memakai proses ini?"
+                value={node.data.access}
+                roles={project.prd.roles}
+                onChange={(access) => updateEndpointData(node.id, { access })}
+              />
+              {descendantEndpointCount > 0 && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Perubahan akses otomatis diterapkan ke {descendantEndpointCount} sub-proses di
+                  bawahnya.
+                </p>
+              )}
+              {isManualAccessOverride && accessSource && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/45 px-3 py-2 text-xs">
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    Diatur manual (berbeda dari {accessSource.label})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEndpointData(node.id, {
+                        access: cloneAccessControl(accessSource.access),
+                      })
+                    }
+                    className="shrink-0 cursor-pointer rounded-sm font-medium text-violet-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-violet-300"
+                  >
+                    Ikuti induk
+                  </button>
+                </div>
+              )}
+            </div>
+          </InspectorCard>
 
-          <div className="space-y-3 border-t border-border/70 pt-4">
+          <InspectorCard>
             <div>
               <Label htmlFor="endpoint-validation" className="mb-1.5">
-                Syarat / Validasi
+                Syarat sebelum diproses
               </Label>
               <Textarea
                 id="endpoint-validation"
                 rows={3}
                 value={node.data.validationRules}
                 onChange={(e) => updateEndpointData(node.id, { validationRules: e.target.value })}
-                placeholder="Contoh: Stok barang harus cukup, jumlah beli minimal 1"
-                className="min-h-[72px]"
+                placeholder="Mis. Stok barang harus cukup, jumlah minimal 1"
+                className="min-h-[76px]"
               />
             </div>
 
             <div>
               <Label htmlFor="endpoint-expected" className="mb-1.5">
-                Hasil yang Diharapkan
+                Hasil setelah selesai
               </Label>
               <Textarea
                 id="endpoint-expected"
                 rows={3}
                 value={node.data.expectedResult}
                 onChange={(e) => updateEndpointData(node.id, { expectedResult: e.target.value })}
-                placeholder="Contoh: Nomor nota muncul dan stok barang otomatis berkurang"
-                className="min-h-[72px]"
+                placeholder="Mis. Nota muncul dan stok barang otomatis berkurang"
+                className="min-h-[76px]"
               />
             </div>
-          </div>
 
-          <p className="flex items-start gap-2 border-t border-border/70 pt-3 text-[11px] leading-relaxed text-muted-foreground">
-            <ShieldCheck
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400"
-              aria-hidden="true"
-            />
-            <span>
-              Prompt endpoint otomatis menyertakan audit keamanan wajib OWASP Top 10:2025 &amp; basic security.
-            </span>
-          </p>
+            <p className="flex items-start gap-2 border-t border-border/70 pt-3 text-xs leading-relaxed text-muted-foreground">
+              <ShieldCheck
+                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <span>
+                Perintah AI untuk proses ini otomatis menyertakan pemeriksaan keamanan dasar (OWASP).
+              </span>
+            </p>
+          </InspectorCard>
         </>
       )}
     </InspectorLayout>

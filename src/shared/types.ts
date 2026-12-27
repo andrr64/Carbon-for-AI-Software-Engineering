@@ -146,12 +146,55 @@ export interface PageSection {
   grid?: PageSectionGrid;
 }
 
+export type PageContextNavType =
+  | 'none'
+  | 'sidebar'
+  | 'navbar'
+  | 'bottom_navbar'
+  | 'sidebar_navbar';
+
+export type PageContextNavItemKind = 'page' | 'modal' | 'link' | 'action';
+
+export interface PageContextNavItem {
+  id: string;
+  label: string;
+  kind: PageContextNavItemKind;
+  targetPageId?: string;
+  targetUrl?: string;
+  description?: string;
+}
+
+export interface PageContextNavigation {
+  type: PageContextNavType;
+  description: string;
+  items: PageContextNavItem[];
+}
+
+export type PageNavigation = PageContextNavigation;
+
+export interface PageContextNodeData {
+  kind: 'page_context';
+  name: string;
+  routePrefix?: string;
+  description: string;
+  color: string;
+  defaultAccess?: AccessControl;
+  navigation?: PageContextNavigation;
+}
+
+export type PageContentMode = 'description' | 'sections';
+
 export interface PageNodeData {
   kind: 'page';
   name: string;
   slugCode: string;
+  pageContextId?: string | null;
+  parentPageId?: string | null;
+  routePath?: string;
+  contentMode?: PageContentMode;
   description: string;
   sections?: PageSection[];
+  navigation?: PageContextNavigation;
   access: AccessControl;
   images: PageDesignImage[];
 }
@@ -159,8 +202,10 @@ export interface PageNodeData {
 export interface BoundedContextNodeData {
   kind: 'bounded_context';
   name: string;
+  routePrefix?: string;
   description: string;
   color: string;
+  defaultAccess?: AccessControl;
 }
 
 export type EndpointParamLocation = 'path' | 'query';
@@ -179,6 +224,8 @@ export interface EndpointNodeData {
   kind: 'endpoint';
   name: string;
   boundedContextId: string | null;
+  parentEndpointId?: string | null;
+  routePath?: string;
   crud: CrudOperation[];
   access: AccessControl;
   description: string;
@@ -218,6 +265,7 @@ export interface DatabaseNodeData {
 
 export type VcmNodeData =
   | PageNodeData
+  | PageContextNodeData
   | BoundedContextNodeData
   | EndpointNodeData
   | DatabaseNodeData;
@@ -235,18 +283,22 @@ export interface BaseVcmNode<T extends VcmNodeData> {
 
 export type VcmNode<T extends VcmNodeData = VcmNodeData> = T extends PageNodeData
   ? BaseVcmNode<PageNodeData>
-  : T extends BoundedContextNodeData
-    ? BaseVcmNode<BoundedContextNodeData>
-    : T extends EndpointNodeData
-      ? BaseVcmNode<EndpointNodeData>
-      : T extends DatabaseNodeData
-        ? BaseVcmNode<DatabaseNodeData>
-        : never;
+  : T extends PageContextNodeData
+    ? BaseVcmNode<PageContextNodeData>
+    : T extends BoundedContextNodeData
+      ? BaseVcmNode<BoundedContextNodeData>
+      : T extends EndpointNodeData
+        ? BaseVcmNode<EndpointNodeData>
+        : T extends DatabaseNodeData
+          ? BaseVcmNode<DatabaseNodeData>
+          : never;
 
 export type VcmEdgeKind =
   | 'page_to_page'
+  | 'page_to_page_context'
   | 'page_to_endpoint'
   | 'page_to_context'
+  | 'endpoint_to_endpoint'
   | 'database_relation';
 
 export interface PageToPageEdge {
@@ -254,6 +306,23 @@ export interface PageToPageEdge {
   source: string;
   target: string;
   kind: 'page_to_page';
+  label?: string;
+  isChildRoute?: boolean;
+}
+
+export interface EndpointToEndpointEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'endpoint_to_endpoint';
+  label?: string;
+}
+
+export interface PageToPageContextEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'page_to_page_context';
   label?: string;
 }
 
@@ -288,8 +357,10 @@ export interface DatabaseRelationEdge {
 
 export type VcmEdge =
   | PageToPageEdge
+  | PageToPageContextEdge
   | PageToEndpointEdge
   | PageToContextEdge
+  | EndpointToEndpointEdge
   | DatabaseRelationEdge;
 
 export interface ZoneWidths {

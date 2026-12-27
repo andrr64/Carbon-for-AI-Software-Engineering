@@ -1,24 +1,32 @@
 import type {
   BoundedContextNodeData,
   EndpointNodeData,
+  PageContextNodeData,
+  PageNodeData,
   VcmNode,
 } from './types';
 
 export const CANVAS_GRID_SIZE = 24;
 export const NODE_DEFAULT_WIDTH = 240;
+export const PAGE_WIDTH = NODE_DEFAULT_WIDTH;
+export const PAGE_SLOT_HEIGHT = 216;
 export const ENDPOINT_WIDTH = 240;
 export const ENDPOINT_HEIGHT = 136;
 
-export const CTX_PAD_X = 20;
+export const CTX_PAD_X = 28;
 export const CTX_HEADER_H = 64;
-export const CTX_PAD_BOTTOM = 20;
-export const CTX_COL_GAP = 20;
-export const CTX_ROW_GAP = 16;
-export const CTX_COL_PITCH = ENDPOINT_WIDTH + CTX_COL_GAP; // 260
-export const CTX_ROW_PITCH = ENDPOINT_HEIGHT + CTX_ROW_GAP; // 152
+export const PAGE_CTX_HEADER_H = 74;
+export const CTX_PAD_BOTTOM = 28;
+export const CTX_COL_GAP = 104;
+export const CTX_ROW_GAP = 56;
+export const PAGE_CTX_ROW_GAP = 64;
+export const CTX_COL_PITCH = ENDPOINT_WIDTH + CTX_COL_GAP; // 344
+export const CTX_ROW_PITCH = ENDPOINT_HEIGHT + CTX_ROW_GAP; // 192
+export const PAGE_CTX_COL_PITCH = PAGE_WIDTH + CTX_COL_GAP; // 344
+export const PAGE_CTX_ROW_PITCH = PAGE_SLOT_HEIGHT + PAGE_CTX_ROW_GAP; // 280
 
-export const MIN_CONTEXT_WIDTH = 300;
-export const MIN_CONTEXT_HEIGHT = 220;
+export const MIN_CONTEXT_WIDTH = 320;
+export const MIN_CONTEXT_HEIGHT = 240;
 
 export interface GridSlot {
   col: number;
@@ -31,6 +39,18 @@ export interface EndpointDragTargetResult {
   previewContextSize?: { width: number; height: number };
   previewGrid?: { cols: number; rows: number };
   activeSlot?: GridSlot;
+}
+
+export type ContainerDragTargetResult = EndpointDragTargetResult;
+
+export function estimatePageCardHeight(
+  page?: Pick<PageNodeData, 'contentMode' | 'sections' | 'navigation'>,
+): number {
+  const total = page?.contentMode === 'description' ? 0 : (page?.sections?.length ?? 0);
+  const navBonus = page?.navigation && page.navigation.type !== 'none' ? 22 : 0;
+  if (total === 0) return 172 + navBonus;
+  const shown = Math.min(4, total);
+  return 164 + navBonus + shown * 30 + (total > 4 ? 18 : 0);
 }
 
 export function snapToCanvasGrid(pos: { x: number; y: number }): { x: number; y: number } {
@@ -243,29 +263,219 @@ export function resolveEndpointDragTarget(
   };
 }
 
+export function getPageContextSlotPosition(
+  ctxPos: { x: number; y: number },
+  col: number,
+  row: number,
+): { x: number; y: number } {
+  return {
+    x: ctxPos.x + CTX_PAD_X + col * PAGE_CTX_COL_PITCH,
+    y: ctxPos.y + PAGE_CTX_HEADER_H + row * PAGE_CTX_ROW_PITCH,
+  };
+}
+
+export function getPageSlotFromPosition(
+  ctxPos: { x: number; y: number },
+  pos: { x: number; y: number },
+): GridSlot {
+  return {
+    col: Math.max(0, Math.round((pos.x - (ctxPos.x + CTX_PAD_X)) / PAGE_CTX_COL_PITCH)),
+    row: Math.max(0, Math.round((pos.y - (ctxPos.y + PAGE_CTX_HEADER_H)) / PAGE_CTX_ROW_PITCH)),
+  };
+}
+
+export function computeDynamicPageContextSize(
+  ctx: VcmNode<PageContextNodeData>,
+  childPages: Array<{
+    position: { x: number; y: number };
+    data?: Pick<PageNodeData, 'sections'>;
+  }>,
+): { width: number; height: number } {
+  const baseW = Math.max(MIN_CONTEXT_WIDTH, ctx.manualSize?.width ?? MIN_CONTEXT_WIDTH);
+  const baseH = Math.max(MIN_CONTEXT_HEIGHT, ctx.manualSize?.height ?? MIN_CONTEXT_HEIGHT);
+
+  if (childPages.length === 0) {
+    return { width: baseW, height: baseH };
+  }
+
+  let maxRight = 0;
+  let maxBottom = 0;
+  for (const page of childPages) {
+    const cardH = Math.max(PAGE_SLOT_HEIGHT, estimatePageCardHeight(page.data));
+    const right = page.position.x + PAGE_WIDTH - ctx.position.x + CTX_PAD_X;
+    const bottom = page.position.y + cardH - ctx.position.y + CTX_PAD_BOTTOM;
+    if (right > maxRight) maxRight = right;
+    if (bottom > maxBottom) maxBottom = bottom;
+  }
+
+  return {
+    width: Math.max(baseW, Math.ceil(maxRight)),
+    height: Math.max(baseH, Math.ceil(maxBottom)),
+  };
+}
+
+export function findNextFreePageContextSlot(
+  ctx: VcmNode<PageContextNodeData>,
+  childPages: VcmNode<PageNodeData>[],
+  preferredCols = 2,
+): GridSlot {
+  const occupied = new Set(
+    childPages.map((page) => {
+      const s = getPageSlotFromPosition(ctx.position, page.position);
+      return `${s.col}:${s.row}`;
+    }),
+  );
+
+  for (let row = 0; row <= 50; row += 1) {
+    for (let col = 0; col < preferredCols; col += 1) {
+      if (!occupied.has(`${col}:${row}`)) {
+        return { col, row };
+      }
+    }
+  }
+  return { col: 0, row: 51 };
+}
+
+export function resolvePageDragTarget(
+  pageId: string,
+  dragPos: { x: number; y: number },
+  currentContextId: string | null,
+  nodes: VcmNode[],
+): ContainerDragTargetResult {
+  const draggedNode = nodes.find(
+    (n): n is VcmNode<PageNodeData> => n.id === pageId && n.type === 'page',
+  );
+  const cx = dragPos.x + PAGE_WIDTH / 2;
+  const cy = dragPos.y + PAGE_SLOT_HEIGHT / 2;
+
+  let targetCtx: VcmNode<PageContextNodeData> | undefined;
+
+  for (const node of nodes) {
+    if (node.type !== 'page_context') continue;
+    const width = node.size?.width ?? MIN_CONTEXT_WIDTH;
+    const height = node.size?.height ?? MIN_CONTEXT_HEIGHT;
+    if (
+      cx >= node.position.x &&
+      cx <= node.position.x + width &&
+      cy >= node.position.y &&
+      cy <= node.position.y + height
+    ) {
+      targetCtx = node;
+      break;
+    }
+  }
+
+  if (!targetCtx && currentContextId) {
+    const ownCtx = nodes.find(
+      (n): n is VcmNode<PageContextNodeData> =>
+        n.id === currentContextId && n.type === 'page_context',
+    );
+    if (ownCtx) {
+      const ownW = ownCtx.size?.width ?? MIN_CONTEXT_WIDTH;
+      const ownH = ownCtx.size?.height ?? MIN_CONTEXT_HEIGHT;
+      if (
+        cx >= ownCtx.position.x &&
+        cx <= ownCtx.position.x + ownW + PAGE_CTX_COL_PITCH &&
+        cy >= ownCtx.position.y &&
+        cy <= ownCtx.position.y + ownH + PAGE_CTX_ROW_PITCH
+      ) {
+        targetCtx = ownCtx;
+      }
+    }
+  }
+
+  if (!targetCtx) {
+    return {
+      targetContextId: null,
+      snapPosition: snapToCanvasGrid(dragPos),
+    };
+  }
+
+  const otherChildren = nodes.filter(
+    (n): n is VcmNode<PageNodeData> =>
+      n.type === 'page' &&
+      n.id !== pageId &&
+      n.data.pageContextId === targetCtx.id,
+  );
+
+  const occupied = new Set<string>();
+  let maxCol = 0;
+  let maxRow = 0;
+  for (const page of otherChildren) {
+    const s = getPageSlotFromPosition(targetCtx.position, page.position);
+    occupied.add(`${s.col}:${s.row}`);
+    if (s.col > maxCol) maxCol = s.col;
+    if (s.row > maxRow) maxRow = s.row;
+  }
+
+  const desired = getPageSlotFromPosition(targetCtx.position, dragPos);
+  const slot = findNearestFreeContextSlot(desired, occupied);
+  if (slot.col > maxCol) maxCol = slot.col;
+  if (slot.row > maxRow) maxRow = slot.row;
+
+  const snapPosition = getPageContextSlotPosition(targetCtx.position, slot.col, slot.row);
+  const previewGrid = { cols: maxCol + 1, rows: maxRow + 1 };
+  const previewContextSize = computeDynamicPageContextSize(targetCtx, [
+    ...otherChildren,
+    { position: snapPosition, data: draggedNode?.data },
+  ]);
+
+  return {
+    targetContextId: targetCtx.id,
+    snapPosition,
+    previewContextSize,
+    previewGrid,
+    activeSlot: slot,
+  };
+}
+
 export function fitAllBoundedContextsToChildren(nodes: VcmNode[]): VcmNode[] {
-  const childrenByCtx = new Map<string, VcmNode<EndpointNodeData>[]>();
+  const endpointsByCtx = new Map<string, VcmNode<EndpointNodeData>[]>();
+  const pagesByCtx = new Map<string, VcmNode<PageNodeData>[]>();
+
   for (const node of nodes) {
     if (node.type === 'endpoint' && node.data.boundedContextId) {
-      const list = childrenByCtx.get(node.data.boundedContextId) ?? [];
+      const list = endpointsByCtx.get(node.data.boundedContextId) ?? [];
       list.push(node);
-      childrenByCtx.set(node.data.boundedContextId, list);
+      endpointsByCtx.set(node.data.boundedContextId, list);
+    } else if (node.type === 'page' && node.data.pageContextId) {
+      const list = pagesByCtx.get(node.data.pageContextId) ?? [];
+      list.push(node);
+      pagesByCtx.set(node.data.pageContextId, list);
     }
   }
 
   return nodes.map((node) => {
-    if (node.type !== 'bounded_context') return node;
-    const children = childrenByCtx.get(node.id) ?? [];
-    const nextSize = computeDynamicContextSize(node, children);
-    if (
-      node.size?.width === nextSize.width &&
-      node.size?.height === nextSize.height
-    ) {
-      return node;
+    if (node.type === 'bounded_context') {
+      const children = endpointsByCtx.get(node.id) ?? [];
+      const nextSize = computeDynamicContextSize(node, children);
+      if (
+        node.size?.width === nextSize.width &&
+        node.size?.height === nextSize.height
+      ) {
+        return node;
+      }
+      return {
+        ...node,
+        size: nextSize,
+      };
     }
-    return {
-      ...node,
-      size: nextSize,
-    };
+
+    if (node.type === 'page_context') {
+      const children = pagesByCtx.get(node.id) ?? [];
+      const nextSize = computeDynamicPageContextSize(node, children);
+      if (
+        node.size?.width === nextSize.width &&
+        node.size?.height === nextSize.height
+      ) {
+        return node;
+      }
+      return {
+        ...node,
+        size: nextSize,
+      };
+    }
+
+    return node;
   });
 }

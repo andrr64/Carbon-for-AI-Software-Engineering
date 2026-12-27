@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Globe, Lock, Server } from 'lucide-react';
+import { AlertTriangle, CornerDownRight, Globe, Lock, Server } from 'lucide-react';
 import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
 import { formatAccessSummary } from '@/shared/validation';
 
@@ -9,6 +9,10 @@ export interface EndpointNodeRenderData extends Record<string, unknown> {
   boundedContextName: string | null;
   roles: ProjectRole[];
   language: ProjectLanguage;
+  resolvedPath?: string;
+  parentPrefixPath?: string;
+  parentEndpointName?: string | null;
+  hasDuplicatePath?: boolean;
   dimmed?: boolean;
   highlighted?: boolean;
 }
@@ -21,8 +25,18 @@ const CRUD_BADGE_COLORS: Record<CrudOperation, string> = {
 };
 
 export const EndpointNode = memo(function EndpointNode({ data, selected, dragging }: NodeProps) {
-  const { nodeData, boundedContextName, roles, language, dimmed, highlighted } =
-    data as EndpointNodeRenderData;
+  const {
+    nodeData,
+    boundedContextName,
+    roles,
+    language,
+    resolvedPath,
+    parentPrefixPath,
+    parentEndpointName,
+    hasDuplicatePath,
+    dimmed,
+    highlighted,
+  } = data as EndpointNodeRenderData;
   const isPublic = nodeData.access.visibility === 'public';
   const accessLabel = formatAccessSummary(nodeData.access, roles, language);
 
@@ -65,6 +79,46 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
 
       <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>
 
+      {resolvedPath && (
+        <div
+          className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
+          title={
+            hasDuplicatePath
+              ? `${resolvedPath} (alamat API bentrok dengan aksi yang sama)`
+              : parentEndpointName
+                ? `Anak dari ${parentEndpointName} · ${resolvedPath}`
+                : resolvedPath
+          }
+        >
+          {parentEndpointName && (
+            <CornerDownRight
+              className="h-3 w-3 shrink-0 text-violet-600 dark:text-violet-400"
+              aria-hidden="true"
+            />
+          )}
+          <span className="min-w-0 truncate">
+            {parentPrefixPath && resolvedPath.startsWith(parentPrefixPath) ? (
+              <>
+                <span className="font-medium text-violet-700 dark:text-violet-300">
+                  {parentPrefixPath}
+                </span>
+                <span className="text-muted-foreground">
+                  {resolvedPath.slice(parentPrefixPath.length)}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">{resolvedPath}</span>
+            )}
+          </span>
+          {hasDuplicatePath && (
+            <AlertTriangle
+              className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
+              aria-label="Alamat API bentrok dengan proses lain"
+            />
+          )}
+        </div>
+      )}
+
       <div className="mt-1.5 flex flex-wrap gap-1">
         {nodeData.crud.length === 0 ? (
           <span className="text-[10px] italic text-muted-foreground">Belum pilih CRUD</span>
@@ -95,6 +149,13 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
           </span>
         )}
       </div>
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="endpoint-out"
+        className="!h-3 !w-3 !border-2 !border-card !bg-violet-500 dark:!bg-violet-400"
+      />
     </div>
   );
 });

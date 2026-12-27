@@ -18,6 +18,7 @@ export function App() {
     loadRecentProjects,
     reloadCurrentProjectFromDisk,
     flushPendingSync,
+    flushIfPending,
     showToast,
   } = useProjectStore();
   // Ensure theme store initializes DOM class on mount
@@ -26,6 +27,23 @@ export function App() {
   useEffect(() => {
     void loadRecentProjects();
   }, [loadRecentProjects]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      void flushIfPending();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushIfPending();
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushIfPending]);
 
   const handleReloadFromDisk = async () => {
     const ok = await reloadCurrentProjectFromDisk();

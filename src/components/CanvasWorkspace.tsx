@@ -20,6 +20,7 @@ import {
   Box,
   Copy,
   Database,
+  FolderKanban,
   GripVertical,
   Monitor,
   Plus,
@@ -32,12 +33,25 @@ import {
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
   NODE_DEFAULT_WIDTH,
+  PAGE_SLOT_HEIGHT,
   computeDynamicContextSize,
+  computeDynamicPageContextSize,
   resolveEndpointDragTarget,
+  resolvePageDragTarget,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
 import { computePendingDbMigration } from '@/shared/dbMigrations';
 import { formatDbCardinalityTag } from '@/shared/dbTypes';
+import {
+  findDuplicateEndpointPaths,
+  resolveEndpointHierarchy,
+} from '@/shared/endpointRoutes';
+import {
+  buildPageContextMap,
+  findDuplicatePageUrls,
+  resolvePageContextPrefix,
+  resolvePageHierarchy,
+} from '@/shared/pageRoutes';
 import {
   generateBuildPagePrompt,
   generateFeatureSlicePrompt,
@@ -70,10 +84,12 @@ import { InspectorPanel } from './inspector/InspectorPanel';
 import { BoundedContextNode } from './nodes/BoundedContextNode';
 import { DatabaseNode } from './nodes/DatabaseNode';
 import { EndpointNode } from './nodes/EndpointNode';
+import { PageContextNode } from './nodes/PageContextNode';
 import { PageNode } from './nodes/PageNode';
 
 const nodeTypes = {
   page: PageNode,
+  page_context: PageContextNode,
   bounded_context: BoundedContextNode,
   endpoint: EndpointNode,
   database: DatabaseNode,
@@ -139,16 +155,25 @@ const ADD_NODE_BUTTON_CONFIG: Record<
 > = {
   page: {
     label: 'Halaman',
-    title: 'Tambah Halaman / Layar Aplikasi (Browser)',
+    title: 'Tambah halaman baru',
     Icon: Monitor,
     hoverClass: 'hover:border-sky-500/50 hover:bg-sky-500/[0.06]',
     plusBadgeClass:
       'bg-sky-500/12 text-sky-600 group-hover:bg-sky-500 group-hover:text-white dark:bg-sky-500/20 dark:text-sky-300',
     iconClass: 'text-sky-600 dark:text-sky-400',
   },
+  page_context: {
+    label: 'Konteks Halaman',
+    title: 'Tambah grup halaman beserta awalan URL (mis. /admin, /karyawan)',
+    Icon: FolderKanban,
+    hoverClass: 'hover:border-sky-500/50 hover:bg-sky-500/[0.06]',
+    plusBadgeClass:
+      'bg-sky-500/12 text-sky-700 group-hover:bg-sky-600 group-hover:text-white dark:bg-sky-500/20 dark:text-sky-300',
+    iconClass: 'text-sky-700 dark:text-sky-400',
+  },
   endpoint: {
     label: 'Proses Server',
-    title: 'Tambah Proses Server (Endpoint)',
+    title: 'Tambah proses server baru',
     Icon: Server,
     hoverClass: 'hover:border-violet-500/50 hover:bg-violet-500/[0.06]',
     plusBadgeClass:
@@ -156,8 +181,8 @@ const ADD_NODE_BUTTON_CONFIG: Record<
     iconClass: 'text-violet-600 dark:text-violet-400',
   },
   bounded_context: {
-    label: 'Kelompok',
-    title: 'Tambah Kelompok Domain (Bounded Context)',
+    label: 'Konteks Server',
+    title: 'Tambah grup proses server',
     Icon: Box,
     hoverClass: 'hover:border-indigo-500/50 hover:bg-indigo-500/[0.06]',
     plusBadgeClass:
@@ -166,7 +191,7 @@ const ADD_NODE_BUTTON_CONFIG: Record<
   },
   database: {
     label: 'Tabel Data',
-    title: 'Tambah Tabel Penyimpanan Data (Database)',
+    title: 'Tambah tabel database baru',
     Icon: Database,
     hoverClass: 'hover:border-emerald-500/50 hover:bg-emerald-500/[0.06]',
     plusBadgeClass:
@@ -326,6 +351,10 @@ const GHOST_PREVIEW_CLASSES: Record<VcmNodeType, { box: string; pill: string }> 
     box: 'border-sky-500/80 bg-sky-500/12',
     pill: 'bg-sky-600/90 text-white',
   },
+  page_context: {
+    box: 'border-sky-500/80 bg-sky-500/12',
+    pill: 'bg-sky-700 text-white',
+  },
   bounded_context: {
     box: 'border-indigo-500/80 bg-indigo-500/12',
     pill: 'bg-indigo-600/90 text-white',
@@ -374,8 +403,9 @@ interface CanvasContextMenuState {
 
 const NODE_DELETE_LABELS: Record<VcmNodeType, string> = {
   page: 'Hapus Halaman',
+  page_context: 'Hapus Konteks Halaman',
   endpoint: 'Hapus Proses',
-  bounded_context: 'Hapus Kelompok',
+  bounded_context: 'Hapus Konteks Server',
   database: 'Hapus Tabel',
 };
 
@@ -476,7 +506,7 @@ function CanvasInner() {
   const rfNodes: Node[] = useMemo(() => {
     if (!project) return [];
     const sourceNodes = isStatic
-      ? project.nodes.filter((n) => n.type === 'page')
+      ? project.nodes.filter((n) => n.type === 'page' || n.type === 'page_context')
       : project.nodes;
 
     const contextMap = new Map(
@@ -484,16 +514,94 @@ function CanvasInner() {
         .filter((n) => n.type === 'bounded_context')
         .map((n) => [n.id, (n.data as BoundedContextNodeData).name]),
     );
+    const pageContextMap = buildPageContextMap(sourceNodes);
+    const pageRouteMap = resolvePageHierarchy(sourceNodes);
+    const endpointRouteMap = resolveEndpointHierarchy(sourceNodes);
+    const duplicatePageUrls = findDuplicatePageUrls(sourceNodes);
+    const duplicateEndpointPaths = findDuplicateEndpointPaths(sourceNodes);
 
     const sorted = [...sourceNodes].sort((a, b) => {
-      if (a.type === 'bounded_context' && b.type !== 'bounded_context') return -1;
-      if (a.type !== 'bounded_context' && b.type === 'bounded_context') return 1;
+      const aIsContainer = a.type === 'bounded_context' || a.type === 'page_context';
+      const bIsContainer = b.type === 'bounded_context' || b.type === 'page_context';
+      if (aIsContainer && !bIsContainer) return -1;
+      if (!aIsContainer && bIsContainer) return 1;
       return 0;
     });
 
     return sorted.map((node) => {
       const isHighlighted = highlightedNodeIds ? highlightedNodeIds.has(node.id) : false;
       const isDimmed = highlightedNodeIds ? !isHighlighted : false;
+
+      if (node.type === 'page_context') {
+        const childPages = sourceNodes.filter(
+          (n) => n.type === 'page' && n.data.pageContextId === node.id,
+        );
+        const pageCount = childPages.length;
+        let width = node.size?.width ?? MIN_CONTEXT_WIDTH;
+        let height = node.size?.height ?? MIN_CONTEXT_HEIGHT;
+        let dropPreview: {
+          activeSlot: { col: number; row: number };
+          cols: number;
+          rows: number;
+        } | null = null;
+
+        if (
+          dragPreview?.nodeType === 'page' &&
+          dragPreview.targetContextId === node.id &&
+          dragPreview.previewContextSize &&
+          dragPreview.previewGrid &&
+          dragPreview.activeSlot
+        ) {
+          width = dragPreview.previewContextSize.width;
+          height = dragPreview.previewContextSize.height;
+          dropPreview = {
+            activeSlot: dragPreview.activeSlot,
+            cols: dragPreview.previewGrid.cols,
+            rows: dragPreview.previewGrid.rows,
+          };
+        } else if (
+          dragPreview?.nodeType === 'page' &&
+          dragPreview.targetContextId !== node.id &&
+          childPages.some((pg) => pg.id === dragPreview.nodeId)
+        ) {
+          const remaining = childPages.filter((pg) => pg.id !== dragPreview.nodeId);
+          const shrunk = computeDynamicPageContextSize(
+            node,
+            remaining.map((pg) => ({
+              position: pg.position,
+              data: pg.type === 'page' ? pg.data : undefined,
+            })),
+          );
+          width = shrunk.width;
+          height = shrunk.height;
+        }
+
+        return {
+          id: node.id,
+          type: 'page_context',
+          position: node.position,
+          zIndex: 0,
+          selected: selectedNodeId === node.id,
+          className: snappingNodeId === node.id ? 'is-snapping' : undefined,
+          style: {
+            width,
+            height,
+            ...(selectedNodeId === node.id
+              ? {}
+              : { transition: 'width 150ms ease, height 150ms ease' }),
+          },
+          data: {
+            nodeData: node.data,
+            pageCount,
+            roles: project.prd.roles,
+            language: project.prd.language,
+            isStatic,
+            highlighted: isHighlighted,
+            dimmed: isDimmed,
+            dropPreview,
+          },
+        };
+      }
 
       if (node.type === 'bounded_context') {
         const childEndpoints = project.nodes.filter(
@@ -509,7 +617,8 @@ function CanvasInner() {
         } | null = null;
 
         if (
-          dragPreview?.targetContextId === node.id &&
+          dragPreview?.nodeType === 'endpoint' &&
+          dragPreview.targetContextId === node.id &&
           dragPreview.previewContextSize &&
           dragPreview.previewGrid &&
           dragPreview.activeSlot
@@ -549,6 +658,8 @@ function CanvasInner() {
           data: {
             nodeData: node.data,
             endpointCount,
+            roles: project.prd.roles,
+            language: project.prd.language,
             highlighted: isHighlighted,
             dimmed: isDimmed,
             dropPreview,
@@ -558,6 +669,8 @@ function CanvasInner() {
 
       if (node.type === 'endpoint') {
         const epData = node.data as EndpointNodeData;
+        const epRoute = endpointRouteMap.get(node.id);
+        const resolvedPath = epRoute?.fullPath;
         return {
           id: node.id,
           type: 'endpoint',
@@ -572,6 +685,44 @@ function CanvasInner() {
               : null,
             roles: project.prd.roles,
             language: project.prd.language,
+            resolvedPath,
+            parentPrefixPath: epRoute?.parentPrefixPath,
+            parentEndpointName: epRoute?.parentEndpointName ?? null,
+            hasDuplicatePath: resolvedPath
+              ? duplicateEndpointPaths.has(resolvedPath) &&
+                (duplicateEndpointPaths.get(resolvedPath)?.includes(node.id) ?? false)
+              : false,
+            highlighted: isHighlighted,
+            dimmed: isDimmed,
+          },
+        };
+      }
+
+      if (node.type === 'page') {
+        const pageData = node.data as PageNodeData;
+        const pageCtx = pageData.pageContextId
+          ? pageContextMap.get(pageData.pageContextId)
+          : undefined;
+        const contextPrefix = pageCtx ? resolvePageContextPrefix(pageCtx.data) : null;
+        const pageRoute = pageRouteMap.get(node.id);
+        const resolvedUrl = pageRoute?.fullUrl ?? '/';
+        return {
+          id: node.id,
+          type: 'page',
+          position: node.position,
+          zIndex: 20,
+          selected: selectedNodeId === node.id,
+          className: snappingNodeId === node.id ? 'is-snapping' : undefined,
+          data: {
+            nodeData: pageData,
+            roles: project.prd.roles,
+            language: project.prd.language,
+            resolvedUrl,
+            contextPrefix,
+            parentPageName: pageRoute?.parentPageName ?? null,
+            parentPrefixPath: pageRoute?.parentPrefixPath,
+            hasDuplicateUrl: duplicatePageUrls.has(resolvedUrl),
+            isStatic,
             highlighted: isHighlighted,
             dimmed: isDimmed,
           },
@@ -601,7 +752,10 @@ function CanvasInner() {
     if (!project) return [];
     const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
     const visibleEdges = isStatic
-      ? project.edges.filter((edge) => edge.kind === 'page_to_page')
+      ? project.edges.filter(
+          (edge) =>
+            edge.kind === 'page_to_page' || edge.kind === 'page_to_page_context',
+        )
       : project.edges;
 
     return visibleEdges.map((edge) => {
@@ -609,8 +763,16 @@ function CanvasInner() {
       const isDimmed = highlightedEdgeIds ? !isHighlighted : false;
 
       if (edge.kind === 'page_to_page') {
+        const isChild = Boolean(edge.isChildRoute);
         const label =
-          edge.label?.trim() || (project.prd.language === 'id' ? 'Navigasi' : 'Link');
+          edge.label?.trim() ||
+          (isChild
+            ? project.prd.language === 'id'
+              ? 'Sub-halaman'
+              : 'Child Route'
+            : project.prd.language === 'id'
+              ? 'Navigasi'
+              : 'Link');
 
         return {
           id: edge.id,
@@ -618,6 +780,68 @@ function CanvasInner() {
           target: edge.target,
           sourceHandle: 'page-out',
           targetHandle: 'page-in',
+          interactionWidth: 24,
+          selected: selectedEdgeId === edge.id,
+          label,
+          labelStyle: {
+            fill: theme === 'dark' ? '#7dd3fc' : '#0369a1',
+            fontSize: 11,
+            fontWeight: 600,
+          },
+          labelBgStyle: {
+            fill: theme === 'dark' ? '#18181b' : '#ffffff',
+            fillOpacity: 0.94,
+          },
+          style: {
+            stroke: isChild ? '#0284c7' : '#0ea5e9',
+            strokeDasharray: isChild ? '6 3' : undefined,
+            strokeWidth: selectedEdgeId === edge.id ? 3 : 2,
+            opacity: isDimmed ? 0.2 : 1,
+          },
+        };
+      }
+
+      if (edge.kind === 'endpoint_to_endpoint') {
+        const label =
+          edge.label?.trim() || (project.prd.language === 'id' ? 'Sub-proses' : 'Sub-route');
+
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: 'endpoint-out',
+          targetHandle: 'endpoint-in',
+          interactionWidth: 24,
+          selected: selectedEdgeId === edge.id,
+          label,
+          labelStyle: {
+            fill: theme === 'dark' ? '#c4b5fd' : '#6d28d9',
+            fontSize: 11,
+            fontWeight: 600,
+          },
+          labelBgStyle: {
+            fill: theme === 'dark' ? '#18181b' : '#ffffff',
+            fillOpacity: 0.94,
+          },
+          style: {
+            stroke: '#8b5cf6',
+            strokeDasharray: '6 3',
+            strokeWidth: selectedEdgeId === edge.id ? 3 : 2,
+            opacity: isDimmed ? 0.2 : 1,
+          },
+        };
+      }
+
+      if (edge.kind === 'page_to_page_context') {
+        const label =
+          edge.label?.trim() || (project.prd.language === 'id' ? 'Masuk Area' : 'Enter Area');
+
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: 'page-out',
+          targetHandle: 'page-context-in',
           interactionWidth: 24,
           selected: selectedEdgeId === edge.id,
           label,
@@ -824,6 +1048,26 @@ function CanvasInner() {
     const storeNode = project.nodes.find((n) => n.id === rfNode.id);
     if (!storeNode) return null;
 
+    if (storeNode.type === 'page') {
+      const res = resolvePageDragTarget(
+        storeNode.id,
+        rfNode.position,
+        storeNode.data.pageContextId ?? null,
+        project.nodes,
+      );
+      return {
+        nodeId: storeNode.id,
+        nodeType: 'page',
+        snapPosition: clampPositionToLayer('page', res.snapPosition, zones),
+        width: rfNode.measured?.width ?? NODE_DEFAULT_WIDTH,
+        height: rfNode.measured?.height ?? PAGE_SLOT_HEIGHT,
+        targetContextId: res.targetContextId,
+        previewContextSize: res.previewContextSize,
+        previewGrid: res.previewGrid,
+        activeSlot: res.activeSlot,
+      };
+    }
+
     if (storeNode.type === 'endpoint') {
       const res = resolveEndpointDragTarget(
         storeNode.id,
@@ -850,11 +1094,11 @@ function CanvasInner() {
       zones,
     );
     const width =
-      storeNode.type === 'bounded_context'
+      storeNode.type === 'bounded_context' || storeNode.type === 'page_context'
         ? (storeNode.size?.width ?? MIN_CONTEXT_WIDTH)
         : (rfNode.measured?.width ?? NODE_DEFAULT_WIDTH);
     const height =
-      storeNode.type === 'bounded_context'
+      storeNode.type === 'bounded_context' || storeNode.type === 'page_context'
         ? (storeNode.size?.height ?? MIN_CONTEXT_HEIGHT)
         : (rfNode.measured?.height ?? 140);
 
@@ -903,7 +1147,12 @@ function CanvasInner() {
 
   const handleConnect = (connection: Connection) => {
     if (!connection.source || !connection.target) return;
-    const res = connectNodes(connection.source, connection.target);
+    const isReverseContainerDrag =
+      connection.sourceHandle === 'page-context-in' ||
+      connection.sourceHandle === 'context-in';
+    const sourceId = isReverseContainerDrag ? connection.target : connection.source;
+    const targetId = isReverseContainerDrag ? connection.source : connection.target;
+    const res = connectNodes(sourceId, targetId);
     if (!res.ok && res.reason) {
       showToast(res.reason);
     }
@@ -917,7 +1166,10 @@ function CanvasInner() {
 
     let promptText: string | undefined;
     let promptLabel: string | undefined;
-    if (storeEdge?.kind === 'page_to_page') {
+    if (
+      storeEdge?.kind === 'page_to_page' ||
+      storeEdge?.kind === 'page_to_page_context'
+    ) {
       promptText = generatePageNavigationPrompt(project, edge.id);
       promptLabel = 'Salin Prompt Alur Halaman';
     } else if (
@@ -975,6 +1227,7 @@ function CanvasInner() {
               Tambah:
             </span>
             <AddNodeButton type="page" onClick={() => addNode('page')} />
+            <AddNodeButton type="page_context" onClick={() => addNode('page_context')} />
             {!isStatic && (
               <>
                 <AddNodeButton type="endpoint" onClick={() => addNode('endpoint')} />
@@ -1025,6 +1278,10 @@ function CanvasInner() {
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <AddNodeButton type="page" onClick={() => addNode('page')} />
+                  <AddNodeButton
+                    type="page_context"
+                    onClick={() => addNode('page_context')}
+                  />
                   {!isStatic && (
                     <>
                       <AddNodeButton type="endpoint" onClick={() => addNode('endpoint')} />
@@ -1160,6 +1417,7 @@ function CanvasInner() {
               zoomable
               nodeColor={(n) => {
                 if (n.type === 'page') return '#38bdf8';
+                if (n.type === 'page_context') return '#0369a1';
                 if (n.type === 'bounded_context') return '#6366f1';
                 if (n.type === 'endpoint') return '#a78bfa';
                 return '#34d399';

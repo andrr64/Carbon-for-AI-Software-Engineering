@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, GitBranch } from 'lucide-react';
+import { AlertTriangle, Copy, GitBranch } from 'lucide-react';
 import { generateFeatureSlicePrompt } from '@/shared/prompts';
 import type { SliceStatus } from '@/shared/types';
 import { resolveVerticalSlice } from '@/shared/validation';
@@ -7,7 +6,8 @@ import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { InspectorLayout } from './InspectorLayout';
+import { InspectorDisclosure } from './InspectorDisclosure';
+import { InspectorCard, InspectorLayout } from './InspectorLayout';
 
 interface SliceEdgeInspectorProps {
   edgeId: string;
@@ -37,7 +37,6 @@ const STATUS_OPTIONS: Array<{
 
 export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
   const { project, updateSliceStatus, deleteEdge, showToast } = useProjectStore();
-  const [showRawPrompt, setShowRawPrompt] = useState(false);
 
   if (!project) return null;
 
@@ -45,7 +44,6 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
   if (!slice) return null;
 
   const promptText = generateFeatureSlicePrompt(project, edgeId);
-  const dbCount = project.nodes.filter((n) => n.type === 'database').length;
 
   const targetTitle =
     slice.kind === 'page_to_endpoint'
@@ -54,121 +52,113 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
 
   const handleCopyPrompt = async () => {
     await window.vcmApi.copyText(promptText);
-    showToast('Prompt Fitur tersalin ke clipboard');
+    showToast('Perintah fitur tersalin');
   };
 
   return (
     <InspectorLayout
-      icon={<GitBranch className="h-4 w-4" />}
+      icon={<GitBranch className="h-4 w-4" aria-hidden="true" />}
       iconBadgeClass="bg-sky-500/12 text-sky-600 dark:text-sky-400"
-      typeLabel="Jalur Fitur"
+      typeLabel="Alur Fitur"
       title={`${slice.page.data.name} → ${targetTitle}`}
+      scrollResetKey={edgeId}
       banner={
         slice.mismatch.hasWarning &&
         slice.mismatch.reason && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+            className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200"
           >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+              aria-hidden="true"
+            />
             <div>
-              <p className="font-semibold">Hak akses tidak cocok</p>
+              <p className="font-semibold">Aturan akses tidak cocok</p>
               <p className="mt-0.5 opacity-90">{slice.mismatch.reason}</p>
             </div>
           </div>
         )
       }
-      deleteLabel="Putuskan garis fitur"
+      deleteLabel="Hapus hubungan ini"
       onDelete={() => deleteEdge(edgeId)}
     >
-      <div className="space-y-2.5 text-xs">
-        <div>
-          <span className="text-[11px] text-muted-foreground">Dari Halaman</span>
-          <p className="font-medium text-foreground">{slice.page.data.name}</p>
+      <InspectorCard>
+        <div className="space-y-3 text-[13px]">
+          <div>
+            <span className="text-xs text-muted-foreground">Dari Halaman</span>
+            <p className="font-medium text-foreground">{slice.page.data.name}</p>
+          </div>
+
+          {slice.kind === 'page_to_endpoint' ? (
+            <div>
+              <span className="text-xs text-muted-foreground">Ke Proses Server</span>
+              <p className="font-medium text-foreground">
+                {slice.endpoint.data.name}{' '}
+                <span className="font-normal text-muted-foreground">
+                  ({slice.boundedContext ? slice.boundedContext.data.name : 'Berdiri sendiri'})
+                </span>
+              </p>
+            </div>
+          ) : (
+            <div>
+              <span className="text-xs text-muted-foreground">Ke Grup Server</span>
+              <p className="font-medium text-foreground">{slice.boundedContext.data.name}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {slice.childEndpoints.length > 0
+                  ? `${slice.childEndpoints.length} proses terdaftar (${slice.childEndpoints.map((e) => e.data.name).join(', ')})`
+                  : 'Proses server akan dibuat otomatis oleh AI.'}
+              </p>
+            </div>
+          )}
+
+          <p className="text-xs text-muted-foreground">
+            AI akan menyesuaikan tabel data secara otomatis.
+          </p>
         </div>
 
-        {slice.kind === 'page_to_endpoint' ? (
-          <div>
-            <span className="text-[11px] text-muted-foreground">Ke Proses Server</span>
-            <p className="font-medium text-foreground">
-              {slice.endpoint.data.name}{' '}
-              <span className="font-normal text-muted-foreground">
-                ({slice.boundedContext ? slice.boundedContext.data.name : 'Berdiri sendiri'})
-              </span>
-            </p>
+        <div className="space-y-2.5 border-t border-border/70 pt-4">
+          <Label>Status Pengerjaan</Label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {STATUS_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={slice.edge.status === opt.value}
+                onClick={() => updateSliceStatus(edgeId, opt.value)}
+                className={cn(
+                  'flex cursor-pointer items-center justify-center rounded-lg border px-2 py-2.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  slice.edge.status === opt.value
+                    ? opt.activeClass
+                    : 'border-border bg-secondary/35 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className="text-xs font-semibold">{opt.label}</span>
+              </button>
+            ))}
           </div>
-        ) : (
-          <div>
-            <span className="text-[11px] text-muted-foreground">Ke Kelompok Domain</span>
-            <p className="font-medium text-foreground">{slice.boundedContext.data.name}</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {slice.childEndpoints.length > 0
-                ? `${slice.childEndpoints.length} proses terdaftar (${slice.childEndpoints.map((e) => e.data.name).join(', ')})`
-                : 'Proses server akan dibuat otomatis oleh AI.'}
-            </p>
-          </div>
-        )}
-
-        <p className="text-[11px] text-muted-foreground">
-          {dbCount} tabel di <code className="text-foreground">docs/specs/SCHEMA.md</code> dipilih otomatis oleh AI.
-        </p>
-      </div>
-
-      <div className="space-y-2 border-t border-border/70 pt-4">
-        <Label>Status Pengerjaan</Label>
-        <div className="grid grid-cols-3 gap-1.5">
-          {STATUS_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              aria-pressed={slice.edge.status === opt.value}
-              onClick={() => updateSliceStatus(edgeId, opt.value)}
-              className={cn(
-                'flex cursor-pointer items-center justify-center rounded-lg border px-2 py-2 text-center transition-colors',
-                slice.edge.status === opt.value
-                  ? opt.activeClass
-                  : 'border-border bg-background/50 text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <span className="text-xs font-semibold">{opt.label}</span>
-            </button>
-          ))}
         </div>
-      </div>
+      </InspectorCard>
 
-      <div className="space-y-2.5 border-t border-border/70 pt-4">
+      <InspectorCard>
         <div>
-          <Label>Prompt AI</Label>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Salin prompt ini untuk membangun fitur bersama AI Coding Agent.
+          <Label>Perintah AI</Label>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Salin perintah ini lalu tempel ke AI editor untuk membangun fitur.
           </p>
         </div>
 
         <Button onClick={() => void handleCopyPrompt()} className="w-full">
-          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Salin Prompt Fitur</span>
+          <Copy className="h-4 w-4" aria-hidden="true" />
+          <span>Salin Perintah untuk AI</span>
         </Button>
 
-        <button
-          type="button"
-          aria-expanded={showRawPrompt}
-          onClick={() => setShowRawPrompt((v) => !v)}
-          className="flex w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {showRawPrompt ? (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>Lihat isi prompt</span>
-        </button>
-
-        {showRawPrompt && (
-          <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-background/60 p-3 font-mono text-[11px] leading-relaxed text-foreground">
+        <InspectorDisclosure title="Lihat isi perintah">
+          <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground">
             {promptText}
           </pre>
-        )}
-      </div>
+        </InspectorDisclosure>
+      </InspectorCard>
     </InspectorLayout>
   );
 }

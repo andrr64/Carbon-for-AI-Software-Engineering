@@ -14,7 +14,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { InspectorLayout } from './InspectorLayout';
+import { InspectorDisclosure } from './InspectorDisclosure';
+import { InspectorCard, InspectorLayout } from './InspectorLayout';
 
 interface DbRelationInspectorProps {
   edge: DatabaseRelationEdge;
@@ -60,26 +61,33 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
     },
   ];
 
+  const advancedSummary =
+    edge.sourceColumn && edge.targetColumn
+      ? `${srcName}.${edge.sourceColumn} → ${tgtName}.${edge.targetColumn}`
+      : 'Pilih kolom penghubung & aturan hapus';
+
   return (
     <InspectorLayout
-      icon={<Link2 className="h-4 w-4" />}
+      icon={<Link2 className="h-4 w-4" aria-hidden="true" />}
       iconBadgeClass="bg-teal-500/12 text-teal-700 dark:text-teal-400"
       typeLabel="Relasi Tabel"
       title={`${srcName} ↔ ${tgtName}`}
+      scrollResetKey={edge.id}
       deleteLabel="Hapus relasi ini"
       onDelete={() => deleteEdge(edge.id)}
     >
-      <div className="space-y-3">
+      <InspectorCard>
         {isFkOwned && originCol && (
-          <p className="rounded-md border border-teal-500/35 bg-teal-500/10 px-2.5 py-1.5 text-[11px] text-teal-900 dark:text-teal-200">
-            Tersinkron dengan Foreign Key{' '}
+          <p className="rounded-lg border border-teal-500/35 bg-teal-500/10 px-3 py-2 text-xs text-teal-900 dark:text-teal-200">
+            Mengikuti kolom penghubung{' '}
             <span className="font-mono font-semibold">
               {tgtName}.{originCol.name}
             </span>
+            .
           </p>
         )}
 
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-xs">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/45 px-3.5 py-2.5 text-sm">
           <span className="truncate font-mono font-semibold text-foreground">{srcName}</span>
           <Button
             type="button"
@@ -87,22 +95,22 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
             size="icon"
             disabled={isFkOwned}
             onClick={() => updateDbRelation(edge.id, { swapDirection: true })}
-            className="h-7 w-7 shrink-0"
+            className="h-8 w-8 shrink-0"
             aria-label="Tukar urutan tabel"
             title={
               isFkOwned
-                ? 'Arah mengikuti kolom Foreign Key yang terhubung'
+                ? 'Arah mengikuti kolom penghubung yang terhubung'
                 : 'Tukar urutan tabel'
             }
           >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
+            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
           </Button>
           <span className="truncate font-mono font-semibold text-foreground">{tgtName}</span>
         </div>
 
         <div className="space-y-2">
-          <Label>Kardinalitas</Label>
-          <div className="space-y-1.5">
+          <Label>Jenis Hubungan</Label>
+          <div className="space-y-2">
             {options.map((opt) => (
               <button
                 key={opt.value}
@@ -110,27 +118,31 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
                 aria-pressed={edge.cardinality === opt.value}
                 onClick={() => updateDbRelation(edge.id, { cardinality: opt.value })}
                 className={cn(
-                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border p-2.5 text-left text-xs transition-colors',
+                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   edge.cardinality === opt.value
                     ? 'border-teal-500/70 bg-teal-500/12 text-teal-900 dark:text-teal-100'
-                    : 'border-border bg-background/50 text-muted-foreground hover:border-ring hover:text-foreground',
+                    : 'border-border bg-secondary/35 text-muted-foreground hover:border-ring hover:text-foreground',
                 )}
               >
                 <span>{opt.sentence}</span>
-                <span className="shrink-0 rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <span className="shrink-0 rounded bg-card px-2 py-0.5 font-mono text-xs text-muted-foreground">
                   {opt.tag}
                 </span>
               </button>
             ))}
           </div>
         </div>
-      </div>
+      </InspectorCard>
 
-      <div className="space-y-2.5 border-t border-border/70 pt-4">
-        <Label>Detail Foreign Key</Label>
-        <div className="grid grid-cols-2 gap-2">
+      <InspectorCard>
+        <InspectorDisclosure
+          title="Pengaturan lanjutan (Kolom & Hapus)"
+          summary={advancedSummary}
+          defaultOpen={false}
+        >
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <Label htmlFor="db-rel-src-col" className="mb-1 text-[11px]">
+            <Label htmlFor="db-rel-src-col" className="mb-1 text-xs">
               Kolom {srcName}
             </Label>
             <Select
@@ -139,7 +151,7 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
               onChange={(e) =>
                 updateDbRelation(edge.id, { sourceColumn: e.target.value || undefined })
               }
-              className="h-8 bg-background/60 px-2 font-mono text-xs"
+              className="h-9 bg-background/60 px-2 font-mono text-xs"
             >
               {!isFkOwned && <option value="">Belum dipilih</option>}
               {srcCols.map((opt) => (
@@ -151,7 +163,7 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
             </Select>
           </div>
           <div>
-            <Label htmlFor="db-rel-tgt-col" className="mb-1 text-[11px]">
+            <Label htmlFor="db-rel-tgt-col" className="mb-1 text-xs">
               Kolom {tgtName}
             </Label>
             <Select
@@ -161,7 +173,7 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
               onChange={(e) =>
                 updateDbRelation(edge.id, { targetColumn: e.target.value || undefined })
               }
-              className="h-8 bg-background/60 px-2 font-mono text-xs disabled:opacity-75"
+              className="h-9 bg-background/60 px-2 font-mono text-xs disabled:opacity-75"
             >
               {!isFkOwned && <option value="">Belum dipilih</option>}
               {tgtCols.map((opt) => (
@@ -175,8 +187,8 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
         </div>
 
         <div>
-          <Label htmlFor="db-rel-ondelete" className="mb-1 text-[11px]">
-            Saat {srcName} Dihapus (On Delete)
+          <Label htmlFor="db-rel-ondelete" className="mb-1 text-xs">
+            Saat {srcName} dihapus
           </Label>
           <Select
             id="db-rel-ondelete"
@@ -186,9 +198,9 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
                 onDelete: (e.target.value || undefined) as DbOnDeleteAction | undefined,
               })
             }
-            className="h-8 bg-background/60 px-2 text-xs"
+            className="h-9 bg-background/60 px-2 text-xs"
           >
-            {!isFkOwned && <option value="">Default (AI tentukan)</option>}
+            {!isFkOwned && <option value="">Otomatis</option>}
             {ON_DELETE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {lang === 'id' ? opt.labelId : opt.labelEn}
@@ -196,18 +208,21 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
             ))}
           </Select>
         </div>
-      </div>
 
-      <div className="border-t border-border/70 pt-4">
-        <Label htmlFor="db-rel-label" className="mb-1.5">Label Kustom (Opsional)</Label>
-        <Input
-          id="db-rel-label"
-          value={edge.label ?? ''}
-          onChange={(e) => updateDbRelation(edge.id, { label: e.target.value })}
-          placeholder="Kosongkan untuk memakai kalimat otomatis"
-          className="text-xs"
-        />
-      </div>
+        <div>
+          <Label htmlFor="db-rel-label" className="mb-1 text-xs">
+            Label garis kustom (opsional)
+          </Label>
+          <Input
+            id="db-rel-label"
+            value={edge.label ?? ''}
+            onChange={(e) => updateDbRelation(edge.id, { label: e.target.value })}
+            placeholder="Kosongkan untuk kalimat otomatis"
+            className="h-9 text-sm"
+          />
+        </div>
+        </InspectorDisclosure>
+      </InspectorCard>
     </InspectorLayout>
   );
 }

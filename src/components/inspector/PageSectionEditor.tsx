@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { PAGE_SECTION_PRESETS, hasLegacySectionHeadings } from '@/shared/pageSections';
 import type {
   PageSection,
   PageSectionGridColumns,
   PageSectionGridItem,
 } from '@/shared/types';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,11 +34,23 @@ interface PageSectionEditorProps {
   onConvertLegacy?: () => void;
 }
 
-function syncTextareaHeight(el: HTMLTextAreaElement | null): void {
-  if (!el) return;
-  el.style.height = '0px';
-  const borderHeight = el.offsetHeight - el.clientHeight;
-  el.style.height = `${el.scrollHeight + borderHeight}px`;
+const FRIENDLY_PRESET_LABELS: Record<string, string> = {
+  Hero: 'Banner Atas',
+  Fitur: 'Fitur',
+  'Tabel / Data': 'Tabel Data',
+  Form: 'Formulir',
+  Pricing: 'Daftar Harga',
+  Testimoni: 'Testimoni',
+  FAQ: 'Tanya Jawab',
+  Footer: 'Bagian Bawah',
+};
+
+function getFirstPreviewLine(content: string): string {
+  const line = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  return line ?? '';
 }
 
 export function PageSectionEditor({
@@ -56,7 +69,7 @@ export function PageSectionEditor({
   onRemoveGridItem,
   onConvertLegacy,
 }: PageSectionEditorProps) {
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<{
     id: string;
     target: 'title' | 'content';
@@ -66,7 +79,7 @@ export function PageSectionEditor({
   const contentRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   useEffect(() => {
-    setCollapsedIds({});
+    setExpandedId(null);
     setPendingFocus(null);
   }, [pageId]);
 
@@ -80,15 +93,7 @@ export function PageSectionEditor({
       el.focus();
       setPendingFocus(null);
     }
-  }, [pendingFocus, sections]);
-
-  useLayoutEffect(() => {
-    for (const sec of sections) {
-      if (!collapsedIds[sec.id]) {
-        syncTextareaHeight(contentRefs.current[sec.id]);
-      }
-    }
-  }, [pageId, sections, collapsedIds]);
+  }, [pendingFocus, sections, expandedId]);
 
   const handleAddSection = (options?: {
     title?: string;
@@ -97,218 +102,211 @@ export function PageSectionEditor({
   }) => {
     const createdId = onAdd(options);
     if (!createdId) return;
+    setExpandedId(createdId);
     setPendingFocus({
       id: createdId,
       target: options?.title?.trim() ? 'content' : 'title',
     });
   };
 
-  const toggleCollapse = (sectionId: string) => {
-    setCollapsedIds((prev) => ({
-      ...prev,
-      [sectionId]: !prev[sectionId],
-    }));
+  const handleRemoveSection = (sectionId: string) => {
+    if (expandedId === sectionId) {
+      setExpandedId(null);
+    }
+    onRemove(sectionId);
   };
 
   const showConvertLegacy =
     sections.length === 0 && Boolean(onConvertLegacy) && hasLegacySectionHeadings(legacyDescription);
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <Label>Section Halaman ({sections.length})</Label>
+    <div className="space-y-3.5">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <Label>Susunan Section ({sections.length})</Label>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Klik salah satu baris untuk membuka atau mengedit.
+          </p>
+        </div>
         <Button
           type="button"
           variant="secondary"
-          size="xs"
+          size="sm"
           onClick={() => handleAddSection()}
-          title="Tambah section baru di bawah"
+          className="shrink-0"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Tambah</span>
         </Button>
       </div>
 
       {sections.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-border bg-background/40 px-3 py-4 text-center">
+        <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-secondary/35 px-4 py-5 text-center">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Belum ada section. Susun bagian halaman dari atas ke bawah.
+            Belum ada section. Klik Tambah atau pilih contoh di bawah.
           </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button type="button" size="sm" onClick={() => handleAddSection()}>
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Section 1</span>
+          {showConvertLegacy && onConvertLegacy && (
+            <Button type="button" variant="secondary" size="sm" onClick={onConvertLegacy}>
+              Pecah teks otomatis
             </Button>
-
-            {showConvertLegacy && onConvertLegacy && (
-              <Button type="button" variant="secondary" size="sm" onClick={onConvertLegacy}>
-                Pecah teks SECTION otomatis
-              </Button>
-            )}
-          </div>
+          )}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border dark:border-white/[0.08]">
           {sections.map((sec, idx) => {
-            const isCollapsed = Boolean(collapsedIds[sec.id]);
+            const isExpanded = expandedId === sec.id;
+            const previewLine = getFirstPreviewLine(sec.content);
             const presetMatch = PAGE_SECTION_PRESETS.find(
               (p) => p.title.toLowerCase() === sec.title.trim().toLowerCase(),
             );
             const placeholder =
               presetMatch?.placeholder ??
-              'Jelaskan isi, komponen UI, tombol, atau interaksi di section ini...';
+              'Ceritakan isi section ini, mis. judul, tombol, atau daftar data...';
 
             return (
-              <div
-                key={sec.id}
-                className="overflow-hidden rounded-lg border border-border bg-background/50"
-              >
-                <div className="flex items-center gap-1.5 border-b border-border/70 px-2.5 py-1.5">
-                  <span className="w-5 shrink-0 font-mono text-[11px] text-muted-foreground">
-                    {String(idx + 1).padStart(2, '0')}
+              <div key={sec.id}>
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => setExpandedId((cur) => (cur === sec.id ? null : sec.id))}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                    isExpanded
+                      ? 'bg-secondary/75 dark:bg-secondary'
+                      : 'bg-card hover:bg-secondary/45',
+                  )}
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-500/12 text-xs font-semibold text-sky-700 dark:bg-sky-400/15 dark:text-sky-300">
+                    {idx + 1}
                   </span>
 
-                  <Input
-                    ref={(el) => {
-                      titleRefs.current[sec.id] = el;
-                    }}
-                    value={sec.title}
-                    onChange={(e) => onUpdate(sec.id, { title: e.target.value })}
-                    aria-label={`Judul section ${idx + 1}`}
-                    placeholder="Judul section (mis. Hero, Fitur)"
-                    className="h-7 min-w-0 flex-1 border-transparent bg-transparent px-1.5 text-xs font-medium hover:border-border focus:border-input focus:bg-card"
-                  />
-
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => toggleCollapse(sec.id)}
-                      className="h-6 w-6"
-                      aria-expanded={!isCollapsed}
-                      aria-label={isCollapsed ? 'Buka section' : 'Lipat section'}
-                      title={isCollapsed ? 'Buka section' : 'Lipat section'}
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={idx === 0}
-                      onClick={() => onReorder(idx, idx - 1)}
-                      className="h-6 w-6"
-                      aria-label="Naikkan section"
-                      title="Naikkan section"
-                    >
-                      <ArrowUp className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={idx === sections.length - 1}
-                      onClick={() => onReorder(idx, idx + 1)}
-                      className="h-6 w-6"
-                      aria-label="Turunkan section"
-                      title="Turunkan section"
-                    >
-                      <ArrowDown className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => onRemove(sec.id)}
-                      className="h-6 w-6 hover:bg-destructive/10 hover:text-destructive"
-                      aria-label="Hapus section"
-                      title="Hapus section"
-                    >
-                      <X className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-
-                {isCollapsed ? (
-                  <button
-                    type="button"
-                    onClick={() => toggleCollapse(sec.id)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
-                  >
-                    <span className="min-w-0 truncate">
-                      {sec.content.trim() || 'Section masih kosong. Klik untuk mengisi.'}
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold text-foreground">
+                      {sec.title.trim() || 'Section tanpa nama'}
                     </span>
-                    {sec.grid && sec.grid.items.length > 0 && (
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                        Grid {sec.grid.columns}K · {sec.grid.items.length}
+                    {!isExpanded && (
+                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        {previewLine || 'Belum diisi. Klik untuk menulis isi section.'}
+                        {sec.grid && sec.grid.items.length > 0
+                          ? ` · ${sec.grid.columns} kolom`
+                          : ''}
                       </span>
                     )}
-                  </button>
-                ) : (
-                  <div className="space-y-2 p-2.5">
-                    <Textarea
-                      ref={(el) => {
-                        contentRefs.current[sec.id] = el;
-                      }}
-                      rows={3}
-                      value={sec.content}
-                      onChange={(e) => {
-                        syncTextareaHeight(e.currentTarget);
-                        onUpdate(sec.id, { content: e.target.value });
-                      }}
-                      placeholder={placeholder}
-                      aria-label={`Isi section ${idx + 1}`}
-                      className="min-h-[72px] resize-none overflow-hidden bg-card text-xs"
-                    />
+                  </div>
 
-                    <SectionGridEditor
-                      sectionId={sec.id}
-                      grid={sec.grid}
-                      onSetGrid={(cols) => onSetGrid(sec.id, cols)}
-                      onRemoveGrid={() => onRemoveGrid(sec.id)}
-                      onAddItem={() => onAddGridItem(sec.id)}
-                      onUpdateItem={(itemId, partial) =>
-                        onUpdateGridItem(sec.id, itemId, partial)
-                      }
-                      onReorderItem={(fromIdx, toIdx) =>
-                        onReorderGridItem(sec.id, fromIdx, toIdx)
-                      }
-                      onRemoveItem={(itemId) => onRemoveGridItem(sec.id, itemId)}
-                    />
+                  <ChevronDown
+                    className={cn(
+                      'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                      isExpanded && 'rotate-180',
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {isExpanded && (
+                  <div className="space-y-3.5 border-t border-border/80 bg-secondary/45 px-3.5 py-3.5 dark:bg-secondary/55">
+                    <div>
+                      <Label htmlFor={`sec-title-${sec.id}`} className="mb-1.5 text-xs">
+                        Judul section
+                      </Label>
+                      <Input
+                        ref={(el) => {
+                          titleRefs.current[sec.id] = el;
+                        }}
+                        id={`sec-title-${sec.id}`}
+                        value={sec.title}
+                        onChange={(e) => onUpdate(sec.id, { title: e.target.value })}
+                        placeholder="Mis. Banner Atas, Daftar Barang"
+                        className="h-9 bg-card text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <Label htmlFor={`sec-content-${sec.id}`} className="mb-1.5 text-xs">
+                        Isi section
+                      </Label>
+                      <Textarea
+                        ref={(el) => {
+                          contentRefs.current[sec.id] = el;
+                        }}
+                        id={`sec-content-${sec.id}`}
+                        rows={5}
+                        value={sec.content}
+                        onChange={(e) => onUpdate(sec.id, { content: e.target.value })}
+                        placeholder={placeholder}
+                        className="min-h-[96px] max-h-[240px] resize-y overflow-y-auto bg-card text-sm leading-relaxed"
+                      />
+                    </div>
+
+                    <div className="border-t border-border/60 pt-3">
+                      <SectionGridEditor
+                        sectionId={sec.id}
+                        grid={sec.grid}
+                        onSetGrid={(cols) => onSetGrid(sec.id, cols)}
+                        onRemoveGrid={() => onRemoveGrid(sec.id)}
+                        onAddItem={() => onAddGridItem(sec.id)}
+                        onUpdateItem={(itemId, partial) =>
+                          onUpdateGridItem(sec.id, itemId, partial)
+                        }
+                        onReorderItem={(fromIdx, toIdx) =>
+                          onReorderGridItem(sec.id, fromIdx, toIdx)
+                        }
+                        onRemoveItem={(itemId) => onRemoveGridItem(sec.id, itemId)}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          disabled={idx === 0}
+                          onClick={() => onReorder(idx, idx - 1)}
+                        >
+                          <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                          <span>Naik</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          disabled={idx === sections.length - 1}
+                          onClick={() => onReorder(idx, idx + 1)}
+                        >
+                          <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                          <span>Turun</span>
+                        </Button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSection(sec.id)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Hapus section</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             );
           })}
-
-          <button
-            type="button"
-            onClick={() => handleAddSection()}
-            className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-2 text-xs font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Tambah Section {sections.length + 1}</span>
-          </button>
         </div>
       )}
 
-      <div className="space-y-1.5 pt-1">
-        <span className="block text-[11px] text-muted-foreground">Tambah cepat</span>
+      <div className="space-y-2 border-t border-border/60 pt-3">
+        <span className="block text-xs text-muted-foreground">Tambah cepat</span>
         <div className="flex flex-wrap gap-1.5">
           {PAGE_SECTION_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => handleAddSection({ title: preset.title })}
-              className="cursor-pointer rounded-full border border-border bg-background/60 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
+              className="cursor-pointer rounded-full border border-border bg-secondary/45 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-ring hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {preset.label}
+              {FRIENDLY_PRESET_LABELS[preset.label] ?? preset.label}
             </button>
           ))}
         </div>

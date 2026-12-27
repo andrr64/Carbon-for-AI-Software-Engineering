@@ -15,16 +15,30 @@ import {
   normalizeUiDesignSystem,
 } from './designSystem';
 import {
+  resolveBoundedContextPrefix,
+  resolveEndpointHierarchy,
+} from './endpointRoutes';
+import {
   DATABASE_ENGINE_LABELS,
   buildEnvLines,
   normalizeDatabaseConfig,
 } from './envConfig';
+import {
+  formatPageContextNavigationMarkdown,
+  formatPageOwnNavigationMarkdown,
+} from './pageNavigation';
+import {
+  buildPageContextMap,
+  resolvePageContextPrefix,
+  resolvePageHierarchy,
+} from './pageRoutes';
 import { formatPageSectionsMarkdown, getPageSections } from './pageSections';
 import { PROJECT_PATHS, withCarbonManagedHeader } from './projectStructure';
 import {
   formatAntiHallucinationRules,
   formatDatabaseLayerLabel,
   formatEndpointSecurityAuditLines,
+  formatFrontendSecurityAuditLines,
   formatStackBlueprintLines,
   formatTargetAppLanguageRule,
   isStaticStack,
@@ -36,9 +50,11 @@ import type {
   DatabaseNodeData,
   DatabaseRelationEdge,
   EndpointNodeData,
+  PageContextNodeData,
   PageNodeData,
   PageToContextEdge,
   PageToEndpointEdge,
+  PageToPageContextEdge,
   PageToPageEdge,
   SliceStatus,
   VcmNode,
@@ -90,6 +106,9 @@ export function generatePrdMarkdown(project: VcmProject): string {
   const lang = project.prd.language;
   const staticMode = isStaticStack(project.prd);
   const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
   const endpoints = project.nodes.filter(
     (n): n is VcmNode<EndpointNodeData> => n.type === 'endpoint',
   );
@@ -125,10 +144,26 @@ export function generatePrdMarkdown(project: VcmProject): string {
         for (const page of pages) {
           const sections = getPageSections(page.data);
           const desc = page.data.description.trim();
+          const pageRoute = pageRouteMap.get(page.id);
+          const fullUrl = pageRoute?.fullUrl ?? '/';
+          const pageCtx = page.data.pageContextId
+            ? pageContextMap.get(page.data.pageContextId)
+            : undefined;
           lines.push(`### ${page.data.name}`);
+          lines.push(`- **URL / Route:** \`${fullUrl}\``);
+          if (pageRoute?.parentPageId && pageRoute.parentPageName) {
+            const parentUrl = pageRouteMap.get(pageRoute.parentPageId)?.fullUrl ?? pageRoute.parentPrefixPath;
+            lines.push(`- **Halaman Induk:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`);
+          }
+          if (pageCtx) {
+            lines.push(
+              `- **Bounded Context Halaman:** ${pageCtx.data.name} (\`/${resolvePageContextPrefix(pageCtx.data)}\`)`,
+            );
+          }
           if (desc || sections.length === 0) {
             lines.push(`- **Alur & Interaksi:** ${desc || '-'}`);
           }
+          lines.push(...formatPageOwnNavigationMarkdown(page, project.nodes, pageRouteMap, lang));
           if (sections.length > 0) {
             lines.push(...formatPageSectionsMarkdown(page.data, lang));
           }
@@ -162,11 +197,27 @@ export function generatePrdMarkdown(project: VcmProject): string {
         const access = formatAccessSummary(page.data.access, roles, lang);
         const sections = getPageSections(page.data);
         const desc = page.data.description.trim();
+        const pageRoute = pageRouteMap.get(page.id);
+        const fullUrl = pageRoute?.fullUrl ?? '/';
+        const pageCtx = page.data.pageContextId
+          ? pageContextMap.get(page.data.pageContextId)
+          : undefined;
         lines.push(`### ${page.data.name}`);
+        lines.push(`- **URL / Route:** \`${fullUrl}\``);
+        if (pageRoute?.parentPageId && pageRoute.parentPageName) {
+          const parentUrl = pageRouteMap.get(pageRoute.parentPageId)?.fullUrl ?? pageRoute.parentPrefixPath;
+          lines.push(`- **Halaman Induk:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`);
+        }
+        if (pageCtx) {
+          lines.push(
+            `- **Bounded Context Halaman:** ${pageCtx.data.name} (\`/${resolvePageContextPrefix(pageCtx.data)}\`)`,
+          );
+        }
         lines.push(`- **Hak Akses:** ${access}`);
         if (desc || sections.length === 0) {
           lines.push(`- **Alur & Interaksi:** ${desc || '-'}`);
         }
+        lines.push(...formatPageOwnNavigationMarkdown(page, project.nodes, pageRouteMap, lang));
         if (sections.length > 0) {
           lines.push(...formatPageSectionsMarkdown(page.data, lang));
         }
@@ -186,8 +237,9 @@ export function generatePrdMarkdown(project: VcmProject): string {
     } else {
       for (const ep of endpoints) {
         const access = formatAccessSummary(ep.data.access, roles, lang);
+        const apiPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
         lines.push(
-          `- **${ep.data.name}** — CRUD: \`${formatCrud(ep.data.crud)}\` | Akses: ${access}`,
+          `- **${ep.data.name}** (\`${apiPath}\`) — CRUD: \`${formatCrud(ep.data.crud)}\` | Akses: ${access}`,
         );
       }
     }
@@ -221,10 +273,26 @@ export function generatePrdMarkdown(project: VcmProject): string {
       for (const page of pages) {
         const sections = getPageSections(page.data);
         const desc = page.data.description.trim();
+        const pageRoute = pageRouteMap.get(page.id);
+        const fullUrl = pageRoute?.fullUrl ?? '/';
+        const pageCtx = page.data.pageContextId
+          ? pageContextMap.get(page.data.pageContextId)
+          : undefined;
         lines.push(`### ${page.data.name}`);
+        lines.push(`- **URL / Route:** \`${fullUrl}\``);
+        if (pageRoute?.parentPageId && pageRoute.parentPageName) {
+          const parentUrl = pageRouteMap.get(pageRoute.parentPageId)?.fullUrl ?? pageRoute.parentPrefixPath;
+          lines.push(`- **Parent Page:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`);
+        }
+        if (pageCtx) {
+          lines.push(
+            `- **Page Bounded Context:** ${pageCtx.data.name} (\`/${resolvePageContextPrefix(pageCtx.data)}\`)`,
+          );
+        }
         if (desc || sections.length === 0) {
           lines.push(`- **Flow & Interactions:** ${desc || '-'}`);
         }
+        lines.push(...formatPageOwnNavigationMarkdown(page, project.nodes, pageRouteMap, lang));
         if (sections.length > 0) {
           lines.push(...formatPageSectionsMarkdown(page.data, lang));
         }
@@ -258,11 +326,27 @@ export function generatePrdMarkdown(project: VcmProject): string {
       const access = formatAccessSummary(page.data.access, roles, lang);
       const sections = getPageSections(page.data);
       const desc = page.data.description.trim();
+      const pageRoute = pageRouteMap.get(page.id);
+      const fullUrl = pageRoute?.fullUrl ?? '/';
+      const pageCtx = page.data.pageContextId
+        ? pageContextMap.get(page.data.pageContextId)
+        : undefined;
       lines.push(`### ${page.data.name}`);
+      lines.push(`- **URL / Route:** \`${fullUrl}\``);
+      if (pageRoute?.parentPageId && pageRoute.parentPageName) {
+        const parentUrl = pageRouteMap.get(pageRoute.parentPageId)?.fullUrl ?? pageRoute.parentPrefixPath;
+        lines.push(`- **Parent Page:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`);
+      }
+      if (pageCtx) {
+        lines.push(
+          `- **Page Bounded Context:** ${pageCtx.data.name} (\`/${resolvePageContextPrefix(pageCtx.data)}\`)`,
+        );
+      }
       lines.push(`- **Access:** ${access}`);
       if (desc || sections.length === 0) {
         lines.push(`- **Flow & Interactions:** ${desc || '-'}`);
       }
+      lines.push(...formatPageOwnNavigationMarkdown(page, project.nodes, pageRouteMap, lang));
       if (sections.length > 0) {
         lines.push(...formatPageSectionsMarkdown(page.data, lang));
       }
@@ -282,7 +366,10 @@ export function generatePrdMarkdown(project: VcmProject): string {
   } else {
     for (const ep of endpoints) {
       const access = formatAccessSummary(ep.data.access, roles, lang);
-      lines.push(`- **${ep.data.name}** — CRUD: \`${formatCrud(ep.data.crud)}\` | Access: ${access}`);
+      const apiPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
+      lines.push(
+        `- **${ep.data.name}** (\`${apiPath}\`) — CRUD: \`${formatCrud(ep.data.crud)}\` | Access: ${access}`,
+      );
     }
   }
 
@@ -309,6 +396,7 @@ export function generateAgentInstructionsMarkdown(
       isStatic: true,
       verifyCommands: stackProfile.verifyCommands,
     });
+    const frontendSecurityLines = formatFrontendSecurityAuditLines({ isStatic: true });
 
     return [
       `# ${fileTitle} - AI Coding Agent Instructions`,
@@ -334,6 +422,9 @@ export function generateAgentInstructionsMarkdown(
       '## 3. Mandatory Implementation Rules',
       `- **Strict UI Design System (\`${PROJECT_PATHS.designSystem}\`):** Use exact \`50-950\` color tokens, Light/Dark semantic tokens (\`--bg-canvas\`, \`--bg-surface\`, \`--primary-default\`), radii, typography, and optional icon library. Do NOT invent random colors.`,
       `- **Clean Static Architecture:** Semantic HTML5 + modular CSS driven by \`${PROJECT_PATHS.designSystem}\` custom properties + modular Vanilla JS.`,
+      `- **Page Bounded Context & URL Subfolders:** Place every page inside the subfolder matching its EXACT URL from \`${PROJECT_PATHS.architecture}\` (e.g., \`karyawan/produk.html\` for \`/karyawan/produk\`, \`karyawan/index.html\` for \`/karyawan\`).`,
+      '- **Shared Navigation Shell Rules:** When a Page Bounded Context defines a navigation shell (`Sidebar`, `Top Navbar`, `Bottom Navbar`, or `Sidebar + Top Navbar`), render it ONLY inside that area\'s subfolder pages and strictly honor item tags: `[PAGE]` -> link to route, `[MODAL]` -> in-page modal (DO NOT create route), `[LINK]` -> external/custom URL, `[ACTION]` -> direct action button (DO NOT create route).',
+      '- **Strict Navigation & Layout Isolation (MANDATORY):** Keep standalone root HTML pages (`index.html`, `/beranda`, etc.) free of any shared global navbar/sidebar unless explicitly written in that page\'s Sections or `Page-Own Navigation`. When a page defines `Page-Own Navigation`, render it ONLY inside that page (never in other pages). Mount a Page Bounded Context\'s shared navigation shell EXCLUSIVELY inside its own `/<prefix>/*.html` pages, NEVER on standalone/root pages or inside another Page Bounded Context. NEVER auto-populate links to other pages found in `PRD.md` or `ARCHITECTURE.md`; a page may ONLY render navigation/links declared by (a) its own Page Bounded Context\'s `Menu Items`, (b) its own `Page-Own Navigation`, (c) explicit outgoing edges from THAT page in `Page Navigation Flow` / `Alur Navigasi Antar-Halaman`, or (d) explicit instructions inside THAT page\'s own `Sections`. If none are declared, render ZERO navbar and ZERO links to other pages.',
       '- **No Backend / Database / Auth:** Do NOT create API servers, databases, `.env` files, or login/Role guards.',
       '- **Responsive & Accessible:** Support mobile (390px) and desktop (1280px), WCAG AA contrast, and keyboard navigation.',
       `- **Managed File Ownership:** NEVER edit \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.gemini}\`, or \`docs/specs/*.md\`. Store manual notes in \`docs/notes/\`.`,
@@ -341,6 +432,9 @@ export function generateAgentInstructionsMarkdown(
       '',
       '## 4. Anti-Hallucination Guardrails (Mandatory)',
       ...antiHallucinationLines.slice(1, -1),
+      '',
+      '## 5. Mandatory Frontend Security Audit (OWASP Top 10:2025, Cybersecurity, Anti-Injection, Strict Validation & Anti-Traversal)',
+      ...frontendSecurityLines.slice(1, -1),
       '',
     ].join('\n');
   }
@@ -359,6 +453,7 @@ export function generateAgentInstructionsMarkdown(
     useDocker,
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
+  const frontendSecurityLines = formatFrontendSecurityAuditLines({ isStatic: false });
   const dbMigrationLines = formatDbMigrationContextLines(project);
 
   return [
@@ -390,6 +485,9 @@ export function generateAgentInstructionsMarkdown(
     '## 3. Mandatory Implementation Rules',
     `- **Strict UI Design System (\`${PROJECT_PATHS.designSystem}\`):** Use exact \`50-950\` color tokens, Light/Dark semantic tokens (\`--bg-canvas\`, \`--bg-surface\`, \`--primary-default\`), radii, typography, and optional icon library. Do NOT invent random colors.`,
     `- **Domain Structure (\`Bounded Context\`):** Group backend modules by \`Bounded Context\` from \`${PROJECT_PATHS.architecture}\`. Place unbounded endpoints inside a shared/standalone module.`,
+    `- **Page Bounded Context & URL Routing:** Mount EVERY page at its EXACT URL from \`${PROJECT_PATHS.architecture}\`. Nested parent-child routes (e.g., \`/produk/detail\`) and nested API paths (e.g., \`/api/produk/detail\`) MUST preserve the exact parent/child hierarchy listed in \`${PROJECT_PATHS.architecture}\`. For each Page Bounded Context (e.g., \`/owner\`, \`/admin\`, \`/karyawan\`), create a shared layout shell and route guard (\`src/app/<prefix>/layout.tsx\` + \`src/middleware.ts\` in Next.js App Router, or nested \`<Route path="/<prefix>">\` layout + client route guard in React Router).`,
+    '- **Shared Navigation Shell Rules:** When a Page Bounded Context defines a navigation shell (`Sidebar`, `Top Navbar`, `Bottom Navbar`, or `Sidebar + Top Navbar`), render it ONCE inside that area\'s shared layout and strictly honor item tags: `[PAGE]` -> link to exact route, `[MODAL]` -> open in-page modal (DO NOT invent a route), `[LINK]` -> external/custom URL, `[ACTION]` -> direct action button (DO NOT invent a route).',
+    '- **Strict Navigation & Layout Isolation (MANDATORY):** Keep the root layout (`src/app/layout.tsx`, `client/src/App.tsx`) **BARE** (fonts, theme CSS tokens, and providers ONLY - NEVER put a global `<Navbar>`, `<Sidebar>`, or site-wide link bar in the root layout). When a page defines `Page-Own Navigation`, render it ONLY inside that page component (never in the root layout or on any other page). Mount a Page Bounded Context\'s shared navigation shell **EXCLUSIVELY** inside that context\'s own layout (`src/app/<prefix>/layout.tsx`, nested `<Route path="/<prefix>">`), NEVER on standalone/root pages (e.g., `/beranda`, `/`, `/login`) or inside another Page Bounded Context. NEVER auto-populate links to other pages found in `PRD.md` or `ARCHITECTURE.md`. A page may ONLY render navigation/links explicitly declared by: (a) its own Page Bounded Context\'s `Menu Items`, (b) its own `Page-Own Navigation`, (c) explicit outgoing edges from THAT page in `Page Navigation Flow` / `Alur Navigasi Antar-Halaman`, or (d) explicit instructions inside THAT page\'s own `Sections`. If none are declared, render ZERO navbar and ZERO links to other pages.',
     `- **Automatic Database Mapping (\`${PROJECT_PATHS.schema}\`):** Endpoints are not manually linked to tables on the canvas; map each endpoint/context to the exact tables and relations in \`${PROJECT_PATHS.schema}\`.`,
     `- **Database Connection & \`.env\` Security:** Read **${dbEngineLabel}** settings from env vars documented in \`.env.example\`. NEVER read, log, print, or hardcode real secrets from \`.env\`. Keep \`.env\` in \`.gitignore\`.`,
     '- **CRUD & API Routes:** Treat CRUD operations (`Create`, `Read`, `Update`, `Delete`) as business intent; choose idiomatic HTTP methods and route paths for the stack.',
@@ -402,10 +500,13 @@ export function generateAgentInstructionsMarkdown(
     '## 4. Anti-Hallucination Guardrails (Mandatory)',
     ...antiHallucinationLines.slice(1, -1),
     '',
-    '## 5. Mandatory Endpoint Security Audit (OWASP Top 10:2025 & Basic Security)',
+    '## 5. Mandatory Server Security Audit (OWASP Top 10:2025, Cybersecurity, Anti-Injection, Strict Validation & Anti-Traversal)',
     ...endpointSecurityLines.slice(1, -1),
+    '',
+    '## 6. Mandatory Frontend Security Audit (OWASP Top 10:2025, Anti-XSS, Strict Validation & Anti-Traversal)',
+    ...frontendSecurityLines.slice(1, -1),
     ...(dbMigrationLines.length > 0
-      ? ['', '## 6. Database Migration Status (Applied vs Pending)', ...dbMigrationLines.slice(1, -1)]
+      ? ['', '## 7. Database Migration Status (Applied vs Pending)', ...dbMigrationLines.slice(1, -1)]
       : []),
     '',
   ].join('\n');
@@ -438,6 +539,122 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
   const roles = project.prd.roles;
 
   const pages = project.nodes.filter((n): n is VcmNode<PageNodeData> => n.type === 'page');
+  const pageContexts = project.nodes.filter(
+    (n): n is VcmNode<PageContextNodeData> => n.type === 'page_context',
+  );
+  const pageContextMap = buildPageContextMap(project.nodes);
+  const pageRouteMap = resolvePageHierarchy(project.nodes);
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+
+  const renderPageBlock = (
+    targetLines: string[],
+    page: VcmNode<PageNodeData>,
+    headingPrefix: '###' | '####',
+    includeAccess: boolean,
+  ) => {
+    const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
+    const sections = getPageSections(page.data);
+    const desc = page.data.description.trim();
+    const pageRoute = pageRouteMap.get(page.id);
+    const fullUrl = pageRoute?.fullUrl ?? '/';
+    targetLines.push(`${headingPrefix} Page: ${page.data.name}`);
+    targetLines.push(`- **URL / Route:** \`${fullUrl}\``);
+    if (pageRoute?.parentPageId && pageRoute.parentPageName) {
+      const parentUrl = pageRouteMap.get(pageRoute.parentPageId)?.fullUrl ?? pageRoute.parentPrefixPath;
+      targetLines.push(
+        lang === 'id'
+          ? `- **Halaman Induk:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`
+          : `- **Parent Page:** ${pageRoute.parentPageName} (\`${parentUrl}\`)`,
+      );
+    }
+    if (includeAccess) {
+      const access = formatAccessSummary(page.data.access, roles, lang);
+      targetLines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
+    }
+    if (desc || sections.length === 0) {
+      targetLines.push(
+        `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${desc || '-'}`,
+      );
+    }
+    targetLines.push(...formatPageOwnNavigationMarkdown(page, project.nodes, pageRouteMap, lang));
+    if (sections.length > 0) {
+      targetLines.push(...formatPageSectionsMarkdown(page.data, lang));
+    }
+    targetLines.push(
+      `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
+        sortedImgs.length > 0
+          ? sortedImgs.map((img) => `\`docs/designs/${img.filename}\``).join(', ')
+          : '-'
+      }`,
+    );
+    targetLines.push('');
+  };
+
+  const renderLayer1Pages = (targetLines: string[], includeAccess: boolean) => {
+    if (pages.length === 0 && pageContexts.length === 0) {
+      targetLines.push(lang === 'id' ? '_Belum ada Node Page._' : '_No Page nodes defined yet._');
+      return;
+    }
+
+    if (pageContexts.length === 0) {
+      targetLines.push(
+        lang === 'id'
+          ? '> **Aturan Isolasi Layout:** Belum ada Page Bounded Context dengan navigasi bersama. DILARANG membuat navbar/sidebar global otomatis atau menautkan halaman secara otomatis kecuali ditulis eksplisit di Section halaman atau Alur Navigasi Antar-Halaman.'
+          : '> **Layout Isolation Rule:** No Page Bounded Context shared navigation shell is defined. FORBIDDEN: do NOT invent a global navbar/sidebar or auto-link pages unless explicitly declared in a page\'s Sections or Page Navigation Flow.',
+        '',
+      );
+      for (const page of pages) {
+        renderPageBlock(targetLines, page, '###', includeAccess);
+      }
+      return;
+    }
+
+    for (const pCtx of pageContexts) {
+      const prefix = resolvePageContextPrefix(pCtx.data);
+      targetLines.push(`### Page Bounded Context: ${pCtx.data.name} (\`/${prefix}\`)`);
+      if (pCtx.data.description.trim()) {
+        targetLines.push(`_${pCtx.data.description.trim()}_`);
+      }
+      if (includeAccess && pCtx.data.defaultAccess) {
+        targetLines.push(
+          `- **${lang === 'id' ? 'Akses Default' : 'Default Access'}:** ${formatAccessSummary(pCtx.data.defaultAccess, roles, lang)}`,
+        );
+      }
+      targetLines.push(
+        ...formatPageContextNavigationMarkdown(pCtx, project.nodes, pageRouteMap, lang),
+      );
+      targetLines.push('');
+      const ctxPages = pages.filter((p) => p.data.pageContextId === pCtx.id);
+      if (ctxPages.length === 0) {
+        targetLines.push(
+          lang === 'id'
+            ? '_Belum ada halaman di dalam Konteks Halaman ini._'
+            : '_No pages inside this Page Bounded Context yet._',
+          '',
+        );
+      } else {
+        for (const page of ctxPages) {
+          renderPageBlock(targetLines, page, '####', includeAccess);
+        }
+      }
+    }
+
+    const standalonePages = pages.filter(
+      (p) => !p.data.pageContextId || !pageContextMap.has(p.data.pageContextId),
+    );
+    if (standalonePages.length > 0) {
+      targetLines.push(
+        lang === 'id' ? '### Halaman Umum / Root' : '### Standalone / Root Pages',
+        lang === 'id'
+          ? '> **Aturan Isolasi Layout:** Halaman di bawah ini berada di luar semua Page Bounded Context. DILARANG menampilkan navbar/sidebar milik Page Bounded Context mana pun, dan DILARANG membuat navbar atau tautan otomatis ke halaman lain kecuali ditulis eksplisit di Section halaman tersebut atau di `Alur Navigasi Antar-Halaman`.'
+          : '> **Layout Isolation Rule:** Pages below sit outside all Page Bounded Contexts. FORBIDDEN: do NOT render any Page Bounded Context\'s shared navbar/sidebar, and do NOT invent navbars or automatic links to other pages unless explicitly written in that page\'s Sections or `Page Navigation Flow`.',
+        '',
+      );
+      for (const page of standalonePages) {
+        renderPageBlock(targetLines, page, '####', includeAccess);
+      }
+    }
+  };
 
   if (staticMode) {
     const lines: string[] =
@@ -457,50 +674,61 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
             '## Layer 1: Browser (Static Pages)',
           ];
 
-    if (pages.length === 0) {
-      lines.push(lang === 'id' ? '_Belum ada Node Page._' : '_No Page nodes defined yet._');
-    } else {
-      for (const page of pages) {
-        const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
-        const sections = getPageSections(page.data);
-        const desc = page.data.description.trim();
-        lines.push(`### Page: ${page.data.name}`);
-        if (desc || sections.length === 0) {
-          lines.push(
-            `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${desc || '-'}`,
-          );
-        }
-        if (sections.length > 0) {
-          lines.push(...formatPageSectionsMarkdown(page.data, lang));
-        }
-        lines.push(
-          `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
-            sortedImgs.length > 0
-              ? sortedImgs.map((img) => `\`docs/designs/${img.filename}\``).join(', ')
-              : '-'
-          }`,
-        );
-        lines.push('');
-      }
-    }
+    renderLayer1Pages(lines, false);
 
     const pageById = new Map(pages.map((p) => [p.id, p]));
     const pageLinks = project.edges.filter(
-      (e): e is PageToPageEdge => e.kind === 'page_to_page',
+      (e): e is PageToPageEdge | PageToPageContextEdge =>
+        e.kind === 'page_to_page' || e.kind === 'page_to_page_context',
     );
     if (pageLinks.length > 0) {
       lines.push(
         lang === 'id' ? '## Alur Navigasi Antar-Halaman' : '## Page Navigation Flow',
+        lang === 'id'
+          ? '> Hanya pasang tautan antar-halaman yang tertulis eksplisit di bawah ini (ditambah daftar menu di dalam shell Page Bounded Context masing-masing). DILARANG mengarang tautan antar-halaman yang tidak terhubung.'
+          : '> Wire ONLY the explicit cross-page links listed below (plus menu items inside each Page Bounded Context\'s own shell). FORBIDDEN: do NOT invent links between unconnected pages.',
       );
       for (const link of pageLinks) {
         const src = pageById.get(link.source);
-        const tgt = pageById.get(link.target);
-        if (!src || !tgt) continue;
+        if (!src) continue;
         const label = link.label?.trim();
+        const srcUrl = pageRouteMap.get(src.id)?.fullUrl ?? '/';
+        if (link.kind === 'page_to_page_context') {
+          const tgtCtx = pageContextMap.get(link.target);
+          if (!tgtCtx) continue;
+          const prefix = resolvePageContextPrefix(tgtCtx.data);
+          const ctxPages = pages.filter((p) => p.data.pageContextId === tgtCtx.id);
+          const ctxLabel = lang === 'id' ? 'Konteks Halaman' : 'Page Bounded Context';
+          const childInfo =
+            ctxPages.length > 0
+              ? ctxPages
+                  .map((p) => `\`${pageRouteMap.get(p.id)?.fullUrl ?? '/'}\``)
+                  .join(', ')
+              : `/${prefix}`;
+          lines.push(
+            `- \`${src.data.name}\` -> **${ctxLabel}** \`${tgtCtx.data.name}\`${label ? ` (${label})` : ''} [\`${srcUrl}\` -> \`/${prefix}\`] (${lang === 'id' ? 'halaman tujuan' : 'target pages'}: ${childInfo})`,
+          );
+          continue;
+        }
+        const tgt = pageById.get(link.target);
+        if (!tgt) continue;
+        const tgtUrl = pageRouteMap.get(tgt.id)?.fullUrl ?? '/';
+        const childTag = link.isChildRoute
+          ? lang === 'id'
+            ? ' [Sub-halaman]'
+            : ' [Child Route]'
+          : '';
         lines.push(
-          `- \`${src.data.name}\` -> \`${tgt.data.name}\`${label ? ` (${label})` : ''}`,
+          `- \`${src.data.name}\` -> \`${tgt.data.name}\`${childTag}${label ? ` (${label})` : ''} [\`${srcUrl}\` -> \`${tgtUrl}\`]`,
         );
       }
+    } else if (pages.length > 0) {
+      lines.push(
+        lang === 'id' ? '## Alur Navigasi Antar-Halaman' : '## Page Navigation Flow',
+        lang === 'id'
+          ? '> Tidak ada garis navigasi antar-halaman yang didefinisikan. DILARANG membuat navbar otomatis atau menautkan halaman yang tidak terhubung.'
+          : '> No cross-page navigation edges defined. FORBIDDEN: do NOT invent automatic navbars or links between unconnected pages.',
+      );
     }
 
     return lines.join('\n') + '\n';
@@ -538,33 +766,62 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
           '## Layer 1: Browser (Pages)',
         ];
 
-  if (pages.length === 0) {
-    lines.push(lang === 'id' ? '_Belum ada Node Page._' : '_No Page nodes defined yet._');
-  } else {
-    for (const page of pages) {
-      const access = formatAccessSummary(page.data.access, roles, lang);
-      const sortedImgs = [...page.data.images].sort((a, b) => a.order - b.order);
-      const sections = getPageSections(page.data);
-      const desc = page.data.description.trim();
-      lines.push(`### Page: ${page.data.name}`);
-      lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
-      if (desc || sections.length === 0) {
+  renderLayer1Pages(lines, true);
+
+  const fullStackPageLinks = project.edges.filter(
+    (e): e is PageToPageEdge | PageToPageContextEdge =>
+      e.kind === 'page_to_page' || e.kind === 'page_to_page_context',
+  );
+  if (fullStackPageLinks.length > 0) {
+    lines.push(
+      lang === 'id' ? '### Alur Navigasi Antar-Halaman' : '### Page Navigation Flow',
+      lang === 'id'
+        ? '> Hanya pasang tautan antar-halaman yang tertulis eksplisit di bawah ini (ditambah daftar menu di dalam shell Page Bounded Context masing-masing). DILARANG mengarang tautan antar-halaman yang tidak terhubung.'
+        : '> Wire ONLY the explicit cross-page links listed below (plus menu items inside each Page Bounded Context\'s own shell). FORBIDDEN: do NOT invent links between unconnected pages.',
+    );
+    for (const link of fullStackPageLinks) {
+      const src = pageById.get(link.source);
+      if (!src) continue;
+      const label = link.label?.trim();
+      const srcUrl = pageRouteMap.get(src.id)?.fullUrl ?? '/';
+      if (link.kind === 'page_to_page_context') {
+        const tgtCtx = pageContextMap.get(link.target);
+        if (!tgtCtx) continue;
+        const prefix = resolvePageContextPrefix(tgtCtx.data);
+        const ctxPages = pages.filter((p) => p.data.pageContextId === tgtCtx.id);
+        const ctxLabel = lang === 'id' ? 'Konteks Halaman' : 'Page Bounded Context';
+        const childInfo =
+          ctxPages.length > 0
+            ? ctxPages
+                .map((p) => `\`${pageRouteMap.get(p.id)?.fullUrl ?? '/'}\``)
+                .join(', ')
+            : `/${prefix}`;
         lines.push(
-          `- **${lang === 'id' ? 'Deskripsi' : 'Description'}:** ${desc || '-'}`,
+          `- \`${src.data.name}\` -> **${ctxLabel}** \`${tgtCtx.data.name}\`${label ? ` (${label})` : ''} [\`${srcUrl}\` -> \`/${prefix}\`] (${lang === 'id' ? 'halaman tujuan' : 'target pages'}: ${childInfo})`,
         );
+        continue;
       }
-      if (sections.length > 0) {
-        lines.push(...formatPageSectionsMarkdown(page.data, lang));
-      }
+      const tgt = pageById.get(link.target);
+      if (!tgt) continue;
+      const tgtUrl = pageRouteMap.get(tgt.id)?.fullUrl ?? '/';
+      const childTag = link.isChildRoute
+        ? lang === 'id'
+          ? ' [Sub-halaman]'
+          : ' [Child Route]'
+        : '';
       lines.push(
-        `- **${lang === 'id' ? 'Desain UI' : 'UI Designs'}:** ${
-          sortedImgs.length > 0
-            ? sortedImgs.map((img) => `\`docs/designs/${img.filename}\``).join(', ')
-            : '-'
-        }`,
+        `- \`${src.data.name}\` -> \`${tgt.data.name}\`${childTag}${label ? ` (${label})` : ''} [\`${srcUrl}\` -> \`${tgtUrl}\`]`,
       );
-      lines.push('');
     }
+    lines.push('');
+  } else if (pages.length > 0) {
+    lines.push(
+      lang === 'id' ? '### Alur Navigasi Antar-Halaman' : '### Page Navigation Flow',
+      lang === 'id'
+        ? '> Tidak ada garis navigasi antar-halaman yang didefinisikan. DILARANG membuat navbar otomatis atau menautkan halaman yang tidak terhubung.'
+        : '> No cross-page navigation edges defined. FORBIDDEN: do NOT invent automatic navbars or links between unconnected pages.',
+      '',
+    );
   }
 
   lines.push(
@@ -576,7 +833,19 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
   const renderEndpointBlock = (ep: VcmNode<EndpointNodeData>) => {
     const access = formatAccessSummary(ep.data.access, roles, lang);
     const paramsText = formatEndpointParamsSummary(ep.data.params, lang);
+    const epRoute = endpointRouteMap.get(ep.id);
+    const apiPath = epRoute?.fullPath ?? '/api';
     lines.push(`#### Endpoint: ${ep.data.name}`);
+    lines.push(`- **API Path:** \`${apiPath}\``);
+    if (epRoute?.parentEndpointId && epRoute.parentEndpointName) {
+      const parentPath =
+        endpointRouteMap.get(epRoute.parentEndpointId)?.fullPath ?? epRoute.parentPrefixPath;
+      lines.push(
+        lang === 'id'
+          ? `- **Proses Induk:** ${epRoute.parentEndpointName} (\`${parentPath}\`)`
+          : `- **Parent Endpoint:** ${epRoute.parentEndpointName} (\`${parentPath}\`)`,
+      );
+    }
     lines.push(`- **CRUD:** ${formatCrud(ep.data.crud)}`);
     lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
     if (paramsText) {
@@ -597,9 +866,15 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
   };
 
   for (const ctx of contexts) {
-    lines.push(`### Bounded Context: ${ctx.data.name}`);
+    const ctxPrefix = resolveBoundedContextPrefix(ctx.data);
+    lines.push(`### Bounded Context: ${ctx.data.name} (\`/api/${ctxPrefix}\`)`);
     if (ctx.data.description.trim()) {
       lines.push(`_${ctx.data.description.trim()}_`);
+    }
+    if (ctx.data.defaultAccess) {
+      lines.push(
+        `- **${lang === 'id' ? 'Akses Default' : 'Default Access'}:** ${formatAccessSummary(ctx.data.defaultAccess, roles, lang)}`,
+      );
     }
     lines.push('');
     const ctxEndpoints = endpoints.filter((ep) => ep.data.boundedContextId === ctx.id);

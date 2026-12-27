@@ -1,29 +1,75 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Monitor, Plus } from 'lucide-react';
+import {
+  AlertTriangle,
+  CornerDownRight,
+  Globe,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  LayoutPanelTop,
+  Lock,
+  Monitor,
+  PanelBottom,
+  PanelLeft,
+  PanelTop,
+  Plus,
+} from 'lucide-react';
+import { PAGE_CTX_NAV_TYPE_LABELS } from '@/shared/pageNavigation';
 import { getPageSections } from '@/shared/pageSections';
-import type { PageNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
+import type {
+  PageContextNavType,
+  PageNodeData,
+  ProjectLanguage,
+  ProjectRole,
+} from '@/shared/types';
 import { formatAccessSummary } from '@/shared/validation';
 import { useProjectStore } from '@/store/useProjectStore';
+
+const PAGE_NAV_ICONS: Record<Exclude<PageContextNavType, 'none'>, typeof PanelLeft> = {
+  sidebar: PanelLeft,
+  navbar: PanelTop,
+  bottom_navbar: PanelBottom,
+  sidebar_navbar: LayoutPanelTop,
+};
 
 export interface PageNodeRenderData extends Record<string, unknown> {
   nodeData: PageNodeData;
   roles: ProjectRole[];
   language: ProjectLanguage;
+  resolvedUrl?: string;
+  contextPrefix?: string | null;
+  parentPageName?: string | null;
+  parentPrefixPath?: string;
+  hasDuplicateUrl?: boolean;
   isStatic?: boolean;
   dimmed?: boolean;
   highlighted?: boolean;
 }
 
 export const PageNode = memo(function PageNode({ id, data, selected, dragging }: NodeProps) {
-  const { nodeData, roles, language, isStatic, dimmed, highlighted } =
-    data as PageNodeRenderData;
+  const {
+    nodeData,
+    roles,
+    language,
+    resolvedUrl,
+    contextPrefix,
+    parentPageName,
+    parentPrefixPath,
+    hasDuplicateUrl,
+    isStatic,
+    dimmed,
+    highlighted,
+  } = data as PageNodeRenderData;
   const addPageSection = useProjectStore((s) => s.addPageSection);
   const isPublic = nodeData.access.visibility === 'public';
   const accessLabel = formatAccessSummary(nodeData.access, roles, language);
   const sections = getPageSections(nodeData);
   const previewSections = sections.slice(0, 4);
   const extraSections = Math.max(0, sections.length - previewSections.length);
+  const ownNav =
+    nodeData.navigation && nodeData.navigation.type !== 'none' ? nodeData.navigation : null;
+  const OwnNavIcon = ownNav && ownNav.type !== 'none' ? PAGE_NAV_ICONS[ownNav.type] : null;
 
   return (
     <div
@@ -65,6 +111,62 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
 
       <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>
 
+      {resolvedUrl && (
+        <div
+          className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
+          title={
+            hasDuplicateUrl
+              ? `${resolvedUrl} (alamat ini sudah dipakai halaman lain)`
+              : parentPageName
+                ? `Anak dari ${parentPageName} · ${resolvedUrl}`
+                : resolvedUrl
+          }
+        >
+          {parentPageName && (
+            <CornerDownRight
+              className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400"
+              aria-hidden="true"
+            />
+          )}
+          <span className="min-w-0 truncate">
+            {(() => {
+              const highlightPrefix =
+                parentPrefixPath || (contextPrefix ? `/${contextPrefix}` : '');
+              if (highlightPrefix && resolvedUrl.startsWith(highlightPrefix)) {
+                return (
+                  <>
+                    <span className="font-medium text-sky-700 dark:text-sky-300">
+                      {highlightPrefix}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {resolvedUrl.slice(highlightPrefix.length)}
+                    </span>
+                  </>
+                );
+              }
+              return <span className="text-muted-foreground">{resolvedUrl}</span>;
+            })()}
+          </span>
+          {hasDuplicateUrl && (
+            <AlertTriangle
+              className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
+              aria-label="Alamat ini sudah dipakai halaman lain"
+            />
+          )}
+        </div>
+      )}
+
+      {ownNav && OwnNavIcon && (
+        <div className="mt-1.5 flex items-center">
+          <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-tight text-sky-800 dark:border-sky-400/25 dark:bg-sky-400/15 dark:text-sky-200">
+            <OwnNavIcon className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {PAGE_CTX_NAV_TYPE_LABELS[ownNav.type].id} · {ownNav.items.length} menu
+            </span>
+          </span>
+        </div>
+      )}
+
       {sections.length > 0 ? (
         <div className="mt-2 space-y-1">
           {previewSections.map((sec, idx) => {
@@ -101,7 +203,7 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
         </div>
       ) : (
         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-          {nodeData.description.trim() || 'Belum ada section atau deskripsi alur.'}
+          {nodeData.description.trim() || 'Belum ada isi halaman.'}
         </p>
       )}
 
@@ -113,7 +215,7 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
             addPageSection(id, { selectPage: true });
           }}
           className="nodrag nopan inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background/80 px-1.5 py-0.5 font-medium text-foreground transition hover:border-sky-500/60 hover:bg-sky-500/10 hover:text-sky-700 dark:hover:text-sky-300"
-          title="Tambah visual section baru"
+          title="Tambah section baru"
         >
           <Plus className="h-2.5 w-2.5 text-sky-500 dark:text-sky-400" />
           <span>Section</span>

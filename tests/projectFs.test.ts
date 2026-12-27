@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   ExternalProjectChangeError,
+  clearKnownProjectHash,
   deleteDesignImage,
   loadRecentProjects,
   openOrInitProject,
@@ -727,5 +728,300 @@ describe('projectFs strict local sync & image lifecycle', () => {
       expect(conflictOpen.code).toBe('INVALID_PROJECT');
       expect(conflictOpen.message.toLowerCase()).toContain('conflict');
     }
+  });
+
+  it('persists page/context navigation, contentMode, defaultAccess, parent hierarchy, and manualZoneWidths across simulated app restart', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'restart-persistence');
+    await fs.mkdir(projectDir);
+
+    const init = await openOrInitProject(projectDir);
+    expect(init.ok).toBe(true);
+    if (!init.ok) return;
+
+    const project: VcmProject = {
+      ...init.project,
+      layout: {
+        zoneWidths: { browser: 520, server: 800, database: 540 },
+        manualZoneWidths: { browser: 520, server: 800 },
+      },
+      prd: {
+        ...init.project.prd,
+        roles: [{ id: 'role_owner', name: 'Owner', description: 'Pemilik bisnis' }],
+      },
+      nodes: [
+        {
+          id: 'pctx_owner',
+          type: 'page_context',
+          position: { x: 40, y: 80 },
+          size: { width: 420, height: 360 },
+          data: {
+            kind: 'page_context',
+            name: 'Owner',
+            description: 'Area pemilik',
+            color: '#0ea5e9',
+            routePrefix: '/owner',
+            defaultAccess: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+            navigation: {
+              type: 'sidebar',
+              description: 'Menu samping owner',
+              items: [
+                {
+                  id: 'nav_ctx_page',
+                  label: 'Unit Rumah',
+                  kind: 'page',
+                  targetPageId: 'page_unit',
+                  description: 'Ke daftar unit',
+                },
+                {
+                  id: 'nav_ctx_modal',
+                  label: 'Filter Cepat',
+                  kind: 'modal',
+                  description: 'Buka modal filter',
+                },
+                {
+                  id: 'nav_ctx_link',
+                  label: 'Dokumentasi',
+                  kind: 'link',
+                  targetUrl: 'https://example.com/docs',
+                },
+                {
+                  id: 'nav_ctx_action',
+                  label: 'Keluar',
+                  kind: 'action',
+                  description: 'Akhiri sesi',
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'page_unit',
+          type: 'page',
+          position: { x: 70, y: 150 },
+          data: {
+            kind: 'page',
+            name: 'Unit Rumah',
+            slugCode: '101',
+            pageContextId: 'pctx_owner',
+            routePath: 'unit-rumah',
+            contentMode: 'description',
+            description: 'Ringkasan daftar unit rumah.',
+            access: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+            images: [],
+            navigation: {
+              type: 'navbar',
+              description: 'Navigasi atas khusus halaman unit',
+              items: [
+                {
+                  id: 'nav_page_1',
+                  label: 'Tambah Unit',
+                  kind: 'page',
+                  targetPageId: 'page_tambah',
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'page_tambah',
+          type: 'page',
+          position: { x: 70, y: 310 },
+          data: {
+            kind: 'page',
+            name: 'Tambah Unit',
+            slugCode: '102',
+            parentPageId: 'page_unit',
+            routePath: 'tambah',
+            contentMode: 'sections',
+            description: 'Form tambah unit.',
+            access: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+            images: [],
+            sections: [{ id: 'sec_form', title: 'Form Unit', content: 'Input nama dan harga.' }],
+          },
+        },
+        {
+          id: 'bctx_unit',
+          type: 'bounded_context',
+          position: { x: 560, y: 80 },
+          size: { width: 420, height: 320 },
+          data: {
+            kind: 'bounded_context',
+            name: 'Unit API',
+            description: 'Kelompok endpoint unit',
+            color: '#6366f1',
+            routePrefix: '/api/units',
+            defaultAccess: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+          },
+        },
+        {
+          id: 'ep_list',
+          type: 'endpoint',
+          position: { x: 590, y: 150 },
+          data: {
+            kind: 'endpoint',
+            name: 'List Units',
+            boundedContextId: 'bctx_unit',
+            routePath: '',
+            crud: ['read'],
+            description: 'Ambil daftar unit',
+            validationRules: '',
+            expectedResult: 'Daftar unit JSON',
+            access: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+          },
+        },
+        {
+          id: 'ep_detail',
+          type: 'endpoint',
+          position: { x: 590, y: 270 },
+          data: {
+            kind: 'endpoint',
+            name: 'Unit Detail',
+            boundedContextId: 'bctx_unit',
+            parentEndpointId: 'ep_list',
+            routePath: ':id',
+            crud: ['read'],
+            description: 'Detail satu unit',
+            validationRules: '',
+            expectedResult: 'Objek unit JSON',
+            access: {
+              visibility: 'private',
+              allRoles: false,
+              roleIds: ['role_owner'],
+            },
+          },
+        },
+      ],
+      edges: [
+        {
+          id: 'e_p_ctx',
+          source: 'page_unit',
+          target: 'pctx_owner',
+          kind: 'page_to_page_context',
+        },
+        {
+          id: 'e_p_child',
+          source: 'page_unit',
+          target: 'page_tambah',
+          kind: 'page_to_page',
+          isChildRoute: true,
+        },
+        {
+          id: 'e_ep_child',
+          source: 'ep_list',
+          target: 'ep_detail',
+          kind: 'endpoint_to_endpoint',
+        },
+      ],
+    };
+
+    await syncProjectFiles(projectDir, project);
+    clearKnownProjectHash(projectDir);
+
+    const reopened = await openOrInitProject(projectDir);
+    expect(reopened.ok).toBe(true);
+    if (!reopened.ok) return;
+
+    const loaded = reopened.project;
+    expect(loaded.layout).toEqual({
+      zoneWidths: { browser: 520, server: 800, database: 540 },
+      manualZoneWidths: { browser: 520, server: 800 },
+    });
+
+    const pctx = loaded.nodes.find((n) => n.id === 'pctx_owner');
+    expect(pctx?.type).toBe('page_context');
+    if (pctx?.type === 'page_context') {
+      expect(pctx.data.routePrefix).toBe('owner');
+      expect(pctx.data.defaultAccess).toEqual({
+        visibility: 'private',
+        allRoles: false,
+        roleIds: ['role_owner'],
+      });
+      expect(pctx.data.navigation?.type).toBe('sidebar');
+      expect(pctx.data.navigation?.description).toBe('Menu samping owner');
+      expect(pctx.data.navigation?.items.map((item) => item.kind)).toEqual([
+        'page',
+        'modal',
+        'link',
+        'action',
+      ]);
+      expect(pctx.data.navigation?.items[0].targetPageId).toBe('page_unit');
+      expect(pctx.data.navigation?.items[2].targetUrl).toBe('https://example.com/docs');
+    }
+
+    const pageUnit = loaded.nodes.find((n) => n.id === 'page_unit');
+    expect(pageUnit?.type).toBe('page');
+    if (pageUnit?.type === 'page') {
+      expect(pageUnit.data.pageContextId).toBe('pctx_owner');
+      expect(pageUnit.data.contentMode).toBe('description');
+      expect(pageUnit.data.routePath).toBe('unit-rumah');
+      expect(pageUnit.data.navigation).toEqual({
+        type: 'navbar',
+        description: 'Navigasi atas khusus halaman unit',
+        items: [
+          {
+            id: 'nav_page_1',
+            label: 'Tambah Unit',
+            kind: 'page',
+            targetPageId: 'page_tambah',
+          },
+        ],
+      });
+    }
+
+    const pageTambah = loaded.nodes.find((n) => n.id === 'page_tambah');
+    expect(pageTambah?.type).toBe('page');
+    if (pageTambah?.type === 'page') {
+      expect(pageTambah.data.contentMode).toBe('sections');
+      expect(pageTambah.data.parentPageId).toBe('page_unit');
+      expect(pageTambah.data.routePath).toBe('tambah');
+    }
+
+    const bctx = loaded.nodes.find((n) => n.id === 'bctx_unit');
+    expect(bctx?.type).toBe('bounded_context');
+    if (bctx?.type === 'bounded_context') {
+      expect(bctx.data.routePrefix).toBe('units');
+      expect(bctx.data.defaultAccess).toEqual({
+        visibility: 'private',
+        allRoles: false,
+        roleIds: ['role_owner'],
+      });
+    }
+
+    const epDetail = loaded.nodes.find((n) => n.id === 'ep_detail');
+    expect(epDetail?.type).toBe('endpoint');
+    if (epDetail?.type === 'endpoint') {
+      expect(epDetail.data.boundedContextId).toBe('bctx_unit');
+      expect(epDetail.data.parentEndpointId).toBe('ep_list');
+      expect(epDetail.data.routePath).toBe(':id');
+    }
+
+    expect(loaded.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'e_p_ctx', kind: 'page_to_page_context' }),
+        expect.objectContaining({ id: 'e_p_child', kind: 'page_to_page', isChildRoute: true }),
+        expect.objectContaining({ id: 'e_ep_child', kind: 'endpoint_to_endpoint' }),
+      ]),
+    );
   });
 });

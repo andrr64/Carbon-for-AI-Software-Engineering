@@ -194,10 +194,20 @@ export function isValidCanvasConnection(
   let kind: VcmEdgeKind | null = null;
   if (sourceNode.type === 'page' && targetNode.type === 'page') {
     kind = 'page_to_page';
+  } else if (sourceNode.type === 'page' && targetNode.type === 'page_context') {
+    if (sourceNode.data.pageContextId === targetNode.id) {
+      return {
+        valid: false,
+        reason: 'Halaman ini sudah berada di dalam Konteks Halaman tersebut.',
+      };
+    }
+    kind = 'page_to_page_context';
   } else if (sourceNode.type === 'page' && targetNode.type === 'endpoint') {
     kind = 'page_to_endpoint';
   } else if (sourceNode.type === 'page' && targetNode.type === 'bounded_context') {
     kind = 'page_to_context';
+  } else if (sourceNode.type === 'endpoint' && targetNode.type === 'endpoint') {
+    kind = 'endpoint_to_endpoint';
   } else if (sourceNode.type === 'database' && targetNode.type === 'database') {
     kind = 'database_relation';
   }
@@ -206,7 +216,7 @@ export function isValidCanvasConnection(
     return {
       valid: false,
       reason:
-        'Hanya koneksi Page → Page, Page → Endpoint, Page → Bounded Context, dan Database ↔ Database yang diizinkan. Pemetaan Endpoint ke Database ditangani otomatis oleh AI lewat SCHEMA.md.',
+        'Hanya koneksi Page → Page, Page → Konteks Halaman, Page → Endpoint, Page → Bounded Context, Endpoint → Endpoint, dan Database ↔ Database yang diizinkan. Pemetaan Endpoint ke Database ditangani otomatis oleh AI lewat SCHEMA.md.',
     };
   }
 
