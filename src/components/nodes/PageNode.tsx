@@ -2,6 +2,8 @@ import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   AlertTriangle,
+  CheckCircle2,
+  Clock,
   CornerDownRight,
   Globe,
   Image as ImageIcon,
@@ -64,6 +66,7 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
   const addPageSection = useProjectStore((s) => s.addPageSection);
   const isPublic = nodeData.access.visibility === 'public';
   const accessLabel = formatAccessSummary(nodeData.access, roles, language);
+  const isSynced = nodeData.syncStatus === 'synced';
   const sections = getPageSections(nodeData);
   const previewSections = sections.slice(0, 4);
   const extraSections = Math.max(0, sections.length - previewSections.length);
@@ -94,19 +97,36 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
           <Monitor className="h-3 w-3" aria-hidden="true" />
           Halaman
         </span>
-        {!isStatic && (
+        <div className="flex min-w-0 items-center gap-1">
           <span
-            className={`inline-flex max-w-[130px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              isPublic
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+              isSynced
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
             }`}
-            title={accessLabel}
+            title={isSynced ? 'Sudah di-update (OK)' : 'Perubahan belum di-update ke kode'}
           >
-            {isPublic ? <Globe className="h-2.5 w-2.5 shrink-0" /> : <Lock className="h-2.5 w-2.5 shrink-0" />}
-            <span className="truncate">{isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '')}</span>
+            {isSynced ? (
+              <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{isSynced ? 'OK' : 'Perlu update'}</span>
           </span>
-        )}
+          {!isStatic && (
+            <span
+              className={`inline-flex max-w-[92px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                isPublic
+                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+              }`}
+              title={accessLabel}
+            >
+              {isPublic ? <Globe className="h-2.5 w-2.5 shrink-0" /> : <Lock className="h-2.5 w-2.5 shrink-0" />}
+              <span className="truncate">{isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '')}</span>
+            </span>
+          )}
+        </div>
       </div>
 
       <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>

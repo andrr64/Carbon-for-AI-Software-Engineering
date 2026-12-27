@@ -63,6 +63,7 @@ import type {
   EndpointParam,
   EndpointParamLocation,
   EndpointParamType,
+  NodeSyncStatus,
   OpenProjectResult,
   PageContentMode,
   PageContextNavItem,
@@ -252,6 +253,10 @@ function resolveDesignImagePath(folderPath: string, filename: string): string {
     throw new Error(`Invalid design image path: ${filename}`);
   }
   return target;
+}
+
+function sanitizeNodeSyncStatus(raw: unknown): NodeSyncStatus | undefined {
+  return raw === 'pending' || raw === 'synced' ? raw : undefined;
 }
 
 function sanitizeAccessControl(raw: unknown): AccessControl {
@@ -473,6 +478,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           ? d.contentMode
           : undefined;
       const navigation = sanitizeNavigation(d.navigation);
+      const syncStatus = sanitizeNodeSyncStatus(d.syncStatus);
 
       nodes.push({
         id: nodeId,
@@ -493,6 +499,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           ...(navigation ? { navigation } : {}),
           access: sanitizeAccessControl(d.access),
           images,
+          ...(syncStatus ? { syncStatus } : {}),
         },
       });
     } else if (rawNode.type === 'page_context') {
@@ -503,6 +510,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         ? sanitizeAccessControl(d.defaultAccess)
         : undefined;
       const navigation = sanitizeNavigation(d.navigation);
+      const syncStatus = sanitizeNodeSyncStatus(d.syncStatus);
       nodes.push({
         id: nodeId,
         type: 'page_context',
@@ -517,6 +525,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           color: normalizeHexColor(asBoundedString(d.color, 32, '#0369a1'), '#0369a1'),
           ...(defaultAccess ? { defaultAccess } : {}),
           ...(navigation ? { navigation } : {}),
+          ...(syncStatus ? { syncStatus } : {}),
         },
       });
     } else if (rawNode.type === 'bounded_context') {
@@ -526,6 +535,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
       const defaultAccess = isPlainObject(d.defaultAccess)
         ? sanitizeAccessControl(d.defaultAccess)
         : undefined;
+      const syncStatus = sanitizeNodeSyncStatus(d.syncStatus);
       nodes.push({
         id: nodeId,
         type: 'bounded_context',
@@ -539,6 +549,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           description: asBoundedString(d.description, MAX_LONG_TEXT),
           color: normalizeHexColor(asBoundedString(d.color, 32, '#6366f1'), '#6366f1'),
           ...(defaultAccess ? { defaultAccess } : {}),
+          ...(syncStatus ? { syncStatus } : {}),
         },
       });
     } else if (rawNode.type === 'endpoint') {
@@ -581,6 +592,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         typeof d.parentEndpointId === 'string' && d.parentEndpointId.trim().length > 0
           ? asBoundedString(d.parentEndpointId, MAX_SHORT_TEXT).trim()
           : undefined;
+      const syncStatus = sanitizeNodeSyncStatus(d.syncStatus);
       const epData: EndpointNodeData = {
         kind: 'endpoint',
         name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
@@ -596,6 +608,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         validationRules: asBoundedString(d.validationRules, MAX_LONG_TEXT),
         expectedResult: asBoundedString(d.expectedResult, MAX_LONG_TEXT),
         ...(params.length > 0 ? { params } : {}),
+        ...(syncStatus ? { syncStatus } : {}),
       };
       nodes.push({
         id: nodeId,

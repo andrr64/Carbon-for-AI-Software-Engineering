@@ -10,6 +10,8 @@ import {
   History,
   Layers,
   Loader2,
+  Redo2,
+  Undo2,
 } from 'lucide-react';
 import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
 import { generateBootstrapPrompt } from '@/shared/prompts';
@@ -31,14 +33,50 @@ export function TopBar() {
     activeTab,
     syncStatus,
     syncError,
+    canUndo,
+    canRedo,
+    pendingDelete,
     setActiveTab,
     setMigrationModalOpen,
+    undo,
+    redo,
     closeProject,
     showToast,
   } = useProjectStore();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable
+      );
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (pendingDelete || isEditable(e.target)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (!useProjectStore.getState().canUndo) return;
+        e.preventDefault();
+        undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (!useProjectStore.getState().canRedo) return;
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingDelete, undo, redo]);
 
   useEffect(() => {
     if (!folderPath || !window.vcmApi?.gitStatus) return;
@@ -213,6 +251,37 @@ export function TopBar() {
             </span>
           </Button>
         )}
+
+        <div
+          role="group"
+          aria-label="Riwayat perubahan kanvas"
+          className="flex shrink-0 items-center rounded-lg border border-border bg-background p-0.5"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={!canUndo}
+            onClick={undo}
+            aria-label="Urungkan perubahan"
+            title="Urungkan (Ctrl+Z)"
+            className="h-7 w-7"
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={!canRedo}
+            onClick={redo}
+            aria-label="Ulangi perubahan"
+            title="Ulangi (Ctrl+Y)"
+            className="h-7 w-7"
+          >
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
 
         <Button
           variant="outline"

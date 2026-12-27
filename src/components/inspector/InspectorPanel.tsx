@@ -4,14 +4,23 @@ import { DatabaseInspector } from './DatabaseInspector';
 import { DbRelationInspector } from './DbRelationInspector';
 import { EndpointInspector } from './EndpointInspector';
 import { EndpointLinkInspector } from './EndpointLinkInspector';
+import { MultiSelectionInspector } from './MultiSelectionInspector';
 import { PageContextInspector } from './PageContextInspector';
 import { PageInspector } from './PageInspector';
 import { PageLinkInspector } from './PageLinkInspector';
 import { SliceEdgeInspector } from './SliceEdgeInspector';
 
 export function InspectorPanel() {
-  const { project, selectedNodeId, selectedEdgeId } = useProjectStore();
+  const { project, selectedNodeId, selectedNodeIds, selectedEdgeId } = useProjectStore();
   if (!project) return null;
+
+  if (selectedNodeIds.length >= 2) {
+    return (
+      <aside className="flex h-full w-[432px] shrink-0 flex-col overflow-hidden border-l border-border bg-card">
+        <MultiSelectionInspector nodeIds={selectedNodeIds} />
+      </aside>
+    );
+  }
 
   const selectedNode = selectedNodeId
     ? project.nodes.find((n) => n.id === selectedNodeId)

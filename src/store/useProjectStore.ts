@@ -36,6 +36,7 @@ import type {
   DbCardinality,
   DbOnDeleteAction,
   EndpointNodeData,
+  NodeSyncStatus,
   PageContextNodeData,
   PageDesignImage,
   PageNodeData,
@@ -53,6 +54,14 @@ import type {
   VcmProject,
   ZoneWidths,
 } from '@/shared/types';
+import {
+  cloneProjectSnapshot,
+  createEmptyHistoryState,
+  popRedo,
+  popUndo,
+  pushHistorySnapshot,
+  type UndoHistoryState,
+} from '@/shared/undoHistory';
 import {
   buildDesignFilename,
   createDefaultAccess,
@@ -288,6 +297,81 @@ function findContainingPageContext(
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let dragStartSnapshot: VcmProject | null = null;
+
+export interface PendingDeleteRequest {
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  onConfirm: () => void | Promise<void>;
+}
+
+interface CommitHistoryOptions {
+  skipHistory?: boolean;
+  coalesceKey?: string;
+}
+
+function isSyncTrackableNode(
+  node: VcmNode,
+): node is
+  | VcmNode<PageNodeData>
+  | VcmNode<PageContextNodeData>
+  | VcmNode<BoundedContextNodeData>
+  | VcmNode<EndpointNodeData> {
+  return (
+    node.type === 'page' ||
+    node.type === 'page_context' ||
+    node.type === 'bounded_context' ||
+    node.type === 'endpoint'
+  );
+}
+
+function withNodeSyncStatus(node: VcmNode, syncStatus: NodeSyncStatus): VcmNode {
+  if (!isSyncTrackableNode(node)) return node;
+  if (node.data.syncStatus === syncStatus) return node;
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      syncStatus,
+    },
+  } as VcmNode;
+}
+
+function pruneSelectionForProject(
+  project: VcmProject,
+  selectedNodeId: string | null,
+  selectedNodeIds: string[],
+  selectedEdgeId: string | null,
+): {
+  selectedNodeId: string | null;
+  selectedNodeIds: string[];
+  selectedEdgeId: string | null;
+} {
+  const validNodeIds = new Set(project.nodes.map((n) => n.id));
+  const nextSelectedNodeIds = selectedNodeIds.filter((id) => validNodeIds.has(id));
+  const nextSelectedNodeId =
+    nextSelectedNodeIds.length === 1
+      ? nextSelectedNodeIds[0]
+      : nextSelectedNodeIds.length === 0 && selectedNodeId && validNodeIds.has(selectedNodeId)
+        ? selectedNodeId
+        : null;
+  const finalNodeIds =
+    nextSelectedNodeIds.length > 0
+      ? nextSelectedNodeIds
+      : nextSelectedNodeId
+        ? [nextSelectedNodeId]
+        : [];
+  const nextSelectedEdgeId =
+    selectedEdgeId && project.edges.some((e) => e.id === selectedEdgeId)
+      ? selectedEdgeId
+      : null;
+  return {
+    selectedNodeId: nextSelectedNodeId,
+    selectedNodeIds: finalNodeIds,
+    selectedEdgeId: nextSelectedEdgeId,
+  };
+}
 
 interface ProjectStoreState {
   folderPath: string | null;
@@ -295,7 +379,12 @@ interface ProjectStoreState {
   recentProjects: RecentProject[];
   activeTab: 'prd' | 'canvas';
   selectedNodeId: string | null;
+  selectedNodeIds: string[];
   selectedEdgeId: string | null;
+  undoHistory: UndoHistoryState<VcmProject>;
+  canUndo: boolean;
+  canRedo: boolean;
+  pendingDelete: PendingDeleteRequest | null;
   syncStatus: 'idle' | 'saving' | 'saved' | 'error';
   syncError: string | null;
   syncErrorCode: SyncProjectErrorCode | null;
@@ -315,6 +404,16 @@ interface ProjectStoreState {
   clearOpenError: () => void;
   setActiveTab: (tab: 'prd' | 'canvas') => void;
   setSelection: (nodeId: string | null, edgeId: string | null) => void;
+  toggleNodeSelection: (nodeId: string) => void;
+  setMultiNodeSelection: (nodeIds: string[]) => void;
+  beginDragHistoryCapture: () => void;
+  clearDragHistoryCapture: () => void;
+  undo: () => void;
+  redo: () => void;
+  requestDelete: (req: PendingDeleteRequest) => void;
+  cancelDelete: () => void;
+  confirmDelete: () => Promise<void>;
+  setNodesSyncStatus: (nodeIds: string[], status: NodeSyncStatus) => void;
   showToast: (message: string) => void;
   setMigrationModalOpen: (open: boolean) => void;
   startStackMigration: (fromStack: string) => void;
@@ -351,6 +450,7 @@ interface ProjectStoreState {
   updateEndpointData: (id: string, partial: Partial<EndpointNodeData>) => void;
   updateDatabaseData: (id: string, partial: Partial<DatabaseNodeData>) => void;
   deleteNode: (id: string) => Promise<void>;
+  deleteNodes: (ids: string[]) => Promise<void>;
 
   connectNodes: (sourceId: string, targetId: string) => { ok: boolean; reason?: string };
   updatePageLink: (edgeId: string, label: string) => void;
@@ -450,19 +550,33 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     updater: (prev: VcmProject) => VcmProject,
     immediate = false,
     skipSync = false,
+    historyOptions?: CommitHistoryOptions,
   ) => {
     const current = get().project;
     if (!current) return;
     const updated = updater(current);
+    if (updated === current) {
+      return;
+    }
     if (skipSync) {
       set({ project: updated });
       return;
     }
+    const nextHistory = historyOptions?.skipHistory
+      ? get().undoHistory
+      : pushHistorySnapshot(get().undoHistory, cloneProjectSnapshot(current), {
+          coalesceKey: historyOptions?.coalesceKey,
+        });
     const next = {
       ...updated,
       updatedAt: new Date().toISOString(),
     };
-    set({ project: next });
+    set({
+      project: next,
+      undoHistory: nextHistory,
+      canUndo: nextHistory.past.length > 0,
+      canRedo: nextHistory.future.length > 0,
+    });
     scheduleSync(immediate);
   };
 
@@ -472,7 +586,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     recentProjects: [],
     activeTab: 'canvas',
     selectedNodeId: null,
+    selectedNodeIds: [],
     selectedEdgeId: null,
+    undoHistory: createEmptyHistoryState<VcmProject>(),
+    canUndo: false,
+    canRedo: false,
+    pendingDelete: null,
     syncStatus: 'idle',
     syncError: null,
     syncErrorCode: null,
@@ -502,13 +621,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return;
       }
       const recent = await window.vcmApi.listRecentProjects();
+      dragStartSnapshot = null;
+      const emptyHistory = createEmptyHistoryState<VcmProject>();
       set({
         folderPath: res.folderPath,
         project: res.project,
         recentProjects: recent,
         activeTab: res.isNew ? 'prd' : 'canvas',
         selectedNodeId: null,
+        selectedNodeIds: [],
         selectedEdgeId: null,
+        undoHistory: emptyHistory,
+        canUndo: false,
+        canRedo: false,
+        pendingDelete: null,
         syncStatus: 'saved',
         syncError: null,
         syncErrorCode: null,
@@ -559,21 +685,28 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         clearTimeout(syncTimer);
         syncTimer = null;
       }
-      const { folderPath, selectedNodeId, selectedEdgeId } = get();
+      const { folderPath, selectedNodeId, selectedNodeIds, selectedEdgeId } = get();
       if (!folderPath || !window.vcmApi) return false;
       const res = await window.vcmApi.openOrInitProject(folderPath);
       if (!res.ok) {
         set({ syncStatus: 'error', syncError: res.message, syncErrorCode: 'INVALID_PROJECT' });
         return false;
       }
-      const nodeStillExists =
-        selectedNodeId !== null && res.project.nodes.some((n) => n.id === selectedNodeId);
-      const edgeStillExists =
-        selectedEdgeId !== null && res.project.edges.some((e) => e.id === selectedEdgeId);
+      dragStartSnapshot = null;
+      const emptyHistory = createEmptyHistoryState<VcmProject>();
+      const pruned = pruneSelectionForProject(
+        res.project,
+        selectedNodeId,
+        selectedNodeIds,
+        selectedEdgeId,
+      );
       set({
         project: res.project,
-        selectedNodeId: nodeStillExists ? selectedNodeId : null,
-        selectedEdgeId: edgeStillExists ? selectedEdgeId : null,
+        ...pruned,
+        undoHistory: emptyHistory,
+        canUndo: false,
+        canRedo: false,
+        pendingDelete: null,
         syncStatus: 'saved',
         syncError: null,
         syncErrorCode: null,
@@ -596,11 +729,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           void window.vcmApi.syncProject(folderPath, project);
         }
       }
+      dragStartSnapshot = null;
+      const emptyHistory = createEmptyHistoryState<VcmProject>();
       set({
         folderPath: null,
         project: null,
         selectedNodeId: null,
+        selectedNodeIds: [],
         selectedEdgeId: null,
+        undoHistory: emptyHistory,
+        canUndo: false,
+        canRedo: false,
+        pendingDelete: null,
         syncStatus: 'idle',
         syncError: null,
         syncErrorCode: null,
@@ -614,7 +754,131 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     setActiveTab: (activeTab) => set({ activeTab }),
 
     setSelection: (selectedNodeId, selectedEdgeId) =>
-      set({ selectedNodeId, selectedEdgeId }),
+      set({
+        selectedNodeId,
+        selectedNodeIds: selectedNodeId ? [selectedNodeId] : [],
+        selectedEdgeId,
+      }),
+
+    toggleNodeSelection: (nodeId) => {
+      const { project, selectedNodeIds } = get();
+      if (!project || !project.nodes.some((n) => n.id === nodeId)) return;
+      const exists = selectedNodeIds.includes(nodeId);
+      const nextIds = exists
+        ? selectedNodeIds.filter((id) => id !== nodeId)
+        : [...selectedNodeIds, nodeId];
+      set({
+        selectedNodeIds: nextIds,
+        selectedNodeId: nextIds.length === 1 ? nextIds[0] : null,
+        selectedEdgeId: null,
+      });
+    },
+
+    setMultiNodeSelection: (nodeIds) => {
+      const { project } = get();
+      if (!project) return;
+      const validIds = new Set(project.nodes.map((n) => n.id));
+      const unique: string[] = [];
+      for (const id of nodeIds) {
+        if (validIds.has(id) && !unique.includes(id)) {
+          unique.push(id);
+        }
+      }
+      set({
+        selectedNodeIds: unique,
+        selectedNodeId: unique.length === 1 ? unique[0] : null,
+        selectedEdgeId: null,
+      });
+    },
+
+    beginDragHistoryCapture: () => {
+      const proj = get().project;
+      dragStartSnapshot = proj ? cloneProjectSnapshot(proj) : null;
+    },
+
+    clearDragHistoryCapture: () => {
+      dragStartSnapshot = null;
+    },
+
+    undo: () => {
+      const { project, undoHistory, selectedNodeId, selectedNodeIds, selectedEdgeId } = get();
+      if (!project) return;
+      const { nextState, restored } = popUndo(undoHistory, cloneProjectSnapshot(project));
+      if (!restored) return;
+      const nextProject: VcmProject = {
+        ...restored,
+        updatedAt: new Date().toISOString(),
+      };
+      const pruned = pruneSelectionForProject(
+        nextProject,
+        selectedNodeId,
+        selectedNodeIds,
+        selectedEdgeId,
+      );
+      dragStartSnapshot = null;
+      set({
+        project: nextProject,
+        undoHistory: nextState,
+        canUndo: nextState.past.length > 0,
+        canRedo: nextState.future.length > 0,
+        ...pruned,
+      });
+      scheduleSync(false);
+      get().showToast('Perubahan dibatalkan (Undo)');
+    },
+
+    redo: () => {
+      const { project, undoHistory, selectedNodeId, selectedNodeIds, selectedEdgeId } = get();
+      if (!project) return;
+      const { nextState, restored } = popRedo(undoHistory, cloneProjectSnapshot(project));
+      if (!restored) return;
+      const nextProject: VcmProject = {
+        ...restored,
+        updatedAt: new Date().toISOString(),
+      };
+      const pruned = pruneSelectionForProject(
+        nextProject,
+        selectedNodeId,
+        selectedNodeIds,
+        selectedEdgeId,
+      );
+      dragStartSnapshot = null;
+      set({
+        project: nextProject,
+        undoHistory: nextState,
+        canUndo: nextState.past.length > 0,
+        canRedo: nextState.future.length > 0,
+        ...pruned,
+      });
+      scheduleSync(false);
+      get().showToast('Perubahan dikembalikan (Redo)');
+    },
+
+    requestDelete: (pendingDelete) => set({ pendingDelete }),
+
+    cancelDelete: () => set({ pendingDelete: null }),
+
+    confirmDelete: async () => {
+      const req = get().pendingDelete;
+      if (!req) return;
+      set({ pendingDelete: null });
+      await req.onConfirm();
+    },
+
+    setNodesSyncStatus: (nodeIds, status) => {
+      const targetSet = new Set(nodeIds);
+      if (targetSet.size === 0) return;
+      commitProject((prev) => {
+        let changed = false;
+        const nextNodes = prev.nodes.map((node) => {
+          if (!targetSet.has(node.id) || !isSyncTrackableNode(node)) return node;
+          if (node.data.syncStatus === status) return node;
+          changed = true;
+          return withNodeSyncStatus(node, status);
+        });
+        return changed ? { ...prev, nodes: nextNodes } : prev;
+      });
+    },
 
     showToast: (message) => {
       if (toastTimer) clearTimeout(toastTimer);
@@ -765,7 +1029,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const cleaned = { ...base };
         delete cleaned.stackMigration;
         return cleaned;
-      });
+      }, false, false, { coalesceKey: 'prd' });
     },
 
     addRole: (name, description = '') => {
@@ -936,6 +1200,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             sections: [],
             access: inheritedAccess,
             images: [],
+            syncStatus: 'pending',
           },
         };
       } else if (type === 'page_context') {
@@ -957,6 +1222,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             description: '',
             color: '#0369a1',
             defaultAccess: createDefaultAccess(),
+            syncStatus: 'pending',
           },
         };
       } else if (type === 'bounded_context') {
@@ -978,6 +1244,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             description: '',
             color: '#4f46e5',
             defaultAccess: createDefaultAccess(),
+            syncStatus: 'pending',
           },
         };
       } else if (type === 'endpoint') {
@@ -1025,6 +1292,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             description: '',
             validationRules: '',
             expectedResult: '',
+            syncStatus: 'pending',
           },
         };
       } else {
@@ -1060,12 +1328,30 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         fitZoneToNodes(
           {
             ...prev,
-            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
+            nodes: fitAllBoundedContextsToChildren(
+              [...prev.nodes, newNode].map((n) => {
+                if (
+                  newNode.type === 'page' &&
+                  newNode.data.pageContextId &&
+                  n.id === newNode.data.pageContextId
+                ) {
+                  return withNodeSyncStatus(n, 'pending');
+                }
+                if (
+                  newNode.type === 'endpoint' &&
+                  newNode.data.boundedContextId &&
+                  n.id === newNode.data.boundedContextId
+                ) {
+                  return withNodeSyncStatus(n, 'pending');
+                }
+                return n;
+              }),
+            ),
           },
           getZoneForNodeType(type),
         ),
       );
-      set({ selectedNodeId: id, selectedEdgeId: null });
+      set({ selectedNodeId: id, selectedNodeIds: [id], selectedEdgeId: null });
     },
 
     addPageToContext: (contextId) => {
@@ -1113,6 +1399,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           sections: [],
           access: inheritedAccess,
           images: [],
+          syncStatus: 'pending',
         },
       };
 
@@ -1120,12 +1407,16 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         fitZoneToNodes(
           {
             ...prev,
-            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
+            nodes: fitAllBoundedContextsToChildren(
+              [...prev.nodes, newNode].map((n) =>
+                n.id === contextId ? withNodeSyncStatus(n, 'pending') : n,
+              ),
+            ),
           },
           'browser',
         ),
       );
-      set({ selectedNodeId: id, selectedEdgeId: null });
+      set({ selectedNodeId: id, selectedNodeIds: [id], selectedEdgeId: null });
     },
 
     addEndpointToContext: (contextId) => {
@@ -1169,6 +1460,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           description: '',
           validationRules: '',
           expectedResult: '',
+          syncStatus: 'pending',
         },
       };
 
@@ -1176,16 +1468,22 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         fitZoneToNodes(
           {
             ...prev,
-            nodes: fitAllBoundedContextsToChildren([...prev.nodes, newNode]),
+            nodes: fitAllBoundedContextsToChildren(
+              [...prev.nodes, newNode].map((n) =>
+                n.id === contextId ? withNodeSyncStatus(n, 'pending') : n,
+              ),
+            ),
           },
           'server',
         ),
       );
-      set({ selectedNodeId: id, selectedEdgeId: null });
+      set({ selectedNodeId: id, selectedNodeIds: [id], selectedEdgeId: null });
     },
 
     resizeZone: (zone, nextWidth) => {
-      commitProject((prev) => applyZoneResize(prev, zone, nextWidth, true));
+      commitProject((prev) => applyZoneResize(prev, zone, nextWidth, true), false, false, {
+        coalesceKey: `resize:${zone}`,
+      });
     },
 
     updateNodePosition: (id, position, options) => {
@@ -1279,151 +1577,186 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     commitNodeDrop: (id, snapPosition, targetContextId) => {
-      commitProject((prev) => {
-        const target = prev.nodes.find((n) => n.id === id);
-        if (!target) return prev;
-        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
-        const clamped = clampPositionToLayer(target.type, snapPosition, zones);
-
-        const dx = clamped.x - target.position.x;
-        const dy = clamped.y - target.position.y;
-
-        let cascadeTargetIds: Set<string> | null = null;
-        let cascadeAccessTemplate: ReturnType<typeof createDefaultAccess> | null = null;
-
-        if (target.type === 'page' && !isStaticStack(prev.prd)) {
-          const prevCtxId = target.data.pageContextId ?? null;
-          if (targetContextId && targetContextId !== prevCtxId) {
-            const ctx = prev.nodes.find(
-              (n): n is VcmNode<PageContextNodeData> =>
-                n.id === targetContextId && n.type === 'page_context',
-            );
-            if (ctx) {
-              cascadeAccessTemplate = ctx.data.defaultAccess
-                ? cloneAccessControl(ctx.data.defaultAccess)
-                : createDefaultAccess();
-              cascadeTargetIds = collectPageDescendantIds(prev.nodes, [id]);
-              cascadeTargetIds.add(id);
-            }
-          }
-        } else if (target.type === 'endpoint') {
-          const prevCtxId = target.data.boundedContextId ?? null;
-          if (targetContextId && targetContextId !== prevCtxId) {
-            const ctx = prev.nodes.find(
-              (n): n is VcmNode<BoundedContextNodeData> =>
-                n.id === targetContextId && n.type === 'bounded_context',
-            );
-            if (ctx) {
-              cascadeAccessTemplate = ctx.data.defaultAccess
-                ? cloneAccessControl(ctx.data.defaultAccess)
-                : createDefaultAccess();
-              cascadeTargetIds = collectEndpointDescendantIds(prev.nodes, [id]);
-              cascadeTargetIds.add(id);
-            }
-          }
-        }
-
-        const nextNodes = prev.nodes.map((node) => {
-          const shouldCascadeAccess =
-            cascadeAccessTemplate !== null &&
-            cascadeTargetIds !== null &&
-            cascadeTargetIds.has(node.id) &&
-            (node.type === 'page' || node.type === 'endpoint');
-
-          if (node.id === id) {
-            if (node.type === 'endpoint') {
-              return {
-                ...node,
-                position: clamped,
-                data: {
-                  ...node.data,
-                  boundedContextId: targetContextId ?? null,
-                  ...(shouldCascadeAccess && cascadeAccessTemplate
-                    ? { access: cloneAccessControl(cascadeAccessTemplate) }
-                    : {}),
-                },
-              };
-            }
-            if (node.type === 'page') {
-              return {
-                ...node,
-                position: clamped,
-                data: {
-                  ...node.data,
-                  pageContextId: targetContextId ?? null,
-                  ...(shouldCascadeAccess && cascadeAccessTemplate
-                    ? { access: cloneAccessControl(cascadeAccessTemplate) }
-                    : {}),
-                },
-              };
-            }
-            return { ...node, position: clamped };
-          }
-          if (
-            target.type === 'bounded_context' &&
-            node.type === 'endpoint' &&
-            node.data.boundedContextId === id
-          ) {
-            return {
-              ...node,
-              position: clampPositionToLayer(
-                'endpoint',
-                {
-                  x: node.position.x + dx,
-                  y: node.position.y + dy,
-                },
-                zones,
-              ),
-            };
-          }
-          if (
-            target.type === 'page_context' &&
-            node.type === 'page' &&
-            node.data.pageContextId === id
-          ) {
-            return {
-              ...node,
-              position: clampPositionToLayer(
-                'page',
-                {
-                  x: node.position.x + dx,
-                  y: node.position.y + dy,
-                },
-                zones,
-              ),
-            };
-          }
-          if (shouldCascadeAccess && cascadeAccessTemplate) {
-            return {
-              ...node,
-              data: {
-                ...node.data,
-                access: cloneAccessControl(cascadeAccessTemplate),
-              },
-            } as VcmNode;
-          }
-          return node;
+      const preDrag = dragStartSnapshot;
+      dragStartSnapshot = null;
+      if (preDrag) {
+        const nextHistory = pushHistorySnapshot(get().undoHistory, preDrag);
+        set({
+          undoHistory: nextHistory,
+          canUndo: nextHistory.past.length > 0,
+          canRedo: nextHistory.future.length > 0,
         });
+      }
+      commitProject(
+        (prev) => {
+          const target = prev.nodes.find((n) => n.id === id);
+          if (!target) return prev;
+          const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+          const clamped = clampPositionToLayer(target.type, snapPosition, zones);
 
-        const nextEdges =
-          target.type === 'page' && targetContextId
-            ? prev.edges.filter(
-                (e) =>
-                  !(
-                    e.kind === 'page_to_page_context' &&
-                    e.source === id &&
-                    e.target === targetContextId
-                  ),
-              )
-            : prev.edges;
+          const dx = clamped.x - target.position.x;
+          const dy = clamped.y - target.position.y;
 
-        const updated: VcmProject = {
-          ...prev,
-          nodes: fitAllBoundedContextsToChildren(nextNodes),
-          edges: nextEdges,
-        };
-        return fitZoneToNodes(updated, getZoneForNodeType(target.type));
-      });
+          let cascadeTargetIds: Set<string> | null = null;
+          let cascadeAccessTemplate: ReturnType<typeof createDefaultAccess> | null = null;
+          const dirtyContextIds = new Set<string>();
+          let membershipChanged = false;
+
+          if (target.type === 'page') {
+            const prevCtxId = target.data.pageContextId ?? null;
+            const nextCtxId = targetContextId ?? null;
+            if (nextCtxId !== prevCtxId) {
+              membershipChanged = true;
+              if (prevCtxId) dirtyContextIds.add(prevCtxId);
+              if (nextCtxId) dirtyContextIds.add(nextCtxId);
+            }
+            if (!isStaticStack(prev.prd) && nextCtxId && nextCtxId !== prevCtxId) {
+              const ctx = prev.nodes.find(
+                (n): n is VcmNode<PageContextNodeData> =>
+                  n.id === nextCtxId && n.type === 'page_context',
+              );
+              if (ctx) {
+                cascadeAccessTemplate = ctx.data.defaultAccess
+                  ? cloneAccessControl(ctx.data.defaultAccess)
+                  : createDefaultAccess();
+                cascadeTargetIds = collectPageDescendantIds(prev.nodes, [id]);
+                cascadeTargetIds.add(id);
+              }
+            }
+          } else if (target.type === 'endpoint') {
+            const prevCtxId = target.data.boundedContextId ?? null;
+            const nextCtxId = targetContextId ?? null;
+            if (nextCtxId !== prevCtxId) {
+              membershipChanged = true;
+              if (prevCtxId) dirtyContextIds.add(prevCtxId);
+              if (nextCtxId) dirtyContextIds.add(nextCtxId);
+            }
+            if (nextCtxId && nextCtxId !== prevCtxId) {
+              const ctx = prev.nodes.find(
+                (n): n is VcmNode<BoundedContextNodeData> =>
+                  n.id === nextCtxId && n.type === 'bounded_context',
+              );
+              if (ctx) {
+                cascadeAccessTemplate = ctx.data.defaultAccess
+                  ? cloneAccessControl(ctx.data.defaultAccess)
+                  : createDefaultAccess();
+                cascadeTargetIds = collectEndpointDescendantIds(prev.nodes, [id]);
+                cascadeTargetIds.add(id);
+              }
+            }
+          }
+
+          const nextNodes = prev.nodes.map((node) => {
+            const shouldCascadeAccess =
+              cascadeAccessTemplate !== null &&
+              cascadeTargetIds !== null &&
+              cascadeTargetIds.has(node.id) &&
+              (node.type === 'page' || node.type === 'endpoint');
+
+            if (node.id === id) {
+              if (node.type === 'endpoint') {
+                return {
+                  ...node,
+                  position: clamped,
+                  data: {
+                    ...node.data,
+                    boundedContextId: targetContextId ?? null,
+                    ...(membershipChanged ? { syncStatus: 'pending' as const } : {}),
+                    ...(shouldCascadeAccess && cascadeAccessTemplate
+                      ? { access: cloneAccessControl(cascadeAccessTemplate) }
+                      : {}),
+                  },
+                };
+              }
+              if (node.type === 'page') {
+                return {
+                  ...node,
+                  position: clamped,
+                  data: {
+                    ...node.data,
+                    pageContextId: targetContextId ?? null,
+                    ...(membershipChanged ? { syncStatus: 'pending' as const } : {}),
+                    ...(shouldCascadeAccess && cascadeAccessTemplate
+                      ? { access: cloneAccessControl(cascadeAccessTemplate) }
+                      : {}),
+                  },
+                };
+              }
+              return { ...node, position: clamped };
+            }
+            if (dirtyContextIds.has(node.id)) {
+              return withNodeSyncStatus(node, 'pending');
+            }
+            if (
+              target.type === 'bounded_context' &&
+              node.type === 'endpoint' &&
+              node.data.boundedContextId === id
+            ) {
+              return {
+                ...node,
+                position: clampPositionToLayer(
+                  'endpoint',
+                  {
+                    x: node.position.x + dx,
+                    y: node.position.y + dy,
+                  },
+                  zones,
+                ),
+              };
+            }
+            if (
+              target.type === 'page_context' &&
+              node.type === 'page' &&
+              node.data.pageContextId === id
+            ) {
+              return {
+                ...node,
+                position: clampPositionToLayer(
+                  'page',
+                  {
+                    x: node.position.x + dx,
+                    y: node.position.y + dy,
+                  },
+                  zones,
+                ),
+              };
+            }
+            if (shouldCascadeAccess && cascadeAccessTemplate) {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  access: cloneAccessControl(cascadeAccessTemplate),
+                  syncStatus: 'pending' as const,
+                },
+              } as VcmNode;
+            }
+            return node;
+          });
+
+          const nextEdges =
+            target.type === 'page' && targetContextId
+              ? prev.edges.filter(
+                  (e) =>
+                    !(
+                      e.kind === 'page_to_page_context' &&
+                      e.source === id &&
+                      e.target === targetContextId
+                    ),
+                )
+              : prev.edges;
+
+          const updated: VcmProject = {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren(nextNodes),
+            edges: nextEdges,
+          };
+          return fitZoneToNodes(updated, getZoneForNodeType(target.type));
+        },
+        false,
+        false,
+        { skipHistory: Boolean(preDrag) },
+      );
     },
 
     updateNodeSize: (id, size) => {
@@ -1518,16 +1851,28 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }
       }
 
-      commitProject((prev) => {
-        const currentPage = prev.nodes.find(
-          (n): n is VcmNode<PageNodeData> => n.id === id && n.type === 'page',
-        );
-        if (!currentPage) return prev;
+      const shouldSyncImmediately =
+        partial.navigation !== undefined &&
+        (partial.navigation.type !== existing.data.navigation?.type ||
+          partial.navigation.items.length !== (existing.data.navigation?.items.length ?? 0));
 
-        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
-        let nextPosition = currentPage.position;
+      commitProject(
+        (prev) => {
+          const currentPage = prev.nodes.find(
+            (n): n is VcmNode<PageNodeData> => n.id === id && n.type === 'page',
+          );
+          if (!currentPage) return prev;
 
-        if (partial.pageContextId) {
+          const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+          let nextPosition = currentPage.position;
+          const prevCtxId = currentPage.data.pageContextId ?? null;
+          const dirtyContextIds = new Set<string>();
+          if (partial.pageContextId !== undefined && partial.pageContextId !== prevCtxId) {
+            if (prevCtxId) dirtyContextIds.add(prevCtxId);
+            if (partial.pageContextId) dirtyContextIds.add(partial.pageContextId);
+          }
+
+          if (partial.pageContextId) {
           const ctx = prev.nodes.find(
             (n): n is VcmNode<PageContextNodeData> =>
               n.id === partial.pageContextId && n.type === 'page_context',
@@ -1625,8 +1970,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   ? { access: cloneAccessControl(effectiveAccess) }
                   : {}),
                 images: partial.images ?? nextImages,
+                syncStatus: partial.syncStatus ?? ('pending' as const),
               },
             };
+          }
+          if (dirtyContextIds.has(node.id)) {
+            return withNodeSyncStatus(node, 'pending');
           }
           if (effectiveAccess && node.type === 'page' && cascadeDescendantIds.has(node.id)) {
             return {
@@ -1634,6 +1983,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               data: {
                 ...node.data,
                 access: cloneAccessControl(effectiveAccess),
+                syncStatus: 'pending' as const,
               },
             };
           }
@@ -1710,55 +2060,71 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           },
           'browser',
         );
-      });
+      }, shouldSyncImmediately, false, { coalesceKey: `page:${id}` });
     },
 
     updatePageContextData: (id, partial) => {
-      commitProject((prev) => {
-        const directChildIds =
-          partial.defaultAccess !== undefined
-            ? prev.nodes
-                .filter((n) => n.type === 'page' && n.data.pageContextId === id)
-                .map((n) => n.id)
-            : [];
-        const targetIds =
-          partial.defaultAccess !== undefined
-            ? new Set([
-                ...directChildIds,
-                ...collectPageDescendantIds(prev.nodes, directChildIds),
-              ])
-            : null;
-        const accessTemplate =
-          partial.defaultAccess !== undefined
-            ? cloneAccessControl(partial.defaultAccess)
-            : null;
+      const existingCtx = get().project?.nodes.find(
+        (n): n is VcmNode<PageContextNodeData> =>
+          n.id === id && n.type === 'page_context',
+      );
+      const shouldSyncImmediately =
+        partial.navigation !== undefined &&
+        (partial.navigation.type !== existingCtx?.data.navigation?.type ||
+          partial.navigation.items.length !== (existingCtx?.data.navigation?.items.length ?? 0));
 
-        return {
-          ...prev,
-          nodes: prev.nodes.map((node) => {
-            if (node.id === id && node.type === 'page_context') {
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  ...partial,
-                  ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
-                },
-              };
-            }
-            if (accessTemplate && targetIds && node.type === 'page' && targetIds.has(node.id)) {
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  access: cloneAccessControl(accessTemplate),
-                },
-              };
-            }
-            return node;
-          }),
-        };
-      });
+      commitProject(
+        (prev) => {
+          const directChildIds =
+            partial.defaultAccess !== undefined
+              ? prev.nodes
+                  .filter((n) => n.type === 'page' && n.data.pageContextId === id)
+                  .map((n) => n.id)
+              : [];
+          const targetIds =
+            partial.defaultAccess !== undefined
+              ? new Set([
+                  ...directChildIds,
+                  ...collectPageDescendantIds(prev.nodes, directChildIds),
+                ])
+              : null;
+          const accessTemplate =
+            partial.defaultAccess !== undefined
+              ? cloneAccessControl(partial.defaultAccess)
+              : null;
+
+          return {
+            ...prev,
+            nodes: prev.nodes.map((node) => {
+              if (node.id === id && node.type === 'page_context') {
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    ...partial,
+                    ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
+                    syncStatus: partial.syncStatus ?? ('pending' as const),
+                  },
+                };
+              }
+              if (accessTemplate && targetIds && node.type === 'page' && targetIds.has(node.id)) {
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    access: cloneAccessControl(accessTemplate),
+                    syncStatus: 'pending' as const,
+                  },
+                };
+              }
+              return node;
+            }),
+          };
+        },
+        shouldSyncImmediately,
+        false,
+        { coalesceKey: `page_ctx:${id}` },
+      );
     },
 
     applyPageContextAccessToChildren: (contextId) => {
@@ -1785,6 +2151,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   data: {
                     ...node.data,
                     access: cloneAccessControl(accessTemplate),
+                    syncStatus: 'pending' as const,
                   },
                 }
               : node,
@@ -1794,56 +2161,63 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateBoundedContextData: (id, partial) => {
-      commitProject((prev) => {
-        const directChildIds =
-          partial.defaultAccess !== undefined
-            ? prev.nodes
-                .filter((n) => n.type === 'endpoint' && n.data.boundedContextId === id)
-                .map((n) => n.id)
-            : [];
-        const targetIds =
-          partial.defaultAccess !== undefined
-            ? new Set([
-                ...directChildIds,
-                ...collectEndpointDescendantIds(prev.nodes, directChildIds),
-              ])
-            : null;
-        const accessTemplate =
-          partial.defaultAccess !== undefined
-            ? cloneAccessControl(partial.defaultAccess)
-            : null;
+      commitProject(
+        (prev) => {
+          const directChildIds =
+            partial.defaultAccess !== undefined
+              ? prev.nodes
+                  .filter((n) => n.type === 'endpoint' && n.data.boundedContextId === id)
+                  .map((n) => n.id)
+              : [];
+          const targetIds =
+            partial.defaultAccess !== undefined
+              ? new Set([
+                  ...directChildIds,
+                  ...collectEndpointDescendantIds(prev.nodes, directChildIds),
+                ])
+              : null;
+          const accessTemplate =
+            partial.defaultAccess !== undefined
+              ? cloneAccessControl(partial.defaultAccess)
+              : null;
 
-        return {
-          ...prev,
-          nodes: prev.nodes.map((node) => {
-            if (node.id === id && node.type === 'bounded_context') {
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  ...partial,
-                  ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
-                },
-              };
-            }
-            if (
-              accessTemplate &&
-              targetIds &&
-              node.type === 'endpoint' &&
-              targetIds.has(node.id)
-            ) {
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  access: cloneAccessControl(accessTemplate),
-                },
-              };
-            }
-            return node;
-          }),
-        };
-      });
+          return {
+            ...prev,
+            nodes: prev.nodes.map((node) => {
+              if (node.id === id && node.type === 'bounded_context') {
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    ...partial,
+                    ...(accessTemplate ? { defaultAccess: cloneAccessControl(accessTemplate) } : {}),
+                    syncStatus: partial.syncStatus ?? ('pending' as const),
+                  },
+                };
+              }
+              if (
+                accessTemplate &&
+                targetIds &&
+                node.type === 'endpoint' &&
+                targetIds.has(node.id)
+              ) {
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    access: cloneAccessControl(accessTemplate),
+                    syncStatus: 'pending' as const,
+                  },
+                };
+              }
+              return node;
+            }),
+          };
+        },
+        false,
+        false,
+        { coalesceKey: `ctx:${id}` },
+      );
     },
 
     applyBoundedContextAccessToChildren: (contextId) => {
@@ -1870,6 +2244,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   data: {
                     ...node.data,
                     access: cloneAccessControl(accessTemplate),
+                    syncStatus: 'pending' as const,
                   },
                 }
               : node,
@@ -1879,16 +2254,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateEndpointData: (id, partial) => {
-      commitProject((prev) => {
-        const currentEp = prev.nodes.find(
-          (n): n is VcmNode<EndpointNodeData> => n.id === id && n.type === 'endpoint',
-        );
-        if (!currentEp) return prev;
+      commitProject(
+        (prev) => {
+          const currentEp = prev.nodes.find(
+            (n): n is VcmNode<EndpointNodeData> => n.id === id && n.type === 'endpoint',
+          );
+          if (!currentEp) return prev;
 
-        const zones = computeZoneMetrics(prev.layout?.zoneWidths);
-        let nextPosition = currentEp.position;
+          const zones = computeZoneMetrics(prev.layout?.zoneWidths);
+          let nextPosition = currentEp.position;
+          const prevCtxId = currentEp.data.boundedContextId ?? null;
+          const dirtyContextIds = new Set<string>();
+          if (partial.boundedContextId !== undefined && partial.boundedContextId !== prevCtxId) {
+            if (prevCtxId) dirtyContextIds.add(prevCtxId);
+            if (partial.boundedContextId) dirtyContextIds.add(partial.boundedContextId);
+          }
 
-        if (partial.boundedContextId) {
+          if (partial.boundedContextId) {
           const ctx = prev.nodes.find(
             (n): n is VcmNode<BoundedContextNodeData> =>
               n.id === partial.boundedContextId && n.type === 'bounded_context',
@@ -1986,8 +2368,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 ...(effectiveAccess
                   ? { access: cloneAccessControl(effectiveAccess) }
                   : {}),
+                syncStatus: partial.syncStatus ?? ('pending' as const),
               },
             };
+          }
+          if (dirtyContextIds.has(node.id)) {
+            return withNodeSyncStatus(node, 'pending');
           }
           if (
             effectiveAccess &&
@@ -1999,6 +2385,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               data: {
                 ...node.data,
                 access: cloneAccessControl(effectiveAccess),
+                syncStatus: 'pending' as const,
               },
             };
           }
@@ -2043,7 +2430,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         };
 
         return fitZoneToNodes(updated, 'server');
-      });
+      }, false, false, { coalesceKey: `ep:${id}` });
     },
 
     updateDatabaseData: (id, partial) => {
@@ -2224,131 +2611,190 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           nodes: nextNodes,
           edges: nextEdges,
         };
-      });
+      }, false, false, { coalesceKey: `db:${id}` });
     },
 
     deleteNode: async (id) => {
-      const { folderPath, project } = get();
-      if (!project) return;
-      const target = project.nodes.find((n) => n.id === id);
-      if (!target) return;
+      await get().deleteNodes([id]);
+    },
 
-      if (target.type === 'page' && folderPath && window.vcmApi) {
-        for (const img of target.data.images) {
-          await window.vcmApi.deleteDesignImage(folderPath, img.filename);
+    deleteNodes: async (ids) => {
+      const { folderPath, project } = get();
+      if (!project || ids.length === 0) return;
+      const deleteIdSet = new Set(ids);
+      const targets = project.nodes.filter((n) => deleteIdSet.has(n.id));
+      if (targets.length === 0) return;
+
+      const deletedPageIds = new Set(
+        targets.filter((n) => n.type === 'page').map((n) => n.id),
+      );
+      const deletedEndpointIds = new Set(
+        targets.filter((n) => n.type === 'endpoint').map((n) => n.id),
+      );
+      const deletedPageCtxIds = new Set(
+        targets.filter((n) => n.type === 'page_context').map((n) => n.id),
+      );
+      const deletedBoundedCtxIds = new Set(
+        targets.filter((n) => n.type === 'bounded_context').map((n) => n.id),
+      );
+      const deletedDbIds = new Set(
+        targets.filter((n) => n.type === 'database').map((n) => n.id),
+      );
+
+      if (folderPath && window.vcmApi) {
+        for (const target of targets) {
+          if (target.type === 'page') {
+            for (const img of target.data.images) {
+              await window.vcmApi.deleteDesignImage(folderPath, img.filename);
+            }
+          }
         }
       }
 
-      commitProject(
-        (prev) =>
-          fitZoneToNodes(
-            {
-              ...prev,
-              nodes: fitAllBoundedContextsToChildren(
-                prev.nodes
-                  .filter((n) => n.id !== id)
-                  .map((n) => {
-                      if (
-                        target.type === 'page' &&
-                        (n.type === 'page_context' || n.type === 'page') &&
-                        n.data.navigation?.items.some((item) => item.targetPageId === id)
-                      ) {
-                        const cleanedNav = {
-                          ...n.data.navigation,
-                          items: n.data.navigation.items.map((item) => {
-                            if (item.targetPageId !== id) return item;
-                            const cleaned = { ...item };
-                            delete cleaned.targetPageId;
-                            return cleaned;
-                          }),
-                        };
-                        if (n.type === 'page_context') {
-                          return {
-                            ...n,
-                            data: { ...n.data, navigation: cleanedNav },
-                          };
-                        }
-                        return {
-                          ...n,
-                          data: {
-                            ...n.data,
-                            navigation: cleanedNav,
-                            ...(n.data.parentPageId === id ? { parentPageId: null } : {}),
-                          },
-                        };
-                      }
-                      if (
-                        target.type === 'page' &&
-                        n.type === 'page' &&
-                        n.data.parentPageId === id
-                      ) {
-                        return {
-                          ...n,
-                          data: { ...n.data, parentPageId: null },
-                        };
-                      }
-                      if (
-                        target.type === 'endpoint' &&
-                        n.type === 'endpoint' &&
-                        n.data.parentEndpointId === id
-                      ) {
-                        return {
-                          ...n,
-                          data: { ...n.data, parentEndpointId: null },
-                        };
-                      }
-                      if (
-                        target.type === 'page_context' &&
-                        n.type === 'page' &&
-                        n.data.pageContextId === id
-                      ) {
-                        return {
-                          ...n,
-                          data: { ...n.data, pageContextId: null },
-                        };
-                      }
-                      if (
-                        target.type === 'bounded_context' &&
-                        n.type === 'endpoint' &&
-                        n.data.boundedContextId === id
-                      ) {
-                        return {
-                          ...n,
-                          data: { ...n.data, boundedContextId: null },
-                        };
-                      }
-                      if (target.type === 'database' && n.type === 'database') {
-                        const hasDanglingFk = n.data.columns.some(
-                          (col) => col.foreignKey?.targetTableId === id,
-                        );
-                        if (hasDanglingFk) {
-                          return {
-                            ...n,
-                            data: {
-                              ...n.data,
-                              columns: n.data.columns.map((col) => {
-                                if (col.foreignKey?.targetTableId !== id) return col;
-                                const cleaned = { ...col };
-                                delete cleaned.foreignKey;
-                                return cleaned;
-                              }),
-                            },
-                          };
-                        }
-                      }
-                      return n;
-                  }),
-              ),
-              edges: prev.edges.filter((e) => e.source !== id && e.target !== id),
-            },
-            getZoneForNodeType(target.type),
-          ),
-        target.type === 'page',
+      const affectedZones = new Set<ZoneKey>(
+        targets.map((target) => getZoneForNodeType(target.type)),
       );
 
-      if (get().selectedNodeId === id) {
-        set({ selectedNodeId: null });
-      }
+      commitProject(
+        (prev) => {
+          const remaining = prev.nodes
+            .filter((n) => !deleteIdSet.has(n.id))
+            .map((n) => {
+              let nextNode = n;
+
+              if (
+                deletedPageIds.size > 0 &&
+                (nextNode.type === 'page_context' || nextNode.type === 'page') &&
+                nextNode.data.navigation?.items.some(
+                  (item) => item.targetPageId && deletedPageIds.has(item.targetPageId),
+                )
+              ) {
+                const cleanedNav = {
+                  ...nextNode.data.navigation,
+                  items: nextNode.data.navigation.items.map((item) => {
+                    if (!item.targetPageId || !deletedPageIds.has(item.targetPageId)) return item;
+                    const cleaned = { ...item };
+                    delete cleaned.targetPageId;
+                    return cleaned;
+                  }),
+                };
+                if (nextNode.type === 'page_context') {
+                  nextNode = {
+                    ...nextNode,
+                    data: { ...nextNode.data, navigation: cleanedNav, syncStatus: 'pending' },
+                  };
+                } else {
+                  nextNode = {
+                    ...nextNode,
+                    data: { ...nextNode.data, navigation: cleanedNav, syncStatus: 'pending' },
+                  };
+                }
+              }
+
+              if (
+                nextNode.type === 'page' &&
+                nextNode.data.parentPageId &&
+                deletedPageIds.has(nextNode.data.parentPageId)
+              ) {
+                nextNode = {
+                  ...nextNode,
+                  data: { ...nextNode.data, parentPageId: null, syncStatus: 'pending' },
+                };
+              }
+
+              if (
+                nextNode.type === 'endpoint' &&
+                nextNode.data.parentEndpointId &&
+                deletedEndpointIds.has(nextNode.data.parentEndpointId)
+              ) {
+                nextNode = {
+                  ...nextNode,
+                  data: { ...nextNode.data, parentEndpointId: null, syncStatus: 'pending' },
+                };
+              }
+
+              if (
+                nextNode.type === 'page' &&
+                nextNode.data.pageContextId &&
+                deletedPageCtxIds.has(nextNode.data.pageContextId)
+              ) {
+                nextNode = {
+                  ...nextNode,
+                  data: { ...nextNode.data, pageContextId: null, syncStatus: 'pending' },
+                };
+              }
+
+              if (
+                nextNode.type === 'endpoint' &&
+                nextNode.data.boundedContextId &&
+                deletedBoundedCtxIds.has(nextNode.data.boundedContextId)
+              ) {
+                nextNode = {
+                  ...nextNode,
+                  data: { ...nextNode.data, boundedContextId: null, syncStatus: 'pending' },
+                };
+              }
+
+              if (deletedDbIds.size > 0 && nextNode.type === 'database') {
+                const hasDanglingFk = nextNode.data.columns.some(
+                  (col) => col.foreignKey && deletedDbIds.has(col.foreignKey.targetTableId),
+                );
+                if (hasDanglingFk) {
+                  nextNode = {
+                    ...nextNode,
+                    data: {
+                      ...nextNode.data,
+                      columns: nextNode.data.columns.map((col) => {
+                        if (!col.foreignKey || !deletedDbIds.has(col.foreignKey.targetTableId)) {
+                          return col;
+                        }
+                        const cleaned = { ...col };
+                        delete cleaned.foreignKey;
+                        return cleaned;
+                      }),
+                    },
+                  };
+                }
+              }
+
+              return nextNode;
+            });
+
+          let nextProject: VcmProject = {
+            ...prev,
+            nodes: fitAllBoundedContextsToChildren(remaining),
+            edges: prev.edges.filter(
+              (e) => !deleteIdSet.has(e.source) && !deleteIdSet.has(e.target),
+            ),
+          };
+          for (const zone of affectedZones) {
+            nextProject = fitZoneToNodes(nextProject, zone);
+          }
+          return nextProject;
+        },
+        deletedPageIds.size > 0,
+      );
+
+      const { selectedNodeId, selectedNodeIds, selectedEdgeId } = get();
+      const nextSelectedNodeIds = selectedNodeIds.filter((sid) => !deleteIdSet.has(sid));
+      const nextSelectedNodeId =
+        nextSelectedNodeIds.length === 1
+          ? nextSelectedNodeIds[0]
+          : nextSelectedNodeIds.length === 0 &&
+              selectedNodeId &&
+              !deleteIdSet.has(selectedNodeId)
+            ? selectedNodeId
+            : null;
+      const nextSelectedEdgeId =
+        selectedEdgeId &&
+        get().project?.edges.some((e) => e.id === selectedEdgeId)
+          ? selectedEdgeId
+          : null;
+      set({
+        selectedNodeId: nextSelectedNodeId,
+        selectedNodeIds: nextSelectedNodeIds,
+        selectedEdgeId: nextSelectedEdgeId,
+      });
     },
 
     connectNodes: (sourceId, targetId) => {
@@ -2452,7 +2898,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           edges: [...prev.edges, newEdge],
         };
       });
-      set({ selectedNodeId: null, selectedEdgeId: id });
+      set({ selectedNodeId: null, selectedNodeIds: [], selectedEdgeId: id });
       return { ok: true };
     },
 
@@ -2728,7 +3174,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           ...prev,
           nodes: prev.nodes.map((n) =>
             n.id === pageId && n.type === 'page'
-              ? { ...n, data: { ...n.data, images: [...n.data.images, newImage] } }
+              ? {
+                  ...n,
+                  data: { ...n.data, images: [...n.data.images, newImage], syncStatus: 'pending' },
+                }
               : n,
           ),
         }),
@@ -2777,7 +3226,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           ...prev,
           nodes: prev.nodes.map((n) =>
             n.id === pageId && n.type === 'page'
-              ? { ...n, data: { ...n.data, images: renumbered } }
+              ? { ...n, data: { ...n.data, images: renumbered, syncStatus: 'pending' } }
               : n,
           ),
         }),
@@ -2821,7 +3270,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           ...prev,
           nodes: prev.nodes.map((n) =>
             n.id === pageId && n.type === 'page'
-              ? { ...n, data: { ...n.data, images: renumbered } }
+              ? { ...n, data: { ...n.data, images: renumbered, syncStatus: 'pending' } }
               : n,
           ),
         }),
@@ -2858,7 +3307,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                     ? Math.max(0, Math.min(current.length, options.insertAt))
                     : current.length;
                 next.splice(insertIdx, 0, newSection);
-                return { ...n, data: { ...n.data, contentMode: 'sections', sections: next } };
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    contentMode: 'sections',
+                    sections: next,
+                    syncStatus: 'pending',
+                  },
+                };
               }),
             ),
           },
@@ -2867,29 +3324,35 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       );
 
       if (options?.selectPage) {
-        set({ selectedNodeId: pageId, selectedEdgeId: null });
+        set({ selectedNodeId: pageId, selectedNodeIds: [pageId], selectedEdgeId: null });
       }
 
       return sectionId;
     },
 
     updatePageSection: (pageId, sectionId, partial) => {
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => {
-          if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getRawPageSections(n.data);
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              sections: current.map((sec) =>
-                sec.id === sectionId ? { ...sec, ...partial } : sec,
-              ),
-            },
-          };
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) => {
+            if (n.id !== pageId || n.type !== 'page') return n;
+            const current = getRawPageSections(n.data);
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                sections: current.map((sec) =>
+                  sec.id === sectionId ? { ...sec, ...partial } : sec,
+                ),
+                syncStatus: 'pending',
+              },
+            };
+          }),
         }),
-      }));
+        false,
+        false,
+        { coalesceKey: `page:${pageId}:sec:${sectionId}` },
+      );
     },
 
     reorderPageSection: (pageId, fromIndex, toIndex) => {
@@ -2909,7 +3372,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           }
           const [moved] = current.splice(fromIndex, 1);
           current.splice(toIndex, 0, moved);
-          return { ...n, data: { ...n.data, sections: current } };
+          return { ...n, data: { ...n.data, sections: current, syncStatus: 'pending' } };
         }),
       }));
     },
@@ -2928,6 +3391,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   data: {
                     ...n.data,
                     sections: current.filter((sec) => sec.id !== sectionId),
+                    syncStatus: 'pending',
                   },
                 };
               }),
@@ -2964,6 +3428,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 );
                 return { ...sec, grid: { columns, items } };
               }),
+              syncStatus: 'pending',
             },
           };
         }),
@@ -2985,6 +3450,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 const { grid: _removed, ...rest } = sec;
                 return rest;
               }),
+              syncStatus: 'pending',
             },
           };
         }),
@@ -3024,6 +3490,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   },
                 };
               }),
+              syncStatus: 'pending',
             },
           };
         }),
@@ -3033,31 +3500,37 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updatePageSectionGridItem: (pageId, sectionId, itemId, partial) => {
-      commitProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => {
-          if (n.id !== pageId || n.type !== 'page') return n;
-          const current = getRawPageSections(n.data);
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              sections: current.map((sec) => {
-                if (sec.id !== sectionId || !sec.grid) return sec;
-                return {
-                  ...sec,
-                  grid: {
-                    ...sec.grid,
-                    items: sec.grid.items.map((item) =>
-                      item.id === itemId ? { ...item, ...partial } : item,
-                    ),
-                  },
-                };
-              }),
-            },
-          };
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) => {
+            if (n.id !== pageId || n.type !== 'page') return n;
+            const current = getRawPageSections(n.data);
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                sections: current.map((sec) => {
+                  if (sec.id !== sectionId || !sec.grid) return sec;
+                  return {
+                    ...sec,
+                    grid: {
+                      ...sec.grid,
+                      items: sec.grid.items.map((item) =>
+                        item.id === itemId ? { ...item, ...partial } : item,
+                      ),
+                    },
+                  };
+                }),
+                syncStatus: 'pending',
+              },
+            };
+          }),
         }),
-      }));
+        false,
+        false,
+        { coalesceKey: `page:${pageId}:sec:${sectionId}:item:${itemId}` },
+      );
     },
 
     reorderPageSectionGridItem: (pageId, sectionId, fromIndex, toIndex) => {
@@ -3086,6 +3559,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                 items.splice(toIndex, 0, moved);
                 return { ...sec, grid: { ...sec.grid, items } };
               }),
+              syncStatus: 'pending',
             },
           };
         }),
@@ -3112,6 +3586,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
                   },
                 };
               }),
+              syncStatus: 'pending',
             },
           };
         }),

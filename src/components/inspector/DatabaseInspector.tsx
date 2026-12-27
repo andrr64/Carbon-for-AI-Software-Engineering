@@ -38,7 +38,8 @@ interface DatabaseInspectorProps {
 }
 
 export function DatabaseInspector({ node }: DatabaseInspectorProps) {
-  const { project, updateDatabaseData, deleteNode, setSelection } = useProjectStore();
+  const { project, updateDatabaseData, deleteNode, requestDelete, setSelection, showToast } =
+    useProjectStore();
   const [newColName, setNewColName] = useState('');
   const [newColType, setNewColType] = useState<ColumnType>('text');
   const [expandedColId, setExpandedColId] = useState<string | null>(null);
@@ -127,6 +128,8 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
       title={node.data.name.trim() || 'Tabel Tanpa Nama'}
       scrollResetKey={node.id}
       deleteLabel="Hapus tabel ini"
+      deleteConfirmTitle={`Hapus Tabel "${node.data.name.trim() || 'Tanpa Nama'}"?`}
+      deleteConfirmDescription={`Tabel ini beserta ${node.data.columns.length} kolom dan ${relations.length} relasi terkait akan dihapus.`}
       onDelete={() => void deleteNode(node.id)}
     >
       <InspectorCard>
@@ -546,7 +549,19 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                       <div className="flex items-center justify-end border-t border-border/60 pt-2.5">
                         <button
                           type="button"
-                          onClick={() => removeColumn(col.id)}
+                          onClick={() =>
+                            requestDelete({
+                              title: `Hapus Kolom "${col.name.trim() || 'tanpa_nama'}"?`,
+                              description: fk
+                                ? 'Kolom ini beserta relasi foreign key-nya akan dihapus dari tabel.'
+                                : 'Kolom ini akan dihapus dari tabel.',
+                              confirmLabel: 'Ya, Hapus',
+                              onConfirm: () => {
+                                removeColumn(col.id);
+                                showToast('Kolom dihapus');
+                              },
+                            })
+                          }
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-red-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

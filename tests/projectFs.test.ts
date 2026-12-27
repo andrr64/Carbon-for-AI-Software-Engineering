@@ -761,6 +761,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
             description: 'Area pemilik',
             color: '#0ea5e9',
             routePrefix: '/owner',
+            syncStatus: 'synced',
             defaultAccess: {
               visibility: 'private',
               allRoles: false,
@@ -810,6 +811,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
             pageContextId: 'pctx_owner',
             routePath: 'unit-rumah',
             contentMode: 'description',
+            syncStatus: 'synced',
             description: 'Ringkasan daftar unit rumah.',
             access: {
               visibility: 'private',
@@ -842,6 +844,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
             parentPageId: 'page_unit',
             routePath: 'tambah',
             contentMode: 'sections',
+            syncStatus: 'pending',
             description: 'Form tambah unit.',
             access: {
               visibility: 'private',
@@ -863,6 +866,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
             description: 'Kelompok endpoint unit',
             color: '#6366f1',
             routePrefix: '/api/units',
+            syncStatus: 'synced',
             defaultAccess: {
               visibility: 'private',
               allRoles: false,
@@ -900,6 +904,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
             boundedContextId: 'bctx_unit',
             parentEndpointId: 'ep_list',
             routePath: ':id',
+            syncStatus: 'synced',
             crud: ['read'],
             description: 'Detail satu unit',
             validationRules: '',
@@ -952,6 +957,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(pctx?.type).toBe('page_context');
     if (pctx?.type === 'page_context') {
       expect(pctx.data.routePrefix).toBe('owner');
+      expect(pctx.data.syncStatus).toBe('synced');
       expect(pctx.data.defaultAccess).toEqual({
         visibility: 'private',
         allRoles: false,
@@ -973,6 +979,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(pageUnit?.type).toBe('page');
     if (pageUnit?.type === 'page') {
       expect(pageUnit.data.pageContextId).toBe('pctx_owner');
+      expect(pageUnit.data.syncStatus).toBe('synced');
       expect(pageUnit.data.contentMode).toBe('description');
       expect(pageUnit.data.routePath).toBe('unit-rumah');
       expect(pageUnit.data.navigation).toEqual({
@@ -993,6 +1000,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(pageTambah?.type).toBe('page');
     if (pageTambah?.type === 'page') {
       expect(pageTambah.data.contentMode).toBe('sections');
+      expect(pageTambah.data.syncStatus).toBe('pending');
       expect(pageTambah.data.parentPageId).toBe('page_unit');
       expect(pageTambah.data.routePath).toBe('tambah');
     }
@@ -1001,6 +1009,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(bctx?.type).toBe('bounded_context');
     if (bctx?.type === 'bounded_context') {
       expect(bctx.data.routePrefix).toBe('units');
+      expect(bctx.data.syncStatus).toBe('synced');
       expect(bctx.data.defaultAccess).toEqual({
         visibility: 'private',
         allRoles: false,
@@ -1012,6 +1021,7 @@ describe('projectFs strict local sync & image lifecycle', () => {
     expect(epDetail?.type).toBe('endpoint');
     if (epDetail?.type === 'endpoint') {
       expect(epDetail.data.boundedContextId).toBe('bctx_unit');
+      expect(epDetail.data.syncStatus).toBe('synced');
       expect(epDetail.data.parentEndpointId).toBe('ep_list');
       expect(epDetail.data.routePath).toBe(':id');
     }

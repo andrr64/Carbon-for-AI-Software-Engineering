@@ -62,6 +62,8 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
       typeLabel="Alur Fitur"
       title={`${slice.page.data.name} → ${targetTitle}`}
       scrollResetKey={edgeId}
+      primaryActionLabel="Salin Prompt Fitur"
+      onPrimaryAction={() => void handleCopyPrompt()}
       banner={
         slice.mismatch.hasWarning &&
         slice.mismatch.reason && (
@@ -81,6 +83,8 @@ export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
         )
       }
       deleteLabel="Hapus hubungan ini"
+      deleteConfirmTitle="Hapus hubungan alur fitur ini?"
+      deleteConfirmDescription={`Tautan antara "${slice.page.data.name}" dan "${targetTitle}" akan dilepas.`}
       onDelete={() => deleteEdge(edgeId)}
     >
       <InspectorCard>

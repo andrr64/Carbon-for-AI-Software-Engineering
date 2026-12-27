@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Activity,
   AlertCircle,
-  AlertTriangle,
   ArrowRight,
   ArrowRightLeft,
   CheckCircle2,
@@ -53,14 +52,15 @@ export function SetupPrdTab() {
     addRole,
     updateRole,
     deleteRole,
+    requestDelete,
     getRoleAffectedCount,
     setActiveTab,
     setMigrationModalOpen,
     clearStackMigration,
+    showToast,
   } = useProjectStore();
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleDesc, setNewRoleDesc] = useState('');
-  const [pendingDeleteRoleId, setPendingDeleteRoleId] = useState<string | null>(null);
   const [showDbPassword, setShowDbPassword] = useState(false);
   const [dbPingState, setDbPingState] = useState<{
     status: 'idle' | 'checking' | 'connected' | 'error';
@@ -151,14 +151,20 @@ export function SetupPrdTab() {
     setNewRoleDesc('');
   };
 
-  const handleTryDeleteRole = (roleId: string) => {
+  const handleTryDeleteRole = (roleId: string, roleName: string) => {
     const affected = getRoleAffectedCount(roleId);
-    if (affected > 0 && pendingDeleteRoleId !== roleId) {
-      setPendingDeleteRoleId(roleId);
-      return;
-    }
-    deleteRole(roleId);
-    setPendingDeleteRoleId(null);
+    requestDelete({
+      title: `Hapus Role "${roleName.trim() || 'Tanpa Nama'}"?`,
+      description:
+        affected > 0
+          ? `Role ini sedang dipakai oleh ${affected} elemen di kanvas dan akan dilepas dari aturan aksesnya.`
+          : 'Role ini akan dihapus dari daftar pengguna proyek.',
+      confirmLabel: 'Ya, Hapus',
+      onConfirm: () => {
+        deleteRole(roleId);
+        showToast(`Role "${roleName.trim() || 'Tanpa Nama'}" dihapus`);
+      },
+    });
   };
 
   return (
@@ -508,65 +514,38 @@ export function SetupPrdTab() {
                     </div>
                   ) : (
                     <div className="divide-y divide-border rounded-lg border border-border bg-background/50">
-                      {prd.roles.map((role) => {
-                        const affectedCount = getRoleAffectedCount(role.id);
-                        const isConfirming = pendingDeleteRoleId === role.id;
-                        return (
-                          <div
-                            key={role.id}
-                            className="space-y-1.5 p-2.5"
-                          >
-                            <div className="flex items-center gap-2">
-                              <Input
-                                value={role.name}
-                                onChange={(e) => updateRole(role.id, e.target.value, role.description)}
-                                aria-label={`Nama role ${role.name}`}
-                                className="h-7 flex-1 border-border bg-card px-2.5 text-xs font-semibold"
-                              />
-                              {isConfirming ? (
-                                <div className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-200">
-                                  <AlertTriangle className="h-3 w-3 text-amber-500" aria-hidden="true" />
-                                  <span>{affectedCount} elemen</span>
-                                  <Button
-                                    size="xs"
-                                    variant="destructive"
-                                    onClick={() => handleTryDeleteRole(role.id)}
-                                    className="ml-1 h-5 px-1.5 text-[10px]"
-                                  >
-                                    Hapus
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="secondary"
-                                    onClick={() => setPendingDeleteRoleId(null)}
-                                    className="h-5 px-1.5 text-[10px]"
-                                  >
-                                    Batal
-                                  </Button>
-                                </div>
-                              ) : (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => handleTryDeleteRole(role.id)}
-                                  className="h-7 w-7 hover:text-rose-600 dark:hover:text-rose-400"
-                                  aria-label={`Hapus role ${role.name}`}
-                                  title="Hapus Role"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </Button>
-                              )}
-                            </div>
+                      {prd.roles.map((role) => (
+                        <div
+                          key={role.id}
+                          className="space-y-1.5 p-2.5"
+                        >
+                          <div className="flex items-center gap-2">
                             <Input
-                              value={role.description}
-                              onChange={(e) => updateRole(role.id, role.name, e.target.value)}
-                              placeholder="Deskripsi tugas role..."
-                              aria-label={`Deskripsi role ${role.name}`}
-                              className="h-7 border-border/80 bg-card/60 px-2.5 text-[11px] text-muted-foreground"
+                              value={role.name}
+                              onChange={(e) => updateRole(role.id, e.target.value, role.description)}
+                              aria-label={`Nama role ${role.name}`}
+                              className="h-7 flex-1 border-border bg-card px-2.5 text-xs font-semibold"
                             />
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleTryDeleteRole(role.id, role.name)}
+                              className="h-7 w-7 hover:text-rose-600 dark:hover:text-rose-400"
+                              aria-label={`Hapus role ${role.name}`}
+                              title="Hapus Role"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
                           </div>
-                        );
-                      })}
+                          <Input
+                            value={role.description}
+                            onChange={(e) => updateRole(role.id, role.name, e.target.value)}
+                            placeholder="Deskripsi tugas role..."
+                            aria-label={`Deskripsi role ${role.name}`}
+                            className="h-7 border-border/80 bg-card/60 px-2.5 text-[11px] text-muted-foreground"
+                          />
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

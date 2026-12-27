@@ -1,6 +1,8 @@
 import { memo } from 'react';
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
 import {
+  CheckCircle2,
+  Clock,
   FolderKanban,
   Globe,
   LayoutPanelTop,
@@ -79,6 +81,7 @@ export const PageContextNode = memo(function PageContextNode({ id, data, selecte
   const effectiveAccess = nodeData.defaultAccess ?? createDefaultAccess();
   const isPublic = effectiveAccess.visibility === 'public';
   const accessLabel = formatAccessSummary(effectiveAccess, roles, language);
+  const isSynced = nodeData.syncStatus === 'synced';
 
   const gridCells: Array<{ col: number; row: number; isActive: boolean }> = [];
   if (dropPreview) {
@@ -173,8 +176,23 @@ export const PageContextNode = memo(function PageContextNode({ id, data, selecte
         </button>
       </div>
 
-      {(!isStatic || (nav && NavIcon) || nodeData.description.trim()) && (
+      {(!isStatic || (nav && NavIcon) || nodeData.description.trim() || true) && (
         <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
+          <span
+            className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-tight ${
+              isSynced
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+            }`}
+            title={isSynced ? 'Sudah di-update (OK)' : 'Perubahan belum di-update ke kode'}
+          >
+            {isSynced ? (
+              <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{isSynced ? 'OK' : 'Perlu update'}</span>
+          </span>
           {!isStatic && (
             <span
               className={`inline-flex max-w-[120px] shrink-0 items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-tight ${

@@ -53,7 +53,10 @@ import {
   resolvePageHierarchy,
 } from '@/shared/pageRoutes';
 import {
+  generateBuildEndpointPrompt,
+  generateBuildPageContextPrompt,
   generateBuildPagePrompt,
+  generateBuildServerContextPrompt,
   generateFeatureSlicePrompt,
   generatePageNavigationPrompt,
 } from '@/shared/prompts';
@@ -421,44 +424,96 @@ function CanvasInner() {
   const {
     project,
     selectedNodeId,
+    selectedNodeIds,
     selectedEdgeId,
+    pendingDelete,
     setSelection,
+    toggleNodeSelection,
     addNode,
     resizeZone,
+    beginDragHistoryCapture,
+    clearDragHistoryCapture,
     updateNodePosition,
     commitNodeDrop,
     deleteNode,
+    deleteNodes,
     deleteEdge,
+    requestDelete,
     connectNodes,
     showToast,
   } = useProjectStore();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditableElement(e.target)) return;
+      if (pendingDelete || isEditableElement(e.target)) return;
       if (e.key === 'Escape') {
         if (contextMenu) {
           setContextMenu(null);
           return;
         }
-        if (selectedNodeId || selectedEdgeId) {
+        if (selectedNodeId || selectedNodeIds.length > 0 || selectedEdgeId) {
           setSelection(null, null);
         }
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeId) {
+        if (!project) return;
+        if (selectedNodeIds.length > 1) {
           e.preventDefault();
-          void deleteNode(selectedNodeId);
+          const ids = [...selectedNodeIds];
+          requestDelete({
+            title: `Hapus ${ids.length} elemen terpilih?`,
+            description: `${ids.length} elemen yang dipilih beserta garis penghubungnya akan dihapus sekaligus.`,
+            confirmLabel: 'Ya, Hapus',
+            onConfirm: async () => {
+              await deleteNodes(ids);
+              showToast(`${ids.length} elemen dihapus`);
+            },
+          });
+        } else if (selectedNodeId) {
+          const target = project.nodes.find((n) => n.id === selectedNodeId);
+          if (!target) return;
+          e.preventDefault();
+          requestDelete({
+            title: `Hapus "${target.data.name || 'Elemen'}"?`,
+            description: 'Elemen ini beserta garis penghubungnya akan dihapus dari kanvas.',
+            confirmLabel: 'Ya, Hapus',
+            onConfirm: async () => {
+              await deleteNode(target.id);
+              showToast('Elemen dihapus');
+            },
+          });
         } else if (selectedEdgeId) {
           e.preventDefault();
-          deleteEdge(selectedEdgeId);
+          const edgeId = selectedEdgeId;
+          requestDelete({
+            title: 'Hapus garis penghubung ini?',
+            description: 'Hubungan antar elemen pada garis ini akan dilepas.',
+            confirmLabel: 'Ya, Hapus',
+            onConfirm: () => {
+              deleteEdge(edgeId);
+              showToast('Garis dihapus');
+            },
+          });
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [contextMenu, selectedNodeId, selectedEdgeId, setSelection, deleteNode, deleteEdge]);
+  }, [
+    contextMenu,
+    pendingDelete,
+    project,
+    selectedNodeId,
+    selectedNodeIds,
+    selectedEdgeId,
+    setSelection,
+    requestDelete,
+    deleteNode,
+    deleteNodes,
+    deleteEdge,
+    showToast,
+  ]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -581,12 +636,12 @@ function CanvasInner() {
           type: 'page_context',
           position: node.position,
           zIndex: 0,
-          selected: selectedNodeId === node.id,
+          selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           style: {
             width,
             height,
-            ...(selectedNodeId === node.id
+            ...(selectedNodeIds.includes(node.id)
               ? {}
               : { transition: 'width 150ms ease, height 150ms ease' }),
           },
@@ -646,12 +701,12 @@ function CanvasInner() {
           type: 'bounded_context',
           position: node.position,
           zIndex: 0,
-          selected: selectedNodeId === node.id,
+          selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           style: {
             width,
             height,
-            ...(selectedNodeId === node.id
+            ...(selectedNodeIds.includes(node.id)
               ? {}
               : { transition: 'width 150ms ease, height 150ms ease' }),
           },
@@ -676,7 +731,7 @@ function CanvasInner() {
           type: 'endpoint',
           position: node.position,
           zIndex: 20,
-          selected: selectedNodeId === node.id,
+          selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           data: {
             nodeData: epData,
@@ -711,7 +766,7 @@ function CanvasInner() {
           type: 'page',
           position: node.position,
           zIndex: 20,
-          selected: selectedNodeId === node.id,
+          selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           data: {
             nodeData: pageData,
@@ -734,7 +789,7 @@ function CanvasInner() {
         type: node.type,
         position: node.position,
         zIndex: 20,
-        selected: selectedNodeId === node.id,
+        selected: selectedNodeIds.includes(node.id),
         className: snappingNodeId === node.id ? 'is-snapping' : undefined,
         data: {
           nodeData: node.data,
@@ -746,7 +801,7 @@ function CanvasInner() {
         },
       };
     });
-  }, [project, isStatic, selectedNodeId, highlightedNodeIds, dragPreview, snappingNodeId]);
+  }, [project, isStatic, selectedNodeIds, highlightedNodeIds, dragPreview, snappingNodeId]);
 
   const rfEdges: Edge[] = useMemo(() => {
     if (!project) return [];
@@ -982,7 +1037,7 @@ function CanvasInner() {
   if (!project) return null;
 
   const lang = project.prd.language;
-  const hasSelection = Boolean(selectedNodeId || selectedEdgeId);
+  const hasSelection = Boolean(selectedNodeIds.length > 0 || selectedEdgeId);
   const hasDbTablesOrMigrations =
     !isStatic &&
     (project.nodes.some((n) => n.type === 'database') || (project.dbMigrations?.length ?? 0) > 0);
@@ -1114,6 +1169,7 @@ function CanvasInner() {
 
   const handleNodeDragStart = () => {
     hasDraggedRef.current = false;
+    beginDragHistoryCapture();
     if (snapTimerRef.current) {
       clearTimeout(snapTimerRef.current);
       snapTimerRef.current = null;
@@ -1131,9 +1187,15 @@ function CanvasInner() {
     const didDrag = hasDraggedRef.current;
     hasDraggedRef.current = false;
     setDragPreview(null);
-    if (!didDrag) return;
+    if (!didDrag) {
+      clearDragHistoryCapture();
+      return;
+    }
     const finalTarget = computeDragPreview(rfNode);
-    if (!finalTarget) return;
+    if (!finalTarget) {
+      clearDragHistoryCapture();
+      return;
+    }
     setSnappingNodeId(rfNode.id);
     if (snapTimerRef.current) {
       clearTimeout(snapTimerRef.current);
@@ -1203,6 +1265,15 @@ function CanvasInner() {
     if (storeNode?.type === 'page') {
       promptText = generateBuildPagePrompt(project, node.id);
       promptLabel = 'Salin Prompt Build Halaman';
+    } else if (storeNode?.type === 'page_context') {
+      promptText = generateBuildPageContextPrompt(project, node.id);
+      promptLabel = 'Salin Prompt Grup Halaman';
+    } else if (storeNode?.type === 'bounded_context') {
+      promptText = generateBuildServerContextPrompt(project, node.id);
+      promptLabel = 'Salin Prompt Grup Server';
+    } else if (storeNode?.type === 'endpoint') {
+      promptText = generateBuildEndpointPrompt(project, node.id);
+      promptLabel = 'Salin Prompt Proses Server';
     }
 
     setSelection(node.id, null);
@@ -1301,6 +1372,8 @@ function CanvasInner() {
                   : 'Klik elemen atau garis untuk buka Panel Properti'}
               </span>
               <span className="opacity-40">•</span>
+              <span>Shift+Klik pilih banyak</span>
+              <span className="opacity-40">•</span>
               <span>Klik kanan untuk menu</span>
               <span className="opacity-40">•</span>
               <span>Del untuk hapus</span>
@@ -1332,9 +1405,13 @@ function CanvasInner() {
             onNodeDrag={handleNodeDrag}
             onNodeDragStop={handleNodeDragStop}
             onConnect={handleConnect}
-            onNodeClick={(_e, node) => {
+            onNodeClick={(e, node) => {
               setContextMenu(null);
-              setSelection(node.id, null);
+              if (e.shiftKey) {
+                toggleNodeSelection(node.id);
+              } else {
+                setSelection(node.id, null);
+              }
             }}
             onEdgeClick={(_e, edge) => {
               setContextMenu(null);
@@ -1482,15 +1559,25 @@ function CanvasInner() {
               type="button"
               role="menuitem"
               onClick={() => {
-                const { kind, id } = contextMenu;
+                const { kind, id, title, deleteLabel } = contextMenu;
                 setContextMenu(null);
-                if (kind === 'edge') {
-                  deleteEdge(id);
-                  showToast('Garis dihapus');
-                } else {
-                  void deleteNode(id);
-                  showToast('Elemen dihapus');
-                }
+                requestDelete({
+                  title: `${deleteLabel} "${title}"?`,
+                  description:
+                    kind === 'edge'
+                      ? 'Hubungan antar elemen pada garis ini akan dilepas.'
+                      : 'Elemen ini beserta garis penghubungnya akan dihapus dari kanvas.',
+                  confirmLabel: 'Ya, Hapus',
+                  onConfirm: async () => {
+                    if (kind === 'edge') {
+                      deleteEdge(id);
+                      showToast('Garis dihapus');
+                    } else {
+                      await deleteNode(id);
+                      showToast('Elemen dihapus');
+                    }
+                  },
+                });
               }}
               className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
             >

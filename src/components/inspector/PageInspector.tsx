@@ -90,6 +90,8 @@ export function PageInspector({ node }: PageInspectorProps) {
     project,
     updatePageData,
     deleteNode,
+    requestDelete,
+    setNodesSyncStatus,
     addPageImage,
     reorderPageImage,
     removePageImage,
@@ -334,8 +336,18 @@ export function PageInspector({ node }: PageInspectorProps) {
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={(id) => setActiveTab(id as PageInspectorTabId)}
+        syncStatus={node.data.syncStatus ?? 'pending'}
+        onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
         scrollResetKey={node.id}
+        primaryActionLabel="Salin Prompt AI"
+        onPrimaryAction={() => void handleCopyBuildPagePrompt()}
         deleteLabel="Hapus halaman ini"
+        deleteConfirmTitle={`Hapus Halaman "${node.data.name.trim() || 'Tanpa Nama'}"?`}
+        deleteConfirmDescription={
+          sortedImages.length > 0
+            ? `Halaman ini beserta ${sortedImages.length} gambar desain dan garis penghubungnya akan dihapus.`
+            : 'Halaman ini beserta seluruh section dan garis penghubungnya akan dihapus.'
+        }
         onDelete={() => void deleteNode(node.id)}
       >
         {activeTab === 'structure' && (
@@ -580,7 +592,18 @@ export function PageInspector({ node }: PageInspectorProps) {
                       updatePageSection(node.id, sectionId, partial)
                     }
                     onReorder={(fromIdx, toIdx) => reorderPageSection(node.id, fromIdx, toIdx)}
-                    onRemove={(sectionId) => removePageSection(node.id, sectionId)}
+                    onRemove={(sectionId) => {
+                      const sec = rawSections.find((s) => s.id === sectionId);
+                      requestDelete({
+                        title: `Hapus Section "${sec?.title.trim() || 'Tanpa Judul'}"?`,
+                        description: 'Isi section ini akan dihapus dari halaman.',
+                        confirmLabel: 'Ya, Hapus',
+                        onConfirm: () => {
+                          removePageSection(node.id, sectionId);
+                          showToast('Section dihapus');
+                        },
+                      });
+                    }}
                     onSetGrid={(sectionId, cols) => setPageSectionGrid(node.id, sectionId, cols)}
                     onRemoveGrid={(sectionId) => removePageSectionGrid(node.id, sectionId)}
                     onAddGridItem={(sectionId) => addPageSectionGridItem(node.id, sectionId)}
@@ -784,7 +807,17 @@ export function PageInspector({ node }: PageInspectorProps) {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => void removePageImage(node.id, img.id)}
+                            onClick={() =>
+                              requestDelete({
+                                title: `Hapus Gambar #${img.order}?`,
+                                description: `File "${img.filename}" akan dihapus dari folder desain proyek.`,
+                                confirmLabel: 'Ya, Hapus',
+                                onConfirm: async () => {
+                                  await removePageImage(node.id, img.id);
+                                  showToast('Gambar desain dihapus');
+                                },
+                              })
+                            }
                             className="h-7 w-7 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
                             aria-label="Hapus gambar"
                             title="Hapus gambar"

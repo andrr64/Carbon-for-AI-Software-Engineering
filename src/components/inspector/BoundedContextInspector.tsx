@@ -34,6 +34,7 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
     applyBoundedContextAccessToChildren,
     addEndpointToContext,
     setSelection,
+    setNodesSyncStatus,
     deleteNode,
     showToast,
   } = useProjectStore();
@@ -90,8 +91,18 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as BoundedContextInspectorTabId)}
+      syncStatus={node.data.syncStatus ?? 'pending'}
+      onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
       scrollResetKey={node.id}
+      primaryActionLabel="Salin Prompt AI Grup"
+      onPrimaryAction={() => void handleCopyServerPrompt()}
       deleteLabel="Hapus grup ini"
+      deleteConfirmTitle={`Hapus Grup Server "${node.data.name.trim() || 'Tanpa nama'}"?`}
+      deleteConfirmDescription={
+        childEndpoints.length > 0
+          ? `${childEndpoints.length} proses di dalam grup ini tidak ikut terhapus, melainkan dilepas menjadi proses berdiri sendiri.`
+          : 'Grup server ini beserta garis penghubungnya akan dihapus dari kanvas.'
+      }
       onDelete={() => void deleteNode(node.id)}
     >
       {activeTab === 'general' && (

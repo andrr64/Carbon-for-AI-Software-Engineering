@@ -4,6 +4,7 @@ import { useProjectStore } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { Button } from '@/components/ui/button';
 import { CanvasWorkspace } from '@/components/CanvasWorkspace';
+import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { SetupPrdTab } from '@/components/SetupPrdTab';
 import { TopBar } from '@/components/TopBar';
 import { WelcomeScreen } from '@/components/WelcomeScreen';
@@ -111,6 +112,8 @@ export function App() {
           {toastMessage}
         </div>
       )}
+
+      <ConfirmDeleteModal />
     </div>
   );
 }

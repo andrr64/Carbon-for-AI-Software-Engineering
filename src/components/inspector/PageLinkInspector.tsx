@@ -67,7 +67,11 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
       typeLabel={isContextTarget ? 'Pindah ke Grup Halaman' : 'Pindah Halaman'}
       title={`${srcName} → ${tgtName}`}
       scrollResetKey={edge.id}
+      primaryActionLabel={isContextTarget ? 'Salin Prompt Alur' : 'Salin Prompt Alur (2 Halaman)'}
+      onPrimaryAction={() => void handleCopyNavPrompt()}
       deleteLabel="Hapus tautan ini"
+      deleteConfirmTitle="Hapus tautan halaman ini?"
+      deleteConfirmDescription={`Hubungan dari "${srcName}" ke "${tgtName}" akan dilepas.`}
       onDelete={() => deleteEdge(edge.id)}
     >
       <InspectorCard>

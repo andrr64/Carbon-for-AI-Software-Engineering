@@ -74,6 +74,12 @@ export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
       title={`${srcName} ↔ ${tgtName}`}
       scrollResetKey={edge.id}
       deleteLabel="Hapus relasi ini"
+      deleteConfirmTitle={`Hapus relasi ${srcName} ↔ ${tgtName}?`}
+      deleteConfirmDescription={
+        isFkOwned && originCol
+          ? `Relasi dan referensi foreign key pada kolom "${tgtName}.${originCol.name}" akan dihapus.`
+          : 'Garis relasi antar kedua tabel ini akan dihapus.'
+      }
       onDelete={() => deleteEdge(edge.id)}
     >
       <InspectorCard>

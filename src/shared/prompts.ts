@@ -4,6 +4,12 @@ import {
   sortPagesParentFirst,
 } from './accessCascade';
 import { formatDbMigrationContextLines } from './dbMigrations';
+import {
+  formatColumnTypeShortLabel,
+  getEffectiveColumnFlags,
+  getEffectiveIdType,
+  getOnDeletePrismaAction,
+} from './dbTypes';
 import { normalizeUiDesignSystem, resolveDesignTokens } from './designSystem';
 import {
   resolveBoundedContextPrefix,
@@ -1520,4 +1526,338 @@ export function generateBuildServerContextPrompt(
     '',
     ...formatFinalReportFormatLines(),
   ].join('\n');
+}
+
+export function generateBuildEndpointPrompt(
+  project: VcmProject,
+  endpointNodeId: string,
+): string {
+  const ep = project.nodes.find(
+    (n): n is VcmNode<EndpointNodeData> =>
+      n.id === endpointNodeId && n.type === 'endpoint',
+  );
+  if (!ep) return '';
+
+  const appLang = project.prd.language;
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const dbEngineLabel = DATABASE_ENGINE_LABELS[dbCfg.engine];
+  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
+  const epRoute = endpointRouteMap.get(ep.id);
+
+  const parentCtx = ep.data.boundedContextId
+    ? project.nodes.find(
+        (n): n is VcmNode<BoundedContextNodeData> =>
+          n.id === ep.data.boundedContextId && n.type === 'bounded_context',
+      )
+    : undefined;
+  const ctxPrefix = parentCtx ? resolveBoundedContextPrefix(parentCtx.data) : null;
+  const epPath = epRoute?.fullPath ?? (ctxPrefix ? `/api/${ctxPrefix}` : `/api/${ep.data.name}`);
+
+  const childEndpoints = sortEndpointsParentFirst(
+    project.nodes.filter(
+      (n): n is VcmNode<EndpointNodeData> =>
+        n.type === 'endpoint' && n.data.parentEndpointId === ep.id,
+    ),
+  );
+  const connectedPages = project.edges
+    .filter(
+      (e) =>
+        (e.kind === 'page_to_endpoint' && e.target === ep.id) ||
+        (parentCtx && e.kind === 'page_to_context' && e.target === parentCtx.id),
+    )
+    .map((e) => project.nodes.find((n) => n.id === e.source && n.type === 'page'))
+    .filter((n): n is VcmNode<PageNodeData> => Boolean(n));
+  const uniqueConnectedPages = Array.from(
+    new Map(connectedPages.map((pg) => [pg.id, pg])).values(),
+  );
+
+  const allDbNames = project.nodes
+    .filter((n): n is VcmNode<DatabaseNodeData> => n.type === 'database')
+    .map((d) => d.data.name);
+
+  const accessText = formatAccessSummary(ep.data.access, project.prd.roles, 'en');
+  const crudText = ep.data.crud.length > 0 ? ep.data.crud.join(', ') : '-';
+  const paramsText = formatEndpointParamsSummary(ep.data.params, 'en');
+  const stackHintLines = formatStackSliceHintLines(stackProfile, {
+    dbEngine: dbCfg.engine,
+    dbEngineLabel,
+  });
+  const dbMigrationLines = formatDbMigrationContextLines(project);
+  const securityLines = formatEndpointSecurityAuditLines();
+  const antiHallucinationLines = formatAntiHallucinationRules({
+    isStatic: false,
+    verifyCommands: stackProfile.verifyCommands,
+  });
+
+  const specLines: string[] = [
+    `- Endpoint Name: "${ep.data.name}"`,
+    `- Full Path: \`${epPath}\``,
+    `- Bounded Context: ${
+      parentCtx
+        ? `"${parentCtx.data.name}" (prefix: \`/api/${ctxPrefix}\`)`
+        : 'Standalone (no Bounded Context)'
+    }`,
+  ];
+  if (epRoute?.parentEndpointName) {
+    specLines.push(
+      `- Parent Endpoint: "${epRoute.parentEndpointName}" (nested under \`${epRoute.parentPrefixPath}\`)`,
+    );
+  }
+  if (childEndpoints.length > 0) {
+    specLines.push(
+      `- Direct Child Endpoints: ${childEndpoints
+        .map((c) => `"${c.data.name}" (\`${endpointRouteMap.get(c.id)?.fullPath ?? '/api'}\`)`)
+        .join(', ')}`,
+    );
+  }
+  specLines.push(
+    `- CRUD Operations: ${crudText} (choose idiomatic framework methods for each operation)`,
+  );
+  if (paramsText) {
+    specLines.push(`- Parameters (Path / Query): ${paramsText}`);
+  }
+  specLines.push(`- Access Control: ${accessText}`);
+  specLines.push(`- Business Logic / Workflow: ${ep.data.description.trim() || '-'}`);
+  specLines.push(
+    `- Validation / Preconditions (enforce with Zod \`.strict()\`): ${
+      ep.data.validationRules.trim() || '-'
+    }`,
+  );
+  specLines.push(`- Expected Result: ${ep.data.expectedResult.trim() || '-'}`);
+  if (uniqueConnectedPages.length > 0) {
+    specLines.push(
+      `- Calling Frontend Pages: ${uniqueConnectedPages.map((pg) => `"${pg.data.name}"`).join(', ')}`,
+    );
+  }
+  specLines.push(
+    `- Database (${dbEngineLabel}, auto-mapped from \`${PROJECT_PATHS.schema}\`; use \`.env.example\` names only, NEVER read \`.env\`):${
+      allDbNames.length > 0 ? ` available tables: ${allDbNames.join(', ')}.` : ' inspect schema.'
+    }`,
+  );
+
+  return [
+    `<TASK type="build_endpoint" endpoint="${ep.data.name}" path="${epPath}" stack="${stackProfile.shortName}">`,
+    `Implement or update the single Server Endpoint "${ep.data.name}" (\`${epPath}\`).`,
+    'Scope strictly to this endpoint handler, its Zod validator, service/repository query, auth/Role guard, and automated tests.',
+    '</TASK>',
+    '',
+    buildUntrustedDataBoundaryNote(appLang),
+    '',
+    formatTargetAppLanguageRule(appLang),
+    '',
+    ...stackHintLines,
+    '',
+    '<SPEC_DATA>',
+    ...specLines,
+    '</SPEC_DATA>',
+    '',
+    '<EXACT_EXECUTION_STEPS>',
+    `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
+    `2. Inspect existing handlers, validators, services, and auth/Role guards${
+      parentCtx ? ` inside the "${parentCtx.data.name}" module` : ''
+    } before editing.`,
+    `3. Implement or update \`${epPath}\` with strict Zod \`.strict()\` validation (body, path, and query params), explicit field allowlisting, and real Prisma queries (NO mock data).`,
+    `4. Enforce access control (${accessText}) and server-side ownership checks where \`:id\` or user-scoped records are touched.`,
+    '5. Add or update automated tests covering happy path, invalid input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership rejection where applicable.',
+    `6. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
+    '</EXACT_EXECUTION_STEPS>',
+    ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+    '',
+    ...securityLines,
+    '',
+    ...antiHallucinationLines,
+    '',
+    ...formatFinalReportFormatLines(),
+  ].join('\n');
+}
+
+function formatDatabaseTableBlock(project: VcmProject, table: VcmNode<DatabaseNodeData>): string {
+  const dbCfg = normalizeDatabaseConfig(project.prd.databaseConfig, project.prd.projectName);
+  const idType = getEffectiveIdType(table.data.idType);
+  const tableNameById = new Map(
+    project.nodes
+      .filter((n): n is VcmNode<DatabaseNodeData> => n.type === 'database')
+      .map((n) => [n.id, n.data.name]),
+  );
+
+  const lines: string[] = [
+    `### Table \`${table.data.name}\` (ID type: \`${idType}\`, engine: ${DATABASE_ENGINE_LABELS[dbCfg.engine]})`,
+    `- Purpose: ${table.data.description.trim() || '-'}`,
+    '- Columns:',
+  ];
+
+  if (table.data.columns.length === 0) {
+    lines.push('  - (no custom columns yet; keep auto id + timestamps)');
+  } else {
+    for (const col of table.data.columns) {
+      const flags = getEffectiveColumnFlags(col);
+      const tags: string[] = [];
+      if (flags.isPrimaryKey) tags.push('PK');
+      if (flags.required) tags.push('REQUIRED');
+      else tags.push('OPTIONAL');
+      if (flags.isUnique && !flags.isPrimaryKey) tags.push('UNIQUE');
+      if (flags.isIndexed) tags.push('INDEXED');
+      if (col.defaultValue?.trim()) tags.push(`default=${col.defaultValue.trim()}`);
+      if (col.foreignKey) {
+        const tgt = tableNameById.get(col.foreignKey.targetTableId) ?? col.foreignKey.targetTableId;
+        tags.push(
+          `FK -> ${tgt}.${col.foreignKey.targetColumn} (${col.foreignKey.cardinality}, onDelete: ${getOnDeletePrismaAction(
+            col.foreignKey.onDelete,
+          )})`,
+        );
+      }
+      lines.push(
+        `  - \`${col.name}\` (${formatColumnTypeShortLabel(col)}): ${tags.join(', ')}${
+          col.notes.trim() ? ` | note: ${col.notes.trim()}` : ''
+        }`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function generateMultiNodePrompt(project: VcmProject, nodeIds: string[]): string {
+  const staticMode = isStaticStack(project.prd);
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
+
+  const uniqueNodes: VcmNode[] = [];
+  const selectedIdSet = new Set<string>();
+  for (const id of nodeIds) {
+    if (selectedIdSet.has(id)) continue;
+    const node = nodeMap.get(id);
+    if (!node) continue;
+    if (staticMode && node.type !== 'page' && node.type !== 'page_context') continue;
+    selectedIdSet.add(id);
+    uniqueNodes.push(node);
+  }
+
+  if (uniqueNodes.length === 0) return '';
+
+  const selectedPageCtxIds = new Set(
+    uniqueNodes.filter((n) => n.type === 'page_context').map((n) => n.id),
+  );
+  const selectedBoundedCtxIds = new Set(
+    uniqueNodes.filter((n) => n.type === 'bounded_context').map((n) => n.id),
+  );
+
+  const tables = uniqueNodes.filter(
+    (n): n is VcmNode<DatabaseNodeData> => n.type === 'database',
+  );
+  const serverContexts = uniqueNodes.filter(
+    (n): n is VcmNode<BoundedContextNodeData> => n.type === 'bounded_context',
+  );
+  const coveredEndpoints: VcmNode<EndpointNodeData>[] = [];
+  const standaloneEndpoints: VcmNode<EndpointNodeData>[] = [];
+  for (const node of uniqueNodes) {
+    if (node.type !== 'endpoint') continue;
+    if (node.data.boundedContextId && selectedBoundedCtxIds.has(node.data.boundedContextId)) {
+      coveredEndpoints.push(node);
+    } else {
+      standaloneEndpoints.push(node);
+    }
+  }
+
+  const pageContexts = uniqueNodes.filter(
+    (n): n is VcmNode<PageContextNodeData> => n.type === 'page_context',
+  );
+  const coveredPages: VcmNode<PageNodeData>[] = [];
+  const standalonePages: VcmNode<PageNodeData>[] = [];
+  for (const node of uniqueNodes) {
+    if (node.type !== 'page') continue;
+    if (node.data.pageContextId && selectedPageCtxIds.has(node.data.pageContextId)) {
+      coveredPages.push(node);
+    } else {
+      standalonePages.push(node);
+    }
+  }
+
+  const orderedSections: Array<{ label: string; body: string }> = [];
+
+  if (tables.length > 0) {
+    const dbMigrationLines = formatDbMigrationContextLines(project);
+    orderedSections.push({
+      label: `Database Tables (${tables.map((t) => t.data.name).join(', ')})`,
+      body: [
+        'Update Prisma schema/migrations ONLY for the tables listed below, keeping existing applied migrations immutable:',
+        '',
+        ...tables.map((t) => formatDatabaseTableBlock(project, t)),
+        ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+      ].join('\n'),
+    });
+  }
+
+  for (const ctx of serverContexts) {
+    orderedSections.push({
+      label: `Server Bounded Context "${ctx.data.name}"`,
+      body: generateBuildServerContextPrompt(project, ctx.id),
+    });
+  }
+
+  for (const ep of sortEndpointsParentFirst(standaloneEndpoints)) {
+    orderedSections.push({
+      label: `Server Endpoint "${ep.data.name}"`,
+      body: generateBuildEndpointPrompt(project, ep.id),
+    });
+  }
+
+  for (const pctx of pageContexts) {
+    orderedSections.push({
+      label: `Page Bounded Context "${pctx.data.name}"`,
+      body: generateBuildPageContextPrompt(project, pctx.id),
+    });
+  }
+
+  for (const pg of sortPagesParentFirst(standalonePages)) {
+    orderedSections.push({
+      label: `Page "${pg.data.name}"`,
+      body: generateBuildPagePrompt(project, pg.id),
+    });
+  }
+
+  const dedupNotes: string[] = [];
+  if (coveredEndpoints.length > 0) {
+    dedupNotes.push(
+      `- Covered inside selected Server Bounded Context(s) (no duplicate task block): ${coveredEndpoints
+        .map((ep) => `"${ep.data.name}"`)
+        .join(', ')}`,
+    );
+  }
+  if (coveredPages.length > 0) {
+    dedupNotes.push(
+      `- Covered inside selected Page Bounded Context(s) (no duplicate task block): ${coveredPages
+        .map((pg) => `"${pg.data.name}"`)
+        .join(', ')}`,
+    );
+  }
+
+  const checklistLines = orderedSections.map(
+    (section, idx) => `${idx + 1}. ${section.label}`,
+  );
+
+  return [
+    `<MULTI_TASK_EXECUTION_CONTRACT count="${orderedSections.length}" stack="${stackProfile.shortName}" mode="${
+      staticMode ? 'static' : 'fullstack'
+    }">`,
+    `Implement or update ALL ${orderedSections.length} selected item(s) below in EXACT dependency order: Database -> Server -> Frontend.`,
+    'Do NOT modify unrelated modules, pages, routes, or tables outside this selected list.',
+    'Keep existing applied Prisma migrations immutable; follow OWASP Top 10:2025, Zod `.strict()`, Anti-Injection, and Anti-Traversal rules on every server and frontend item.',
+    '',
+    'Ordered Execution Plan:',
+    ...checklistLines,
+    ...(dedupNotes.length > 0 ? ['', 'Deduplication Notes:', ...dedupNotes] : []),
+    '</MULTI_TASK_EXECUTION_CONTRACT>',
+    '',
+    ...orderedSections.flatMap((section, idx) => [
+      `============================================================`,
+      `STEP ${idx + 1}/${orderedSections.length}: ${section.label}`,
+      `============================================================`,
+      section.body,
+      '',
+    ]),
+  ]
+    .join('\n')
+    .trimEnd();
 }

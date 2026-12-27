@@ -52,6 +52,8 @@ import {
 } from './security';
 
 let mainWindow: BrowserWindow | null = null;
+const activeSyncPromises = new Set<Promise<unknown>>();
+let allowWindowClose = false;
 const authorizedFolders = new AuthorizedFolderRegistry();
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const APP_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
@@ -88,6 +90,7 @@ function getAppIconPath(): string | undefined {
 }
 
 function createWindow(): void {
+  allowWindowClose = false;
   const iconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -118,6 +121,15 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
     mainWindow?.focus();
+  });
+
+  mainWindow.on('close', (event) => {
+    if (allowWindowClose || activeSyncPromises.size === 0) return;
+    event.preventDefault();
+    void Promise.allSettled(Array.from(activeSyncPromises)).finally(() => {
+      allowWindowClose = true;
+      mainWindow?.close();
+    });
   });
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
@@ -178,9 +190,15 @@ function registerIpcHandlers(): void {
         if (!sanitized) {
           throw new Error('Invalid project payload.');
         }
-        await syncProjectFiles(folderPath, sanitized, getRecentStorePath(), {
+        const syncPromise = syncProjectFiles(folderPath, sanitized, getRecentStorePath(), {
           forceOverwrite: Boolean(options?.forceOverwrite),
         });
+        activeSyncPromises.add(syncPromise);
+        try {
+          await syncPromise;
+        } finally {
+          activeSyncPromises.delete(syncPromise);
+        }
         return { ok: true };
       } catch (err) {
         if (err instanceof ExternalProjectChangeError) {

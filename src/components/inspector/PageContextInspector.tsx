@@ -47,6 +47,7 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
     addPageToContext,
     updatePageData,
     setSelection,
+    setNodesSyncStatus,
     deleteNode,
     showToast,
   } = useProjectStore();
@@ -114,8 +115,18 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as PageContextInspectorTabId)}
+      syncStatus={node.data.syncStatus ?? 'pending'}
+      onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
       scrollResetKey={node.id}
+      primaryActionLabel="Salin Prompt AI Grup"
+      onPrimaryAction={() => void handleCopyContextPrompt()}
       deleteLabel="Hapus grup ini"
+      deleteConfirmTitle={`Hapus Grup Halaman "${node.data.name.trim() || 'Tanpa nama'}"?`}
+      deleteConfirmDescription={
+        childPages.length > 0
+          ? `${childPages.length} halaman di dalam grup ini tidak ikut terhapus, melainkan dilepas menjadi halaman berdiri sendiri.`
+          : 'Grup halaman ini beserta garis penghubungnya akan dihapus dari kanvas.'
+      }
       onDelete={() => void deleteNode(node.id)}
     >
       {activeTab === 'general' && (

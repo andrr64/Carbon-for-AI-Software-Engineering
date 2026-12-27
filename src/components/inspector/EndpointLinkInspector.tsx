@@ -31,6 +31,8 @@ export function EndpointLinkInspector({ edge }: EndpointLinkInspectorProps) {
       title={`${srcName} → ${tgtName}`}
       scrollResetKey={edge.id}
       deleteLabel="Hapus hubungan induk-anak"
+      deleteConfirmTitle="Hapus hubungan induk-anak?"
+      deleteConfirmDescription={`"${tgtName}" tidak lagi menjadi sub-proses dari "${srcName}".`}
       onDelete={() => deleteEdge(edge.id)}
     >
       <InspectorCard>

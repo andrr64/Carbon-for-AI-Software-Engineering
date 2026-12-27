@@ -11,6 +11,7 @@ import {
   wouldCreateEndpointCycle,
 } from '@/shared/endpointRoutes';
 import { normalizePageRoutePath } from '@/shared/pageRoutes';
+import { generateBuildEndpointPrompt } from '@/shared/prompts';
 import type {
   BoundedContextNodeData,
   CrudOperation,
@@ -90,7 +91,8 @@ const QUICK_PARAM_PRESETS: Array<{
 ];
 
 export function EndpointInspector({ node }: EndpointInspectorProps) {
-  const { project, updateEndpointData, deleteNode } = useProjectStore();
+  const { project, updateEndpointData, setNodesSyncStatus, deleteNode, showToast } =
+    useProjectStore();
   const params = node.data.params ?? [];
   const [activeTab, setActiveTab] = useState<EndpointInspectorTabId>('workflow');
   const [showCustomRoute, setShowCustomRoute] = useState(false);
@@ -360,6 +362,13 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     },
   ];
 
+  const handleCopyEndpointPrompt = async () => {
+    const text = generateBuildEndpointPrompt(project, node.id);
+    if (!text) return;
+    await window.vcmApi.copyText(text);
+    showToast('Prompt Proses Server tersalin');
+  };
+
   return (
     <InspectorLayout
       icon={<Server className="h-4 w-4" aria-hidden="true" />}
@@ -369,8 +378,14 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as EndpointInspectorTabId)}
+      syncStatus={node.data.syncStatus ?? 'pending'}
+      onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
       scrollResetKey={node.id}
+      primaryActionLabel="Salin Prompt AI"
+      onPrimaryAction={() => void handleCopyEndpointPrompt()}
       deleteLabel="Hapus proses ini"
+      deleteConfirmTitle={`Hapus Proses "${node.data.name.trim() || 'Tanpa Nama'}"?`}
+      deleteConfirmDescription="Proses server ini beserta garis penghubungnya akan dihapus dari kanvas."
       onDelete={() => void deleteNode(node.id)}
     >
       {activeTab === 'workflow' && (

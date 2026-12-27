@@ -172,6 +172,8 @@ export interface PageContextNavigation {
 
 export type PageNavigation = PageContextNavigation;
 
+export type NodeSyncStatus = 'pending' | 'synced';
+
 export interface PageContextNodeData {
   kind: 'page_context';
   name: string;
@@ -180,6 +182,7 @@ export interface PageContextNodeData {
   color: string;
   defaultAccess?: AccessControl;
   navigation?: PageContextNavigation;
+  syncStatus?: NodeSyncStatus;
 }
 
 export type PageContentMode = 'description' | 'sections';
@@ -197,6 +200,7 @@ export interface PageNodeData {
   navigation?: PageContextNavigation;
   access: AccessControl;
   images: PageDesignImage[];
+  syncStatus?: NodeSyncStatus;
 }
 
 export interface BoundedContextNodeData {
@@ -206,6 +210,7 @@ export interface BoundedContextNodeData {
   description: string;
   color: string;
   defaultAccess?: AccessControl;
+  syncStatus?: NodeSyncStatus;
 }
 
 export type EndpointParamLocation = 'path' | 'query';
@@ -232,6 +237,7 @@ export interface EndpointNodeData {
   validationRules: string;
   expectedResult: string;
   params?: EndpointParam[];
+  syncStatus?: NodeSyncStatus;
 }
 
 export interface DatabaseForeignKeyRef {
