@@ -40,6 +40,46 @@ function sameFolder(a: string | null, b: string | null): boolean {
   return a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
 }
 
+export function mergeDevLogEntries(
+  existing: DevLogEntry[],
+  incoming: DevLogEntry[],
+  maxLines = MAX_DEV_LOG_LINES,
+): DevLogEntry[] {
+  if (incoming.length === 0) return existing;
+  const lastId = existing.length > 0 ? existing[existing.length - 1].id : -1;
+  let prevId = lastId;
+  let strictlyIncreasing = true;
+  for (let i = 0; i < incoming.length; i += 1) {
+    if (incoming[i].id <= prevId) {
+      strictlyIncreasing = false;
+      break;
+    }
+    prevId = incoming[i].id;
+  }
+
+  let fresh: DevLogEntry[];
+  if (strictlyIncreasing) {
+    fresh = incoming;
+  } else {
+    const existingIds = new Set<number>();
+    for (let i = 0; i < existing.length; i += 1) {
+      existingIds.add(existing[i].id);
+    }
+    fresh = [];
+    for (let i = 0; i < incoming.length; i += 1) {
+      const entry = incoming[i];
+      if (!existingIds.has(entry.id)) {
+        existingIds.add(entry.id);
+        fresh.push(entry);
+      }
+    }
+  }
+
+  if (fresh.length === 0) return existing;
+  const combined = [...existing, ...fresh];
+  return combined.length > maxLines ? combined.slice(combined.length - maxLines) : combined;
+}
+
 export const useDevRunnerStore = create<DevRunnerStoreState>((set, get) => ({
   folderPath: null,
   status: 'idle',
@@ -79,14 +119,8 @@ export const useDevRunnerStore = create<DevRunnerStoreState>((set, get) => ({
       if (state.folderPath && !sameFolder(state.folderPath, folderPath)) {
         return state;
       }
-      const existingIds = new Set(state.logs.map((l) => l.id));
-      const fresh = entries.filter((e) => !existingIds.has(e.id));
-      if (fresh.length === 0) return state;
-      const combined = [...state.logs, ...fresh];
-      const logs =
-        combined.length > MAX_DEV_LOG_LINES
-          ? combined.slice(combined.length - MAX_DEV_LOG_LINES)
-          : combined;
+      const logs = mergeDevLogEntries(state.logs, entries, MAX_DEV_LOG_LINES);
+      if (logs === state.logs) return state;
       return {
         folderPath,
         logs,

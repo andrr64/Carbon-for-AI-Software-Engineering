@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { AlertTriangle, Copy, GitBranch } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { generateFeatureSlicePrompt } from '@/shared/prompts';
 import type { SliceStatus } from '@/shared/types';
 import { resolveVerticalSlice } from '@/shared/validation';
@@ -36,14 +38,25 @@ const STATUS_OPTIONS: Array<{
 ];
 
 export function SliceEdgeInspector({ edgeId }: SliceEdgeInspectorProps) {
-  const { project, updateSliceStatus, deleteEdge, showToast } = useProjectStore();
+  const { project, updateSliceStatus, deleteEdge, showToast } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updateSliceStatus: s.updateSliceStatus,
+      deleteEdge: s.deleteEdge,
+      showToast: s.showToast,
+    })),
+  );
 
-  if (!project) return null;
+  const slice = useMemo(
+    () => (project ? resolveVerticalSlice(project, edgeId) : null),
+    [project, edgeId],
+  );
+  const promptText = useMemo(
+    () => (project && slice ? generateFeatureSlicePrompt(project, edgeId) : ''),
+    [project, slice, edgeId],
+  );
 
-  const slice = resolveVerticalSlice(project, edgeId);
-  if (!slice) return null;
-
-  const promptText = generateFeatureSlicePrompt(project, edgeId);
+  if (!project || !slice) return null;
 
   const targetTitle =
     slice.kind === 'page_to_endpoint'

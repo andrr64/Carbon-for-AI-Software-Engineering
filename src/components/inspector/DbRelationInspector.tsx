@@ -1,4 +1,5 @@
 import { ArrowLeftRight, Link2 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { ON_DELETE_OPTIONS, getTableTargetColumns } from '@/shared/dbTypes';
 import type {
   DatabaseNodeData,
@@ -22,7 +23,13 @@ interface DbRelationInspectorProps {
 }
 
 export function DbRelationInspector({ edge }: DbRelationInspectorProps) {
-  const { project, updateDbRelation, deleteEdge } = useProjectStore();
+  const { project, updateDbRelation, deleteEdge } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updateDbRelation: s.updateDbRelation,
+      deleteEdge: s.deleteEdge,
+    })),
+  );
   if (!project) return null;
 
   const sourceNode = project.nodes.find(

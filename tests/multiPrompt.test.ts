@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   generateBuildEndpointPrompt,
+  generateBuildPageContextPrompt,
+  generateBuildPagePrompt,
+  generateBuildServerContextPrompt,
   generateMultiNodePrompt,
 } from '../src/shared/prompts';
 import { NEXTJS_PRISMA_PRESET, STATIC_STACK_PRESET } from '../src/shared/stackMode';
@@ -222,5 +225,38 @@ describe('generateMultiNodePrompt', () => {
     expect(prompt).toContain('Page "Beranda"');
     expect(prompt).not.toContain('Database Tables');
     expect(prompt).not.toContain('Cek Kesehatan');
+  });
+
+  it('hoists repeated global contracts and instructions to appear exactly once', () => {
+    const project = buildSampleProject();
+    const rawTotal =
+      generateBuildServerContextPrompt(project, 'ctx_produk').length +
+      generateBuildEndpointPrompt(project, 'ep_standalone').length +
+      generateBuildPageContextPrompt(project, 'pctx_admin').length +
+      generateBuildPagePrompt(project, 'pg_beranda').length;
+
+    const prompt = generateMultiNodePrompt(project, [
+      'ctx_produk',
+      'ep_standalone',
+      'pctx_admin',
+      'pg_beranda',
+    ]);
+
+    expect(prompt).toContain('<SHARED_GLOBAL_CONTRACTS');
+
+    const countOccurrences = (needle: string) => prompt.split(needle).length - 1;
+    expect(countOccurrences('APP UI COPY LANGUAGE (MANDATORY):')).toBe(1);
+    expect(countOccurrences('<SECURITY_BOUNDARY>')).toBe(1);
+    expect(countOccurrences('<ACTIVE_STACK name=')).toBe(1);
+    expect(countOccurrences('<BROWSER_SYSTEM_CONTRACT')).toBe(1);
+    expect(countOccurrences('<MANDATORY_FRONTEND_SECURITY_AUDIT')).toBe(1);
+    expect(countOccurrences('<MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING')).toBe(1);
+    expect(countOccurrences('<MANDATORY_COLOR_THEORY_CONTRACT')).toBe(1);
+    expect(countOccurrences('<CRITICAL_RULES_ANTI_HALLUCINATION>')).toBe(1);
+    expect(countOccurrences('<FINAL_REPORT_FORMAT>')).toBe(1);
+    expect(countOccurrences('<TASK ')).toBe(4);
+    expect(countOccurrences('\n<SPEC_DATA>\n')).toBe(4);
+    expect(countOccurrences('<EXACT_EXECUTION_STEPS>')).toBe(4);
+    expect(prompt.length).toBeLessThan(rawTotal * 0.65);
   });
 });

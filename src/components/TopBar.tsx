@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
   Terminal,
   Undo2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
 import { generateBootstrapPrompt } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
@@ -47,16 +48,37 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
     canUndo,
     canRedo,
     pendingDelete,
+    migrationModalOpen,
     setActiveTab,
     setMigrationModalOpen,
     undo,
     redo,
     closeProject,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      folderPath: s.folderPath,
+      project: s.project,
+      activeTab: s.activeTab,
+      syncStatus: s.syncStatus,
+      syncError: s.syncError,
+      canUndo: s.canUndo,
+      canRedo: s.canRedo,
+      pendingDelete: s.pendingDelete,
+      migrationModalOpen: s.migrationModalOpen,
+      setActiveTab: s.setActiveTab,
+      setMigrationModalOpen: s.setMigrationModalOpen,
+      undo: s.undo,
+      redo: s.redo,
+      closeProject: s.closeProject,
+      showToast: s.showToast,
+    })),
+  );
   const [historyOpen, setHistoryOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+  const lastGitRefreshAtRef = useRef(0);
+  const lastGitFolderRef = useRef<string | null>(null);
   const {
     status: devStatus,
     detectedUrl: devUrl,
@@ -67,7 +89,19 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
     stop: stopDev,
     restart: restartDev,
     toggleConsole,
-  } = useDevRunnerStore();
+  } = useDevRunnerStore(
+    useShallow((s) => ({
+      status: s.status,
+      detectedUrl: s.detectedUrl,
+      runningProcesses: s.runningProcesses,
+      consoleOpen: s.consoleOpen,
+      isBusy: s.isBusy,
+      start: s.start,
+      stop: s.stop,
+      restart: s.restart,
+      toggleConsole: s.toggleConsole,
+    })),
+  );
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {
@@ -102,9 +136,16 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
 
   useEffect(() => {
     if (!folderPath || !window.vcmApi?.gitStatus) return;
-    if (syncStatus === 'saving') return;
+    if (gitOpen || syncStatus === 'saving') return;
+    const isNewFolder = lastGitFolderRef.current !== folderPath;
+    const elapsed = Date.now() - lastGitRefreshAtRef.current;
+    if (!isNewFolder && elapsed < 5000) return;
+
     let cancelled = false;
+    const delayMs = isNewFolder ? 150 : 350;
     const timer = setTimeout(() => {
+      lastGitFolderRef.current = folderPath;
+      lastGitRefreshAtRef.current = Date.now();
       void window.vcmApi
         .gitStatus(folderPath)
         .then((res) => {
@@ -113,37 +154,46 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         .catch(() => {
           // Ignore background badge refresh errors; drawer displays details.
         });
-    }, 350);
+    }, delayMs);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [folderPath, syncStatus]);
+  }, [folderPath, syncStatus, gitOpen]);
+
+  const isStatic = project ? isStaticStack(project.prd) : false;
+  const migration = project?.stackMigration;
+  const migrationSteps = useMemo(
+    () => (project && migration ? generateStackMigrationSteps(project, migration.fromStack) : []),
+    [project, migration],
+  );
+  const migrationDoneCount = useMemo(
+    () =>
+      migration
+        ? migrationSteps.filter((s) => migration.completedStepIds.includes(s.id)).length
+        : 0,
+    [migration, migrationSteps],
+  );
+  const canvasCounter = useMemo(() => {
+    if (!project) return null;
+    if (isStatic) {
+      const pageCount = project.nodes.filter((n) => n.type === 'page').length;
+      return pageCount > 0 ? String(pageCount) : null;
+    }
+    let total = 0;
+    let done = 0;
+    for (const edge of project.edges) {
+      if (edge.kind === 'page_to_endpoint' || edge.kind === 'page_to_context') {
+        total += 1;
+        if (edge.status === 'done') done += 1;
+      }
+    }
+    return total > 0 ? `${done}/${total}` : null;
+  }, [project, isStatic]);
 
   if (!project) return null;
 
   const gitChangeCount = gitStatus?.isRepo ? gitStatus.changes.length : 0;
-
-  const isStatic = isStaticStack(project.prd);
-  const migration = project.stackMigration;
-  const migrationSteps = migration
-    ? generateStackMigrationSteps(project, migration.fromStack)
-    : [];
-  const migrationDoneCount = migration
-    ? migrationSteps.filter((s) => migration.completedStepIds.includes(s.id)).length
-    : 0;
-  const pageCount = project.nodes.filter((n) => n.type === 'page').length;
-  const sliceEdges = project.edges.filter(
-    (e) => e.kind === 'page_to_endpoint' || e.kind === 'page_to_context',
-  );
-  const doneCount = sliceEdges.filter((e) => e.status === 'done').length;
-  const canvasCounter = isStatic
-    ? pageCount > 0
-      ? String(pageCount)
-      : null
-    : sliceEdges.length > 0
-      ? `${doneCount}/${sliceEdges.length}`
-      : null;
 
   const handleCopyBootstrap = async () => {
     const prompt = generateBootstrapPrompt(project);
@@ -502,13 +552,20 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         <ThemeToggle compact />
       </div>
 
-      <StackMigrationModal />
-      <GitPanelDrawer
-        open={gitOpen}
-        onClose={() => setGitOpen(false)}
-        onStatusChange={setGitStatus}
-      />
-      <ProjectHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      {migrationModalOpen && <StackMigrationModal />}
+      {gitOpen && (
+        <GitPanelDrawer
+          open={gitOpen}
+          onClose={() => {
+            lastGitRefreshAtRef.current = Date.now();
+            setGitOpen(false);
+          }}
+          onStatusChange={setGitStatus}
+        />
+      )}
+      {historyOpen && (
+        <ProjectHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      )}
     </header>
   );
 }

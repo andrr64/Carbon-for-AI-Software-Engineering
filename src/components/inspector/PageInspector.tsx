@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   areAccessControlsEqual,
   cloneAccessControl,
@@ -106,7 +107,30 @@ export function PageInspector({ node }: PageInspectorProps) {
     reorderPageSectionGridItem,
     removePageSectionGridItem,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      folderPath: s.folderPath,
+      project: s.project,
+      updatePageData: s.updatePageData,
+      deleteNode: s.deleteNode,
+      requestDelete: s.requestDelete,
+      setNodesSyncStatus: s.setNodesSyncStatus,
+      addPageImage: s.addPageImage,
+      reorderPageImage: s.reorderPageImage,
+      removePageImage: s.removePageImage,
+      addPageSection: s.addPageSection,
+      updatePageSection: s.updatePageSection,
+      reorderPageSection: s.reorderPageSection,
+      removePageSection: s.removePageSection,
+      setPageSectionGrid: s.setPageSectionGrid,
+      removePageSectionGrid: s.removePageSectionGrid,
+      addPageSectionGridItem: s.addPageSectionGridItem,
+      updatePageSectionGridItem: s.updatePageSectionGridItem,
+      reorderPageSectionGridItem: s.reorderPageSectionGridItem,
+      removePageSectionGridItem: s.removePageSectionGridItem,
+      showToast: s.showToast,
+    })),
+  );
 
   const [promptMode, setPromptMode] = useState<'png' | 'html'>('png');
   const [activeTab, setActiveTab] = useState<PageInspectorTabId>('structure');
@@ -126,7 +150,36 @@ export function PageInspector({ node }: PageInspectorProps) {
   const contentMode = resolvePageContentMode(node.data);
   const rawSections = getRawPageSections(node.data);
   const sections = getPageSections(node.data);
-  const sortedImages = [...node.data.images].sort((a, b) => a.order - b.order);
+  const sortedImages = useMemo(
+    () => [...node.data.images].sort((a, b) => a.order - b.order),
+    [node.data.images],
+  );
+  const imageKey = useMemo(
+    () => sortedImages.map((img) => `${img.id}:${img.order}:${img.filename}`).join('|'),
+    [sortedImages],
+  );
+
+  const pageRouteMap = useMemo(
+    () => (project ? resolvePageHierarchy(project.nodes) : null),
+    [project?.nodes],
+  );
+  const pageContextMap = useMemo(
+    () => (project ? buildPageContextMap(project.nodes) : null),
+    [project?.nodes],
+  );
+  const duplicateUrls = useMemo(
+    () => (project ? findDuplicatePageUrls(project.nodes) : null),
+    [project?.nodes],
+  );
+  const buildPagePromptText = useMemo(
+    () => (project && activeTab === 'ai' ? generateBuildPagePrompt(project, node.id) : ''),
+    [project, activeTab, node.id],
+  );
+  const designPromptText = useMemo(
+    () =>
+      project && activeTab === 'design' ? generateDesignPrompt(project, node.id, promptMode) : '',
+    [project, activeTab, node.id, promptMode],
+  );
 
   useEffect(() => {
     setActiveTab('structure');
@@ -161,7 +214,7 @@ export function PageInspector({ node }: PageInspectorProps) {
     return () => {
       active = false;
     };
-  }, [folderPath, node.id, JSON.stringify(sortedImages)]);
+  }, [folderPath, node.id, imageKey]);
 
   useEffect(() => {
     const handleWindowPaste = async (e: ClipboardEvent) => {
@@ -196,7 +249,7 @@ export function PageInspector({ node }: PageInspectorProps) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [lightboxFilename]);
 
-  if (!project) return null;
+  if (!project || !pageRouteMap || !pageContextMap || !duplicateUrls) return null;
 
   const isStatic = isStaticStack(project.prd);
   const pageContexts = project.nodes.filter(
@@ -206,11 +259,9 @@ export function PageInspector({ node }: PageInspectorProps) {
     (n): n is VcmNode<PageNodeData> =>
       n.type === 'page' && !wouldCreatePageCycle(project.nodes, node.id, n.id),
   );
-  const pageRouteMap = resolvePageHierarchy(project.nodes);
-  const pageContextMap = buildPageContextMap(project.nodes);
-  const pageRoute = pageRouteMap.get(node.id);
+  const pageRoute = pageRouteMap?.get(node.id);
   const activePageCtx = node.data.pageContextId
-    ? pageContextMap.get(node.data.pageContextId)
+    ? pageContextMap?.get(node.data.pageContextId)
     : undefined;
   const activePrefix = activePageCtx ? resolvePageContextPrefix(activePageCtx.data) : '';
   const fullUrl = pageRoute?.fullUrl ?? '/';
@@ -221,8 +272,7 @@ export function PageInspector({ node }: PageInspectorProps) {
       : '/';
   const autoSegment = slugify(node.data.name);
   const hasCustomRoute = Boolean(node.data.routePath?.trim());
-  const duplicateUrls = findDuplicatePageUrls(project.nodes);
-  const conflictingNames = (duplicateUrls.get(fullUrl) ?? [])
+  const conflictingNames = (duplicateUrls?.get(fullUrl) ?? [])
     .filter((id) => id !== node.id)
     .map((id) => project.nodes.find((n) => n.id === id)?.data.name ?? id);
   const allPages = project.nodes.filter(
@@ -259,8 +309,6 @@ export function PageInspector({ node }: PageInspectorProps) {
       : null;
   const isManualAccessOverride =
     accessSource !== null && !areAccessControlsEqual(node.data.access, accessSource.access);
-  const buildPagePromptText = generateBuildPagePrompt(project, node.id);
-  const designPromptText = generateDesignPrompt(project, node.id, promptMode);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files) return;
@@ -273,12 +321,14 @@ export function PageInspector({ node }: PageInspectorProps) {
   };
 
   const handleCopyBuildPagePrompt = async () => {
-    await window.vcmApi.copyText(buildPagePromptText);
+    const text = buildPagePromptText || generateBuildPagePrompt(project, node.id);
+    await window.vcmApi.copyText(text);
     showToast('Prompt Build Halaman tersalin');
   };
 
   const handleCopyDesignPrompt = async () => {
-    await window.vcmApi.copyText(designPromptText);
+    const text = designPromptText || generateDesignPrompt(project, node.id, promptMode);
+    await window.vcmApi.copyText(text);
     showToast(
       promptMode === 'png'
         ? 'Prompt Desain (PNG) tersalin'

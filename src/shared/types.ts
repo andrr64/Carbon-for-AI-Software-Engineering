@@ -241,7 +241,7 @@ export interface BoundedContextNodeData {
   syncStatus?: NodeSyncStatus;
 }
 
-export type EndpointParamLocation = 'path' | 'query';
+export type EndpointParamLocation = 'body' | 'path' | 'query';
 export type EndpointParamType = 'string' | 'number' | 'boolean';
 
 export type EndpointPaginationStyle = 'offset' | 'cursor';
@@ -476,6 +476,46 @@ export interface ProjectHistoryEntry {
   summary: string;
 }
 
+export type NotifierLoadingStyle = 'spinner' | 'progress_bar' | 'top_bar' | 'skeleton_and_bar';
+export type NotifierPosition = 'top-right' | 'top-center' | 'bottom-right' | 'bottom-center';
+
+export interface BrowserNotifierConfig {
+  enabled: boolean;
+  position: NotifierPosition;
+  loadingStyle: NotifierLoadingStyle;
+  showSuccessToast: boolean;
+  showErrorToast: boolean;
+  showProgressBarForMutations: boolean;
+  preventDoubleSubmit: boolean;
+  autoDismissMs: number;
+  customDesignNotes: string;
+}
+
+export type AuthSessionStrategy = 'http_only_cookie' | 'bearer_header';
+
+export interface AuthRoleRedirectRule {
+  roleId: string;
+  targetPageId: string;
+}
+
+export interface BrowserAuthGateConfig {
+  enabled: boolean;
+  loginPageId: string | null;
+  unauthorizedPageId: string | null;
+  defaultAfterLoginPageId: string | null;
+  roleRedirects: AuthRoleRedirectRule[];
+  redirectAuthenticatedFromGate: boolean;
+  preserveReturnUrl: boolean;
+  sessionEndpointId: string | null;
+  sessionStrategy: AuthSessionStrategy;
+  customNotes: string;
+}
+
+export interface BrowserSystemConfig {
+  notifier: BrowserNotifierConfig;
+  authGate: BrowserAuthGateConfig;
+}
+
 export interface VcmProject {
   version: 1 | 2;
   createdAt: string;
@@ -486,6 +526,7 @@ export interface VcmProject {
   };
   stackMigration?: StackMigrationState;
   dbMigrations?: DbMigrationRecord[];
+  browserSystem?: BrowserSystemConfig;
   prd: ProjectPrd;
   nodes: VcmNode[];
   edges: VcmEdge[];

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { computePendingDbMigration, generateDbMigrationPrompt } from '@/shared/dbMigrations';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -34,7 +35,14 @@ function formatDate(iso: string): string {
 }
 
 export function DbMigrationModal({ open, onClose }: DbMigrationModalProps) {
-  const { folderPath, project, markDbMigrationApplied, showToast } = useProjectStore();
+  const { folderPath, project, markDbMigrationApplied, showToast } = useProjectStore(
+    useShallow((s) => ({
+      folderPath: s.folderPath,
+      project: s.project,
+      markDbMigrationApplied: s.markDbMigrationApplied,
+      showToast: s.showToast,
+    })),
+  );
   const [prismaFolders, setPrismaFolders] = useState<string[]>([]);
   const [loadingFolders, setLoadingFolders] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);

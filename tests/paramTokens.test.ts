@@ -2,25 +2,31 @@ import { describe, expect, it } from 'vitest';
 import type { EndpointParam } from '@/shared/types';
 import { tokenizeParamDescription } from '@/components/inspector/ParamTokenTextarea';
 
-function makeParam(inLoc: 'path' | 'query', name: string): EndpointParam {
+function makeParam(inLoc: 'body' | 'path' | 'query', name: string): EndpointParam {
   return {
     id: `${inLoc}_${name}`,
     in: inLoc,
     name,
     type: 'string',
-    required: inLoc === 'path',
+    required: inLoc === 'path' || inLoc === 'body',
     example: '',
   };
 }
 
 describe('tokenizeParamDescription', () => {
-  it('highlights defined :path and ?query tokens even with identical names', () => {
-    const params = [makeParam('path', 'test'), makeParam('query', 'test')];
-    const input = 'Ambil :test lalu filter ?test selesai.';
+  it('highlights defined {body}, :path, and ?query tokens even with identical names', () => {
+    const params = [
+      makeParam('body', 'test'),
+      makeParam('path', 'test'),
+      makeParam('query', 'test'),
+    ];
+    const input = 'Kirim {test}, ambil :test lalu filter ?test selesai.';
     const segments = tokenizeParamDescription(input, params);
 
     expect(segments).toEqual([
-      { text: 'Ambil ', kind: 'text' },
+      { text: 'Kirim ', kind: 'text' },
+      { text: '{test}', kind: 'body' },
+      { text: ', ambil ', kind: 'text' },
       { text: ':test', kind: 'path' },
       { text: ' lalu filter ', kind: 'text' },
       { text: '?test', kind: 'query' },

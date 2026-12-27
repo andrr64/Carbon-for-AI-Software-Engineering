@@ -6,6 +6,10 @@ import {
   collectPageDescendantIds,
 } from '@/shared/accessCascade';
 import {
+  normalizeBrowserSystemConfig,
+  pruneBrowserSystemReferences,
+} from '@/shared/browserSystem';
+import {
   CTX_PAD_BOTTOM,
   CTX_PAD_X,
   ENDPOINT_HEIGHT,
@@ -35,6 +39,8 @@ import { getRawPageSections } from '@/shared/pageSections';
 import { isStaticStack, resolveTechStackProfile } from '@/shared/stackMode';
 import type {
   BoundedContextNodeData,
+  BrowserAuthGateConfig,
+  BrowserNotifierConfig,
   DatabaseNodeData,
   DatabaseRelationEdge,
   DbCardinality,
@@ -300,6 +306,9 @@ function findContainingPageContext(
 }
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncInFlight = false;
+let syncQueued = false;
+let activeSyncPromise: Promise<boolean> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let dragStartSnapshot: VcmProject | null = null;
 
@@ -385,6 +394,7 @@ interface ProjectStoreState {
   selectedNodeId: string | null;
   selectedNodeIds: string[];
   selectedEdgeId: string | null;
+  selectedSystemComponent: 'auth_gate' | null;
   undoHistory: UndoHistoryState<VcmProject>;
   canUndo: boolean;
   canRedo: boolean;
@@ -408,6 +418,7 @@ interface ProjectStoreState {
   clearOpenError: () => void;
   setActiveTab: (tab: 'prd' | 'canvas') => void;
   setSelection: (nodeId: string | null, edgeId: string | null) => void;
+  setSelectedSystemComponent: (component: 'auth_gate' | null) => void;
   toggleNodeSelection: (nodeId: string) => void;
   setMultiNodeSelection: (nodeIds: string[]) => void;
   beginDragHistoryCapture: () => void;
@@ -426,6 +437,8 @@ interface ProjectStoreState {
   markDbMigrationApplied: (options?: { name?: string; prismaFolder?: string }) => void;
 
   updatePrd: (partial: Partial<ProjectPrd>) => void;
+  updateBrowserNotifier: (partial: Partial<BrowserNotifierConfig>) => void;
+  updateBrowserAuthGate: (partial: Partial<BrowserAuthGateConfig>) => void;
   addRole: (name: string, description?: string) => void;
   updateRole: (roleId: string, name: string, description: string) => void;
   getRoleAffectedCount: (roleId: string) => number;
@@ -513,6 +526,67 @@ interface ProjectStoreState {
 }
 
 export const useProjectStore = create<ProjectStoreState>((set, get) => {
+  const runSync = async (
+    immediate = false,
+    options?: { forceOverwrite?: boolean },
+  ): Promise<boolean> => {
+    const forceOverwrite = Boolean(options?.forceOverwrite);
+    if (!forceOverwrite && !immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') {
+      return false;
+    }
+    if (syncInFlight) {
+      if (forceOverwrite && activeSyncPromise) {
+        await activeSyncPromise;
+      } else {
+        syncQueued = true;
+        return true;
+      }
+    }
+
+    const execute = async (): Promise<boolean> => {
+      const { folderPath, project } = get();
+      if (!folderPath || !project || !window.vcmApi) return true;
+      if (!forceOverwrite && !immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') {
+        return false;
+      }
+      const syncFolder = folderPath;
+      set({ syncStatus: 'saving', syncError: null });
+      const res = await window.vcmApi.syncProject(syncFolder, project, options);
+      if (get().folderPath !== syncFolder) {
+        return res.ok;
+      }
+      if (res.ok) {
+        set({ syncStatus: 'saved', syncError: null, syncErrorCode: null });
+        return true;
+      }
+      set({
+        syncStatus: 'error',
+        syncError: res.error ?? 'Failed to sync files.',
+        syncErrorCode: res.code ?? 'IO_ERROR',
+      });
+      return false;
+    };
+
+    syncInFlight = true;
+    let lastOk = true;
+    const promise = (async () => {
+      try {
+        lastOk = await execute();
+        while (syncQueued) {
+          syncQueued = false;
+          if (get().syncErrorCode === 'EXTERNAL_CHANGE') break;
+          lastOk = await execute();
+        }
+        return lastOk;
+      } finally {
+        syncInFlight = false;
+        activeSyncPromise = null;
+      }
+    })();
+    activeSyncPromise = promise;
+    return promise;
+  };
+
   const scheduleSync = (immediate = false) => {
     if (!immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') {
       return;
@@ -522,31 +596,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       syncTimer = null;
     }
 
-    const executeSync = async () => {
-      const { folderPath, project } = get();
-      if (!folderPath || !project || !window.vcmApi) return;
-      if (!immediate && get().syncErrorCode === 'EXTERNAL_CHANGE') return;
-      set({ syncStatus: 'saving', syncError: null });
-      const res = await window.vcmApi.syncProject(folderPath, project);
-      if (res.ok) {
-        const recent = await window.vcmApi.listRecentProjects();
-        set({ syncStatus: 'saved', syncError: null, syncErrorCode: null, recentProjects: recent });
-      } else {
-        set({
-          syncStatus: 'error',
-          syncError: res.error ?? 'Failed to sync files.',
-          syncErrorCode: res.code ?? 'IO_ERROR',
-        });
-      }
-    };
-
     if (immediate) {
-      void executeSync();
+      void runSync(true);
     } else {
       set({ syncStatus: 'saving' });
       syncTimer = setTimeout(() => {
-        void executeSync();
-      }, 400);
+        syncTimer = null;
+        void runSync(false);
+      }, 800);
     }
   };
 
@@ -568,7 +625,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     }
     const nextHistory = historyOptions?.skipHistory
       ? get().undoHistory
-      : pushHistorySnapshot(get().undoHistory, cloneProjectSnapshot(current), {
+      : pushHistorySnapshot(get().undoHistory, () => cloneProjectSnapshot(current), {
           coalesceKey: historyOptions?.coalesceKey,
         });
     const next = {
@@ -592,6 +649,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     selectedNodeId: null,
     selectedNodeIds: [],
     selectedEdgeId: null,
+    selectedSystemComponent: null,
     undoHistory: createEmptyHistoryState<VcmProject>(),
     canUndo: false,
     canRedo: false,
@@ -629,6 +687,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return;
       }
       const recent = await window.vcmApi.listRecentProjects();
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      syncQueued = false;
       dragStartSnapshot = null;
       const emptyHistory = createEmptyHistoryState<VcmProject>();
       set({
@@ -639,6 +702,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeId: null,
         selectedNodeIds: [],
         selectedEdgeId: null,
+        selectedSystemComponent: null,
         undoHistory: emptyHistory,
         canUndo: false,
         canRedo: false,
@@ -661,23 +725,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       if (!options?.forceOverwrite && get().syncErrorCode === 'EXTERNAL_CHANGE') {
         return false;
       }
-      set({ syncStatus: 'saving', syncError: null });
-      const res = await window.vcmApi.syncProject(folderPath, project, options);
-      if (res.ok) {
-        const recent = await window.vcmApi.listRecentProjects();
-        set({ syncStatus: 'saved', syncError: null, syncErrorCode: null, recentProjects: recent });
-        return true;
-      }
-      set({
-        syncStatus: 'error',
-        syncError: res.error ?? 'Failed to sync files.',
-        syncErrorCode: res.code ?? 'IO_ERROR',
-      });
-      return false;
+      return runSync(true, options);
     },
 
     flushIfPending: async () => {
-      if (syncTimer === null) return true;
+      if (syncTimer === null && !syncInFlight && !syncQueued) return true;
       return get().flushPendingSync();
     },
 
@@ -686,6 +738,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         clearTimeout(syncTimer);
         syncTimer = null;
       }
+      syncQueued = false;
     },
 
     reloadCurrentProjectFromDisk: async () => {
@@ -693,6 +746,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         clearTimeout(syncTimer);
         syncTimer = null;
       }
+      syncQueued = false;
       const { folderPath, selectedNodeId, selectedNodeIds, selectedEdgeId } = get();
       if (!folderPath || !window.vcmApi) return false;
       const res = await window.vcmApi.openOrInitProject(folderPath);
@@ -741,6 +795,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           void window.vcmApi.syncProject(folderPath, project);
         }
       }
+      syncQueued = false;
       dragStartSnapshot = null;
       const emptyHistory = createEmptyHistoryState<VcmProject>();
       set({
@@ -749,6 +804,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeId: null,
         selectedNodeIds: [],
         selectedEdgeId: null,
+        selectedSystemComponent: null,
         undoHistory: emptyHistory,
         canUndo: false,
         canRedo: false,
@@ -770,7 +826,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeId,
         selectedNodeIds: selectedNodeId ? [selectedNodeId] : [],
         selectedEdgeId,
+        selectedSystemComponent: null,
       }),
+
+    setSelectedSystemComponent: (selectedSystemComponent) =>
+      set(
+        selectedSystemComponent
+          ? {
+              selectedNodeId: null,
+              selectedNodeIds: [],
+              selectedEdgeId: null,
+              selectedSystemComponent,
+            }
+          : { selectedSystemComponent: null },
+      ),
 
     toggleNodeSelection: (nodeId) => {
       const { project, selectedNodeIds } = get();
@@ -783,6 +852,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeIds: nextIds,
         selectedNodeId: nextIds.length === 1 ? nextIds[0] : null,
         selectedEdgeId: null,
+        selectedSystemComponent: null,
       });
     },
 
@@ -800,6 +870,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         selectedNodeIds: unique,
         selectedNodeId: unique.length === 1 ? unique[0] : null,
         selectedEdgeId: null,
+        selectedSystemComponent: null,
       });
     },
 
@@ -1124,44 +1195,93 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       return count;
     },
 
-    deleteRole: (roleId) => {
-      commitProject((prev) => ({
-        ...prev,
-        prd: {
-          ...prev.prd,
-          roles: prev.prd.roles.filter((r) => r.id !== roleId),
+    updateBrowserNotifier: (partial) => {
+      commitProject(
+        (prev) => {
+          const current = normalizeBrowserSystemConfig(prev.browserSystem);
+          const next = normalizeBrowserSystemConfig({
+            notifier: { ...current.notifier, ...partial },
+            authGate: current.authGate,
+          });
+          return { ...prev, browserSystem: next };
         },
-        nodes: prev.nodes.map((node) => {
-          if (node.type === 'page' || node.type === 'endpoint') {
-            return {
-              ...node,
-              data: {
-                ...node.data,
-                access: {
-                  ...node.data.access,
-                  roleIds: node.data.access.roleIds.filter((id) => id !== roleId),
+        false,
+        false,
+        { coalesceKey: 'browser:notifier' },
+      );
+    },
+
+    updateBrowserAuthGate: (partial) => {
+      commitProject(
+        (prev) => {
+          const current = normalizeBrowserSystemConfig(prev.browserSystem);
+          const next = normalizeBrowserSystemConfig({
+            notifier: current.notifier,
+            authGate: { ...current.authGate, ...partial },
+          });
+          return { ...prev, browserSystem: next };
+        },
+        false,
+        false,
+        { coalesceKey: 'browser:auth_gate' },
+      );
+    },
+
+    deleteRole: (roleId) => {
+      commitProject((prev) => {
+        const nextRoles = prev.prd.roles.filter((r) => r.id !== roleId);
+        const validPageIds = new Set(prev.nodes.filter((n) => n.type === 'page').map((n) => n.id));
+        const validEndpointIds = new Set(
+          prev.nodes.filter((n) => n.type === 'endpoint').map((n) => n.id),
+        );
+        const validRoleIds = new Set(nextRoles.map((r) => r.id));
+        const nextBrowserSystem = prev.browserSystem
+          ? pruneBrowserSystemReferences(
+              prev.browserSystem,
+              validPageIds,
+              validRoleIds,
+              validEndpointIds,
+            )
+          : undefined;
+        return {
+          ...prev,
+          ...(nextBrowserSystem ? { browserSystem: nextBrowserSystem } : {}),
+          prd: {
+            ...prev.prd,
+            roles: nextRoles,
+          },
+          nodes: prev.nodes.map((node) => {
+            if (node.type === 'page' || node.type === 'endpoint') {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  access: {
+                    ...node.data.access,
+                    roleIds: node.data.access.roleIds.filter((id) => id !== roleId),
+                  },
                 },
-              },
-            } as VcmNode;
-          }
-          if (
-            (node.type === 'page_context' || node.type === 'bounded_context') &&
-            node.data.defaultAccess
-          ) {
-            return {
-              ...node,
-              data: {
-                ...node.data,
-                defaultAccess: {
-                  ...node.data.defaultAccess,
-                  roleIds: node.data.defaultAccess.roleIds.filter((id) => id !== roleId),
+              } as VcmNode;
+            }
+            if (
+              (node.type === 'page_context' || node.type === 'bounded_context') &&
+              node.data.defaultAccess
+            ) {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  defaultAccess: {
+                    ...node.data.defaultAccess,
+                    roleIds: node.data.defaultAccess.roleIds.filter((id) => id !== roleId),
+                  },
                 },
-              },
-            } as VcmNode;
-          }
-          return node;
-        }),
-      }));
+              } as VcmNode;
+            }
+            return node;
+          }),
+        };
+      });
     },
 
     addNode: (type) => {
@@ -2849,9 +2969,27 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               return nextNode;
             });
 
+          const prunedNodes = fitAllBoundedContextsToChildren(remaining);
+          const validPageIds = new Set(
+            prunedNodes.filter((n) => n.type === 'page').map((n) => n.id),
+          );
+          const validEndpointIds = new Set(
+            prunedNodes.filter((n) => n.type === 'endpoint').map((n) => n.id),
+          );
+          const validRoleIds = new Set(prev.prd.roles.map((r) => r.id));
+          const nextBrowserSystem = prev.browserSystem
+            ? pruneBrowserSystemReferences(
+                prev.browserSystem,
+                validPageIds,
+                validRoleIds,
+                validEndpointIds,
+              )
+            : undefined;
+
           let nextProject: VcmProject = {
             ...prev,
-            nodes: fitAllBoundedContextsToChildren(remaining),
+            ...(nextBrowserSystem ? { browserSystem: nextBrowserSystem } : {}),
+            nodes: prunedNodes,
             edges: prev.edges.filter(
               (e) => !deleteIdSet.has(e.source) && !deleteIdSet.has(e.target),
             ),

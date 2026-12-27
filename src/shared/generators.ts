@@ -1,3 +1,10 @@
+import {
+  AUTH_SESSION_STRATEGY_LABELS,
+  NOTIFIER_LOADING_STYLE_LABELS,
+  NOTIFIER_POSITION_LABELS,
+  normalizeBrowserSystemConfig,
+  resolveAuthGateReadableDetails,
+} from './browserSystem';
 import { formatDbMigrationContextLines } from './dbMigrations';
 import {
   evaluatePasswordHashStrength,
@@ -44,6 +51,8 @@ import { formatPageSectionsMarkdown, getPageSections } from './pageSections';
 import { PROJECT_PATHS, withCarbonManagedHeader } from './projectStructure';
 import {
   formatAntiHallucinationRules,
+  formatAntislopContractLines,
+  formatColorTheoryContractLines,
   formatDatabaseLayerLabel,
   formatEndpointSecurityAuditLines,
   formatFrontendSecurityAuditLines,
@@ -445,6 +454,12 @@ export function generateAgentInstructionsMarkdown(
       '## 5. Mandatory Frontend Security Audit (OWASP Top 10:2025, Cybersecurity, Anti-Injection, Strict Validation & Anti-Traversal)',
       ...frontendSecurityLines.slice(1, -1),
       '',
+      '## 6. Mandatory Antislop UI, Human Accessibility & Copywriting Rules',
+      ...formatAntislopContractLines({ scope: 'full' }).slice(1, -1),
+      '',
+      '## 7. Mandatory Color Theory & WCAG AA Polarity Rules',
+      ...formatColorTheoryContractLines().slice(1, -1),
+      '',
     ].join('\n');
   }
 
@@ -501,6 +516,8 @@ export function generateAgentInstructionsMarkdown(
     `- **Automatic Database Mapping (\`${PROJECT_PATHS.schema}\`):** Endpoints are not manually linked to tables on the canvas; map each endpoint/context to the exact tables and relations in \`${PROJECT_PATHS.schema}\`.`,
     `- **Database Connection & \`.env\` Security:** Read **${dbEngineLabel}** settings from env vars documented in \`.env.example\`. NEVER read, log, print, or hardcode real secrets from \`.env\`. Keep \`.env\` in \`.gitignore\`.`,
     '- **CRUD & API Routes:** Treat CRUD operations (`Create`, `Read`, `Update`, `Delete`) as business intent; choose idiomatic HTTP methods and route paths for the stack.',
+    '- **Mandatory Payload Transport Security (CWE-598):** Send ALL login, register, credentials, PII (`nik`, `password`, `email`, `phone`, `token`), and write payloads in the `application/json` request body validated with Zod `.strict()`. NEVER put sensitive inputs or write payloads in URL `?query` strings; reserve `?query` strictly for non-sensitive read pagination, search, filter, and sort.',
+    '- **Centralized Browser Notifier & Auth Gate:** Route every frontend API call through one shared API client/notifier wrapper (automatic loading, progress bar, success, and error states) and enforce the Auth Gate + Role auto-redirect contract defined in `ARCHITECTURE.md`.',
     `- **Access Control & Role Consistency:** Use exact Role names from \`${PROJECT_PATHS.prd}\`. Enforce \`Public\` vs \`Private\` (\`All Roles\` or specific Roles) in BOTH UI and server middleware.`,
     `- **Database Conventions:** Every table includes \`id\`, \`created_at\`, and \`updated_at\` per \`${PROJECT_PATHS.schema}\`.`,
     '- **Vertical Slice & Testing:** Implement each slice end-to-end (UI + Server + Prisma DB + Role guard + Automated Tests).',
@@ -518,8 +535,14 @@ export function generateAgentInstructionsMarkdown(
     '',
     '## 6. Mandatory Frontend Security Audit (OWASP Top 10:2025, Anti-XSS, Strict Validation & Anti-Traversal)',
     ...frontendSecurityLines.slice(1, -1),
+    '',
+    '## 7. Mandatory Antislop UI, Human Accessibility & Copywriting Rules',
+    ...formatAntislopContractLines({ scope: 'full' }).slice(1, -1),
+    '',
+    '## 8. Mandatory Color Theory & WCAG AA Polarity Rules',
+    ...formatColorTheoryContractLines().slice(1, -1),
     ...(dbMigrationLines.length > 0
-      ? ['', '## 7. Database Migration Status (Applied vs Pending)', ...dbMigrationLines.slice(1, -1)]
+      ? ['', '## 9. Database Migration Status (Applied vs Pending)', ...dbMigrationLines.slice(1, -1)]
       : []),
     '',
   ].join('\n');
@@ -863,7 +886,7 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
     lines.push(`- **${lang === 'id' ? 'Akses' : 'Access'}:** ${access}`);
     if (paramsText) {
       lines.push(
-        `- **${lang === 'id' ? 'Parameter (Path / Query)' : 'Parameters (Path / Query)'}:** ${paramsText}`,
+        `- **${lang === 'id' ? 'Input & Payload (Body / Path / Query)' : 'Input & Payload (Body / Path / Query)'}:** ${paramsText}`,
       );
     }
     const pagination = getActiveEndpointPagination(ep.data);
@@ -926,6 +949,68 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
     }
   } else if (contexts.length === 0 && endpoints.length === 0) {
     lines.push(lang === 'id' ? '_Belum ada Endpoint dirancang._' : '_No Endpoints defined yet._', '');
+  }
+
+  if (!staticMode) {
+    const browserSystem = normalizeBrowserSystemConfig(project.browserSystem);
+    const authDetails = resolveAuthGateReadableDetails(project);
+    const { notifier, authGate } = browserSystem;
+    lines.push(
+      lang === 'id'
+        ? '## Komponen Sistem Browser (Wajib)'
+        : '## Browser System Components (Mandatory)',
+    );
+    lines.push(
+      lang === 'id' ? '### 1. Notifier API Otomatis' : '### 1. Automatic API Notifier',
+    );
+    lines.push(
+      notifier.enabled
+        ? `- **Status:** ${lang === 'id' ? 'Aktif' : 'Active'} | **${lang === 'id' ? 'Posisi' : 'Position'}:** \`${notifier.position}\` (${NOTIFIER_POSITION_LABELS[notifier.position][lang]}) | **Loading:** \`${notifier.loadingStyle}\` (${NOTIFIER_LOADING_STYLE_LABELS[notifier.loadingStyle][lang]}) | **Auto-dismiss:** ${notifier.autoDismissMs}ms`
+        : `- **Status:** ${lang === 'id' ? 'Nonaktif' : 'Disabled'}`,
+    );
+    if (notifier.enabled) {
+      lines.push(
+        `- **${lang === 'id' ? 'Kondisi' : 'States'}:** Success toast=${notifier.showSuccessToast ? 'ON' : 'OFF'}, Error toast=${notifier.showErrorToast ? 'ON' : 'OFF'}, Progress bar mutasi/upload=${notifier.showProgressBarForMutations ? 'ON' : 'OFF'}, Anti double-submit=${notifier.preventDoubleSubmit ? 'ON' : 'OFF'}`,
+      );
+      if (notifier.customDesignNotes.trim()) {
+        lines.push(`- **${lang === 'id' ? 'Catatan Desain' : 'Design Notes'}:** ${notifier.customDesignNotes.trim()}`);
+      }
+    }
+    lines.push('');
+    lines.push(
+      lang === 'id' ? '### 2. Auth Gate & Auto Redirect Role' : '### 2. Auth Gate & Role Auto-Redirect',
+    );
+    lines.push(
+      `- **Status:** ${authGate.enabled ? (lang === 'id' ? 'Aktif' : 'Active') : (lang === 'id' ? 'Nonaktif' : 'Disabled')} | **${lang === 'id' ? 'Strategi Sesi' : 'Session Strategy'}:** \`${authGate.sessionStrategy}\` (${AUTH_SESSION_STRATEGY_LABELS[authGate.sessionStrategy][lang]})`,
+    );
+    lines.push(
+      `- **Gate (Login):** ${authDetails.loginPageUrl ? `${authDetails.loginPageName} (\`${authDetails.loginPageUrl}\`)` : lang === 'id' ? '_Belum dipilih_' : '_Not configured_'}`,
+    );
+    if (authDetails.sessionEndpointPath) {
+      lines.push(
+        `- **${lang === 'id' ? 'Endpoint Cek Sesi' : 'Session Check Endpoint'}:** ${authDetails.sessionEndpointName} (\`${authDetails.sessionEndpointPath}\`)`,
+      );
+    }
+    if (authDetails.defaultTargetUrl) {
+      lines.push(
+        `- **${lang === 'id' ? 'Redirect Default' : 'Default Redirect'}:** ${authDetails.defaultTargetName} (\`${authDetails.defaultTargetUrl}\`)`,
+      );
+    }
+    if (authDetails.unauthorizedUrl) {
+      lines.push(
+        `- **${lang === 'id' ? 'Redirect Akses Ditolak (403)' : 'Unauthorized Redirect (403)'}:** ${authDetails.unauthorizedName} (\`${authDetails.unauthorizedUrl}\`)`,
+      );
+    }
+    if (authDetails.roleRedirects.length > 0) {
+      lines.push(`- **${lang === 'id' ? 'Redirect per Role' : 'Role Redirects'}:**`);
+      for (const r of authDetails.roleRedirects) {
+        lines.push(`  - ${r.roleName} -> \`${r.pageUrl}\` (${r.pageName})`);
+      }
+    }
+    lines.push(
+      `- **Flags:** redirectAuthenticatedFromGate=${authGate.redirectAuthenticatedFromGate ? 'YES' : 'NO'}, preserveReturnUrl=${authGate.preserveReturnUrl ? 'YES' : 'NO'}`,
+    );
+    lines.push('');
   }
 
   lines.push(

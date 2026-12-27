@@ -28,7 +28,7 @@ export function cloneProjectSnapshot(project: VcmProject): VcmProject {
 
 export function pushHistorySnapshot<T>(
   state: UndoHistoryState<T>,
-  previousSnapshot: T,
+  previousSnapshot: T | (() => T),
   options?: {
     coalesceKey?: string;
     now?: number;
@@ -53,10 +53,15 @@ export function pushHistorySnapshot<T>(
     };
   }
 
+  const resolvedSnapshot =
+    typeof previousSnapshot === 'function'
+      ? (previousSnapshot as () => T)()
+      : previousSnapshot;
+
   const nextPast =
     state.past.length >= maxSize
-      ? [...state.past.slice(state.past.length - maxSize + 1), previousSnapshot]
-      : [...state.past, previousSnapshot];
+      ? [...state.past.slice(state.past.length - maxSize + 1), resolvedSnapshot]
+      : [...state.past, resolvedSnapshot];
 
   return {
     past: nextPast,

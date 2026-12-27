@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { generateAgentInstructionsMarkdown } from '../src/shared/generators';
 import {
   generateBootstrapPrompt,
+  generateBrowserAuthGatePrompt,
+  generateBrowserNotifierPrompt,
   generateBuildEndpointPrompt,
+  generateBuildPageContextPrompt,
   generateBuildPagePrompt,
   generateBuildServerContextPrompt,
   generateDesignPrompt,
   generateFeatureSlicePrompt,
+  generatePageNavigationPrompt,
+  generateStaticPagePrompt,
 } from '../src/shared/prompts';
 import { STATIC_STACK_PRESET } from '../src/shared/stackMode';
 import type { VcmProject } from '../src/shared/types';
@@ -285,5 +291,95 @@ describe('prompt generators', () => {
     }
 
     expect(slice).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
+  });
+
+  it('embeds antislop-ui, antislop-human, and antislop-copywriting contracts in every prompt and AGENTS.md', () => {
+    const project = createPromptProject();
+    project.nodes.push({
+      id: 'pc_1',
+      type: 'page_context',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'page_context',
+        name: 'Area Kasir',
+        description: 'Operasional kasir',
+        color: '#0369a1',
+      },
+    });
+    project.nodes.push({
+      id: 'p_2',
+      type: 'page',
+      position: { x: 40, y: 200 },
+      data: {
+        kind: 'page',
+        name: 'Riwayat',
+        slugCode: 'riwayat',
+        pageContextId: 'pc_1',
+        description: 'Daftar transaksi',
+        access: { visibility: 'private', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    });
+    project.edges.push({
+      id: 'e_nav',
+      kind: 'page_to_page',
+      source: 'p1',
+      target: 'p_2',
+      label: 'Lihat Riwayat',
+    });
+
+    const fullPrompts = [
+      generateDesignPrompt(project, 'p1', 'png'),
+      generateDesignPrompt(project, 'p1', 'html'),
+      generateBootstrapPrompt(project),
+      generateFeatureSlicePrompt(project, 's1'),
+      generateFeatureSlicePrompt(project, 's_ctx'),
+      generatePageNavigationPrompt(project, 'e_nav'),
+      generateBuildPagePrompt(project, 'p1'),
+      generateBuildPageContextPrompt(project, 'pc_1'),
+      generateBrowserNotifierPrompt(project),
+      generateBrowserAuthGatePrompt(project),
+    ];
+
+    for (const text of fullPrompts) {
+      expect(text).toContain(
+        '<MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING skills="antislop-ui, antislop-human, antislop-copywriting">',
+      );
+      expect(text).toContain('[ANTISLOP-UI');
+      expect(text).toContain('[ANTISLOP-HUMAN');
+      expect(text).toContain('[ANTISLOP-COPYWRITING');
+      expect(text).toContain('<MANDATORY_COLOR_THEORY_CONTRACT');
+    }
+
+    const staticProject: VcmProject = {
+      ...project,
+      prd: { ...project.prd, techStackPreset: STATIC_STACK_PRESET },
+    };
+    expect(generateBootstrapPrompt(staticProject)).toContain(
+      '<MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING',
+    );
+    expect(generateStaticPagePrompt(staticProject, 'p1')).toContain(
+      '<MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING',
+    );
+    expect(generateAgentInstructionsMarkdown(staticProject, 'AGENTS.md')).toContain(
+      'Mandatory Antislop UI, Human Accessibility & Copywriting Rules',
+    );
+    expect(generateAgentInstructionsMarkdown(staticProject, 'AGENTS.md')).toContain(
+      'Mandatory Color Theory & WCAG AA Polarity Rules',
+    );
+    expect(generateAgentInstructionsMarkdown(project, 'AGENTS.md')).toContain(
+      'Mandatory Antislop UI, Human Accessibility & Copywriting Rules',
+    );
+    expect(generateAgentInstructionsMarkdown(project, 'AGENTS.md')).toContain(
+      'Mandatory Color Theory & WCAG AA Polarity Rules',
+    );
+
+    const backendPrompts = [
+      generateBuildServerContextPrompt(project, 'bc1'),
+      generateBuildEndpointPrompt(project, 'e1'),
+    ];
+    for (const text of backendPrompts) {
+      expect(text).toContain('<MANDATORY_ANTISLOP_COPYWRITING scope="api_messages">');
+    }
   });
 });

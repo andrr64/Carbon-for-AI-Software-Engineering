@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
 import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -55,6 +56,14 @@ const STATUS_BADGE_MAP = {
 
 export function DevConsolePanel() {
   const folderPath = useProjectStore((s) => s.folderPath);
+  const consoleOpen = useDevRunnerStore((s) => s.consoleOpen);
+
+  if (!consoleOpen || !folderPath) return null;
+
+  return <DevConsolePanelBody folderPath={folderPath} />;
+}
+
+function DevConsolePanelBody({ folderPath }: { folderPath: string }) {
   const showToast = useProjectStore((s) => s.showToast);
   const {
     status,
@@ -62,7 +71,6 @@ export function DevConsolePanel() {
     detectedUrl,
     logs,
     runningProcesses,
-    consoleOpen,
     isBusy,
     start,
     stop,
@@ -72,7 +80,24 @@ export function DevConsolePanel() {
     killTrackedProcess,
     killAllTrackedProcesses,
     setConsoleOpen,
-  } = useDevRunnerStore();
+  } = useDevRunnerStore(
+    useShallow((s) => ({
+      status: s.status,
+      exitCode: s.exitCode,
+      detectedUrl: s.detectedUrl,
+      logs: s.logs,
+      runningProcesses: s.runningProcesses,
+      isBusy: s.isBusy,
+      start: s.start,
+      stop: s.stop,
+      restart: s.restart,
+      clearLogs: s.clearLogs,
+      refreshRunningProcesses: s.refreshRunningProcesses,
+      killTrackedProcess: s.killTrackedProcess,
+      killAllTrackedProcesses: s.killAllTrackedProcesses,
+      setConsoleOpen: s.setConsoleOpen,
+    })),
+  );
 
   const [height, setHeight] = useState(DEFAULT_CONSOLE_HEIGHT);
   const [viewMode, setViewMode] = useState<'logs' | 'processes'>('logs');
@@ -82,14 +107,12 @@ export function DevConsolePanel() {
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !consoleOpen) return;
+    if (!el) return;
     if (isNearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
       setShowScrollBottom(false);
     }
-  }, [logs, consoleOpen]);
-
-  if (!consoleOpen || !folderPath) return null;
+  }, [logs]);
 
   const isRunningOrTransition =
     status === 'starting' || status === 'running' || status === 'stopping';

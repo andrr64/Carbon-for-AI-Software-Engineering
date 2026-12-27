@@ -8,6 +8,7 @@ import {
   Copy,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
 import {
   STATIC_STACK_PRESET,
@@ -28,7 +29,17 @@ export function StackMigrationModal() {
     toggleMigrationStep,
     clearStackMigration,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      migrationModalOpen: s.migrationModalOpen,
+      setMigrationModalOpen: s.setMigrationModalOpen,
+      startStackMigration: s.startStackMigration,
+      toggleMigrationStep: s.toggleMigrationStep,
+      clearStackMigration: s.clearStackMigration,
+      showToast: s.showToast,
+    })),
+  );
 
   const [manualFromStack, setManualFromStack] = useState<string>(STATIC_STACK_PRESET);
   const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>({});

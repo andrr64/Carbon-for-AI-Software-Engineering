@@ -18,6 +18,7 @@ import {
   Shield,
   Trash2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   DATABASE_ENGINE_LABELS,
   DEFAULT_DB_PORTS,
@@ -58,7 +59,22 @@ export function SetupPrdTab() {
     setMigrationModalOpen,
     clearStackMigration,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      folderPath: s.folderPath,
+      project: s.project,
+      updatePrd: s.updatePrd,
+      addRole: s.addRole,
+      updateRole: s.updateRole,
+      deleteRole: s.deleteRole,
+      requestDelete: s.requestDelete,
+      getRoleAffectedCount: s.getRoleAffectedCount,
+      setActiveTab: s.setActiveTab,
+      setMigrationModalOpen: s.setMigrationModalOpen,
+      clearStackMigration: s.clearStackMigration,
+      showToast: s.showToast,
+    })),
+  );
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleDesc, setNewRoleDesc] = useState('');
   const [showDbPassword, setShowDbPassword] = useState(false);

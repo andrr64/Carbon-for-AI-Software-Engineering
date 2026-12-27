@@ -1,4 +1,5 @@
 import { AlertTriangle, FolderOpen, History, Info, Square, Trash2, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
@@ -18,13 +19,29 @@ export function WelcomeScreen({ onOpenAbout }: WelcomeScreenProps) {
     openProject,
     removeRecent,
     clearOpenError,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      recentProjects: s.recentProjects,
+      openError: s.openError,
+      pickAndOpenProject: s.pickAndOpenProject,
+      openProject: s.openProject,
+      removeRecent: s.removeRecent,
+      clearOpenError: s.clearOpenError,
+    })),
+  );
   const {
     runningProcesses,
     isBusy: devBusy,
     killTrackedProcess,
     killAllTrackedProcesses,
-  } = useDevRunnerStore();
+  } = useDevRunnerStore(
+    useShallow((s) => ({
+      runningProcesses: s.runningProcesses,
+      isBusy: s.isBusy,
+      killTrackedProcess: s.killTrackedProcess,
+      killAllTrackedProcesses: s.killAllTrackedProcesses,
+    })),
+  );
 
   return (
     <div className="carbon-backdrop flex h-full w-full items-center justify-center p-6 text-foreground">

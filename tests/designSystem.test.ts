@@ -4,9 +4,11 @@ import {
   generateColorScale,
   generateDesignSystemMarkdown,
   getColorLightness,
+  getContrastRatio,
   getContrastTextColor,
   normalizeHexColor,
   normalizeUiDesignSystem,
+  resolveDesignTokens,
 } from '../src/shared/designSystem';
 import type { VcmProject } from '../src/shared/types';
 
@@ -109,5 +111,26 @@ describe('designSystem engine', () => {
     expect(mdEn).toContain('**Selected Icon Library:** **Lucide Icons** (`lucide`)');
     expect(mdEn).toContain('`duotone`');
     expect(mdEn).toContain('Sharp edges everywhere');
+  });
+
+  it('guarantees WCAG AA contrast for bright primaries (yellow/cyan) and muted text', () => {
+    for (const brightHex of ['#eab308', '#06b6d4', '#84cc16']) {
+      const rule = normalizeUiDesignSystem({
+        templateId: 'minimal-saas',
+        primaryColor: brightHex,
+        mode: 'both',
+      });
+      const tokens = resolveDesignTokens(rule);
+      expect(getContrastRatio(tokens.semanticLight.primarySubtleText, tokens.semanticLight.primarySubtle)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tokens.semanticLight.textMuted, tokens.semanticLight.bgMuted)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tokens.semanticLight.onPrimary, tokens.semanticLight.primaryDefault)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tokens.semanticDark.primarySubtleText, tokens.semanticDark.primarySubtle)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tokens.semanticDark.textMuted, tokens.semanticDark.bgMuted)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // Bright yellow button background directly gets dark text, never unreadable white
+    expect(getContrastTextColor('#eab308')).toBe('#09090b');
+    expect(getContrastTextColor('#06b6d4')).toBe('#09090b');
+    expect(getContrastTextColor('#2563eb')).toBe('#ffffff');
   });
 });

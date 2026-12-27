@@ -80,4 +80,33 @@ describe('undoHistory', () => {
     });
     expect(history.past).toEqual(['initial', 'te', 'tex']);
   });
+
+  it('skips invoking lazy snapshot factory while coalescing', () => {
+    let cloneCalls = 0;
+    const makeSnapshot = (value: string) => () => {
+      cloneCalls += 1;
+      return value;
+    };
+
+    let history = createEmptyHistoryState<string>();
+    history = pushHistorySnapshot(history, makeSnapshot('initial'), {
+      coalesceKey: 'page:p1',
+      now: 1000,
+    });
+    expect(cloneCalls).toBe(1);
+
+    history = pushHistorySnapshot(history, makeSnapshot('second-ignored'), {
+      coalesceKey: 'page:p1',
+      now: 1000 + HISTORY_COALESCE_MS - 50,
+    });
+    expect(cloneCalls).toBe(1);
+    expect(history.past).toEqual(['initial']);
+
+    history = pushHistorySnapshot(history, makeSnapshot('after-window'), {
+      coalesceKey: 'page:p1',
+      now: 1000 + HISTORY_COALESCE_MS * 2 + 10,
+    });
+    expect(cloneCalls).toBe(2);
+    expect(history.past).toEqual(['initial', 'after-window']);
+  });
 });

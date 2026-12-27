@@ -17,6 +17,7 @@ import {
   stripAnsiCodes,
 } from '../src/shared/devRunnerUtils';
 import type { DevLogEntry, DevRunnerSnapshot } from '../src/shared/types';
+import { mergeDevLogEntries } from '../src/store/useDevRunnerStore';
 
 function createTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -273,4 +274,35 @@ describe('DevRunnerManager integration', () => {
     manager1.stopAllSync();
     expect(manager1.listTrackedProcesses()).toEqual([]);
   }, 15000);
+});
+
+describe('mergeDevLogEntries', () => {
+  const makeEntry = (id: number, text = `line ${id}`): DevLogEntry => ({
+    id,
+    ts: '2026-12-28T00:00:00Z',
+    stream: 'stdout',
+    text,
+  });
+
+  it('appends monotonic batches, deduplicates replays, and trims to maxLines', () => {
+    const initial = [makeEntry(1), makeEntry(2)];
+    const appended = mergeDevLogEntries(initial, [makeEntry(3), makeEntry(4)], 5);
+    expect(appended.map((e) => e.id)).toEqual([1, 2, 3, 4]);
+
+    // Replay containing existing IDs and duplicate IDs within batch
+    const deduped = mergeDevLogEntries(
+      appended,
+      [makeEntry(2), makeEntry(4), makeEntry(5), makeEntry(5)],
+      5,
+    );
+    expect(deduped.map((e) => e.id)).toEqual([1, 2, 3, 4, 5]);
+
+    // Replaying only duplicates returns the exact same array reference
+    const sameRef = mergeDevLogEntries(deduped, [makeEntry(1), makeEntry(3)], 5);
+    expect(sameRef).toBe(deduped);
+
+    // Trims oldest lines beyond maxLines
+    const trimmed = mergeDevLogEntries(deduped, [makeEntry(6), makeEntry(7)], 5);
+    expect(trimmed.map((e) => e.id)).toEqual([3, 4, 5, 6, 7]);
+  });
 });

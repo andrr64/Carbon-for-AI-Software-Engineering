@@ -12,7 +12,7 @@ interface AboutModalProps {
 
 const FALLBACK_APP_INFO: AppInfo = {
   name: 'Carbon',
-  version: '0.6.2-beta',
+  version: '0.6.3-beta',
   description: 'Visual 3-layer software architecture & AI context studio',
   author: 'Derza Andreas',
   license: 'Apache-2.0',

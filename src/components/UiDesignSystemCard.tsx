@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Copy, Layers, Palette, Shapes } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   COLOR_PALETTE_PRESETS,
   COLOR_SCALE_LEVELS,
@@ -48,9 +49,20 @@ const HIGHLIGHT_LEVEL_LABELS: Partial<Record<ColorScaleLevel, string>> = {
 };
 
 export function UiDesignSystemCard() {
-  const { project, updatePrd, showToast } = useProjectStore();
+  const { project, updatePrd, showToast } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updatePrd: s.updatePrd,
+      showToast: s.showToast,
+    })),
+  );
   const [colorInput, setColorInput] = useState<string | null>(null);
   const [previewDarkInBoth, setPreviewDarkInBoth] = useState(false);
+
+  const designSystemMarkdown = useMemo(
+    () => (project ? generateDesignSystemMarkdown(project) : ''),
+    [project],
+  );
 
   if (!project) return null;
 
@@ -63,7 +75,6 @@ export function UiDesignSystemCard() {
     rule.mode === 'dark' || (rule.mode === 'both' && previewDarkInBoth);
   const activeSurface = isPreviewDark ? semanticDark : semanticLight;
   const activeStatus = isPreviewDark ? 'dark' : 'light';
-  const designSystemMarkdown = generateDesignSystemMarkdown(project);
 
   const commitRule = (patch: Partial<UiDesignSystemRule>, visualStyleName?: string) => {
     const nextRule: UiDesignSystemRule = {

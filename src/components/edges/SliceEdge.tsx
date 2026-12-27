@@ -1,17 +1,29 @@
+import { memo, useMemo } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
-  getBezierPath,
+  Position,
+  getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
 import { AlertTriangle } from 'lucide-react';
+import { computeOrthogonalEdgePath, type HandleSide } from '@/shared/edgeRouting';
 import type { SliceStatus } from '@/shared/types';
+import { useEdgeRouting } from './EdgeRoutingContext';
 
 export interface SliceEdgeRenderData extends Record<string, unknown> {
   status: SliceStatus;
   mismatchReason?: string;
   dimmed?: boolean;
   highlighted?: boolean;
+  laneOffset?: number;
+}
+
+function toHandleSide(pos: Position): HandleSide {
+  if (pos === Position.Left) return 'left';
+  if (pos === Position.Right) return 'right';
+  if (pos === Position.Top) return 'top';
+  return 'bottom';
 }
 
 const STATUS_STYLE: Record<
@@ -35,8 +47,10 @@ const STATUS_STYLE: Record<
   },
 };
 
-export function SliceEdge({
+export const SliceEdge = memo(function SliceEdge({
   id,
+  source,
+  target,
   sourceX,
   sourceY,
   targetX,
@@ -48,15 +62,48 @@ export function SliceEdge({
 }: EdgeProps) {
   const edgeData = (data ?? { status: 'todo' }) as SliceEdgeRenderData;
   const styleCfg = STATUS_STYLE[edgeData.status ?? 'todo'];
+  const { obstacles, isDragging } = useEdgeRouting();
 
-  const [edgePath, labelX, labelY] = getBezierPath({
+  const { edgePath, labelX, labelY } = useMemo(() => {
+    if (isDragging) {
+      const [path, lx, ly] = getSmoothStepPath({
+        sourceX,
+        sourceY,
+        sourcePosition,
+        targetX,
+        targetY,
+        targetPosition,
+        borderRadius: 10,
+        offset: 24,
+      });
+      return { edgePath: path, labelX: lx, labelY: ly };
+    }
+    const routed = computeOrthogonalEdgePath({
+      sourceId: source,
+      targetId: target,
+      sourceX,
+      sourceY,
+      targetX,
+      targetY,
+      sourcePosition: toHandleSide(sourcePosition),
+      targetPosition: toHandleSide(targetPosition),
+      obstacles,
+      laneOffset: edgeData.laneOffset ?? 0,
+    });
+    return { edgePath: routed.path, labelX: routed.labelX, labelY: routed.labelY };
+  }, [
+    isDragging,
+    source,
+    target,
     sourceX,
     sourceY,
-    sourcePosition,
     targetX,
     targetY,
+    sourcePosition,
     targetPosition,
-  });
+    obstacles,
+    edgeData.laneOffset,
+  ]);
 
   return (
     <>
@@ -92,4 +139,4 @@ export function SliceEdge({
       </EdgeLabelRenderer>
     </>
   );
-}
+});

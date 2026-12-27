@@ -3,6 +3,10 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import {
+  normalizeBrowserSystemConfig,
+  pruneBrowserSystemReferences,
+} from '../src/shared/browserSystem';
+import {
   VALID_COLUMN_TYPES,
   VALID_DATABASE_ID_TYPES,
   VALID_ON_DELETE_ACTIONS,
@@ -111,12 +115,14 @@ const MAX_MIGRATION_STEPS = 600;
 const MAX_DB_MIGRATIONS = 200;
 const MAX_COLUMNS_PER_TABLE = 120;
 const MAX_PARAMS_PER_ENDPOINT = 40;
-const VALID_PARAM_LOCATIONS = new Set<EndpointParamLocation>(['path', 'query']);
+const VALID_PARAM_LOCATIONS = new Set<EndpointParamLocation>(['body', 'path', 'query']);
 const VALID_PARAM_TYPES = new Set<EndpointParamType>(['string', 'number', 'boolean']);
 const MAX_SHORT_TEXT = 200;
 const MAX_LONG_TEXT = 10_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const lastKnownProjectHashes = new Map<string, string>();
+const lastWrittenFileHashes = new Map<string, string>();
+const lastOrphanScanImageSignatures = new Map<string, string>();
 
 export class ExternalProjectChangeError extends Error {
   readonly code = 'EXTERNAL_CHANGE' as const;
@@ -136,8 +142,55 @@ function normalizeFolderHashKey(folderPath: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+function clearWrittenFileHashesForFolder(folderPath: string): void {
+  const prefix = `${normalizeFolderHashKey(folderPath)}${path.sep}`;
+  for (const key of lastWrittenFileHashes.keys()) {
+    if (key.startsWith(prefix)) {
+      lastWrittenFileHashes.delete(key);
+    }
+  }
+}
+
 export function clearKnownProjectHash(folderPath: string): void {
-  lastKnownProjectHashes.delete(normalizeFolderHashKey(folderPath));
+  const hashKey = normalizeFolderHashKey(folderPath);
+  lastKnownProjectHashes.delete(hashKey);
+  lastOrphanScanImageSignatures.delete(hashKey);
+  clearWrittenFileHashesForFolder(folderPath);
+}
+
+async function writeFileIfChanged(
+  targetPath: string,
+  content: string,
+  mode?: number,
+): Promise<boolean> {
+  const cacheKey = normalizeFolderHashKey(targetPath);
+  const nextHash = hashText(content);
+  if (lastWrittenFileHashes.get(cacheKey) === nextHash) {
+    return false;
+  }
+  await fs.writeFile(targetPath, content, {
+    encoding: 'utf-8',
+    ...(mode !== undefined ? { mode } : {}),
+  });
+  if (mode !== undefined) {
+    await fs.chmod(targetPath, mode).catch(() => undefined);
+  }
+  lastWrittenFileHashes.set(cacheKey, nextHash);
+  return true;
+}
+
+function collectReferencedImageSignature(project: VcmProject): string {
+  const filenames: string[] = [];
+  for (const node of project.nodes) {
+    if (node.type === 'page') {
+      const pageNode = node as VcmNode<PageNodeData>;
+      for (const img of pageNode.data.images) {
+        filenames.push(img.filename);
+      }
+    }
+  }
+  filenames.sort();
+  return filenames.join('\n');
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -994,6 +1047,25 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     }
   }
 
+  const rawBrowserSystem = isPlainObject(raw.browserSystem)
+    ? (raw.browserSystem as {
+        notifier?: Record<string, unknown>;
+        authGate?: Record<string, unknown>;
+      })
+    : undefined;
+  const normalizedBrowserSystem = normalizeBrowserSystemConfig(
+    rawBrowserSystem as unknown as Parameters<typeof normalizeBrowserSystemConfig>[0],
+  );
+  const validPageIds = new Set(nodes.filter((n) => n.type === 'page').map((n) => n.id));
+  const validEndpointIds = new Set(nodes.filter((n) => n.type === 'endpoint').map((n) => n.id));
+  const validRoleIds = new Set(roles.map((r) => r.id));
+  const browserSystem = pruneBrowserSystemReferences(
+    normalizedBrowserSystem,
+    validPageIds,
+    validRoleIds,
+    validEndpointIds,
+  );
+
   return migrateProjectToLatest({
     version: raw.version as 1 | 2,
     createdAt: asBoundedString(raw.createdAt, 64, new Date().toISOString()),
@@ -1001,6 +1073,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
     ...(layout ? { layout } : {}),
     ...(stackMigration ? { stackMigration } : {}),
     ...(dbMigrations ? { dbMigrations } : {}),
+    browserSystem,
     prd: {
       projectName: asBoundedString(rawPrd.projectName, MAX_SHORT_TEXT),
       description: asBoundedString(rawPrd.description, MAX_LONG_TEXT),
@@ -1067,6 +1140,7 @@ export function createInitialProject(folderPath: string): VcmProject {
     version: CURRENT_PROJECT_SCHEMA_VERSION,
     createdAt: now,
     updatedAt: now,
+    browserSystem: normalizeBrowserSystemConfig(),
     prd: {
       projectName: folderName,
       description: '',
@@ -1258,6 +1332,11 @@ export async function syncProjectFiles(
   docs[PROJECT_PATHS.history] = generateHistoryMarkdown(mergedHistory, normalizedProject);
   const staticMode = isStaticStack(normalizedProject.prd);
 
+  if (forceOverwrite) {
+    clearWrittenFileHashesForFolder(folderPath);
+    lastOrphanScanImageSignatures.delete(hashKey);
+  }
+
   for (const filename of Object.keys(docs)) {
     const targetPath = path.join(folderPath, filename);
     await assertNoSymlinkEscape(folderPath, targetPath);
@@ -1267,7 +1346,7 @@ export async function syncProjectFiles(
   if (staticMode) {
     await Promise.all(
       Object.entries(docs).map(([filename, content]) =>
-        fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
+        writeFileIfChanged(path.join(folderPath, filename), content),
       ),
     );
   } else {
@@ -1299,13 +1378,12 @@ export async function syncProjectFiles(
 
     await Promise.all([
       ...Object.entries(docs).map(([filename, content]) =>
-        fs.writeFile(path.join(folderPath, filename), content, 'utf-8'),
+        writeFileIfChanged(path.join(folderPath, filename), content),
       ),
-      fs.writeFile(envPath, nextEnvContent, { encoding: 'utf-8', mode: 0o600 }),
-      fs.writeFile(envExamplePath, nextEnvExampleContent, 'utf-8'),
-      fs.writeFile(gitignorePath, nextGitignoreContent, 'utf-8'),
+      writeFileIfChanged(envPath, nextEnvContent, 0o600),
+      writeFileIfChanged(envExamplePath, nextEnvExampleContent),
+      writeFileIfChanged(gitignorePath, nextGitignoreContent),
     ]);
-    await fs.chmod(envPath, 0o600).catch(() => undefined);
   }
 
   // Safely clean up stale Carbon-managed specs (e.g., SCHEMA.md in static mode or legacy root specs)
@@ -1332,30 +1410,36 @@ export async function syncProjectFiles(
 
   // Clean up orphan PNGs in docs/designs/ not referenced by any PageNode (only on active sync)
   if (cleanOrphanImages) {
-    const referenced = new Set<string>();
-    for (const node of normalizedProject.nodes) {
-      if (node.type === 'page') {
-        const pageNode = node as VcmNode<PageNodeData>;
-        for (const img of pageNode.data.images) {
-          referenced.add(img.filename);
+    const currentImageSignature = collectReferencedImageSignature(normalizedProject);
+    const shouldScanOrphans =
+      forceOverwrite || lastOrphanScanImageSignatures.get(hashKey) !== currentImageSignature;
+    if (shouldScanOrphans) {
+      const referenced = new Set<string>();
+      for (const node of normalizedProject.nodes) {
+        if (node.type === 'page') {
+          const pageNode = node as VcmNode<PageNodeData>;
+          for (const img of pageNode.data.images) {
+            referenced.add(img.filename);
+          }
         }
       }
-    }
 
-    try {
-      const existingFiles = await fs.readdir(designsDir);
-      await Promise.all(
-        existingFiles
-          .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
-          .map(async (orphan) => {
-            const orphanPath = path.join(designsDir, orphan);
-            const stat = await fs.lstat(orphanPath).catch(() => null);
-            if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
-            await fs.unlink(orphanPath).catch(() => undefined);
-          }),
-      );
-    } catch {
-      // Ignore if designs directory cannot be listed
+      try {
+        const existingFiles = await fs.readdir(designsDir);
+        await Promise.all(
+          existingFiles
+            .filter((file) => file.toLowerCase().endsWith('.png') && !referenced.has(file))
+            .map(async (orphan) => {
+              const orphanPath = path.join(designsDir, orphan);
+              const stat = await fs.lstat(orphanPath).catch(() => null);
+              if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
+              await fs.unlink(orphanPath).catch(() => undefined);
+            }),
+        );
+        lastOrphanScanImageSignatures.set(hashKey, currentImageSignature);
+      } catch {
+        // Ignore if designs directory cannot be listed
+      }
     }
   }
 
@@ -1432,6 +1516,8 @@ export async function openOrInitProject(
         };
 
         lastKnownProjectHashes.set(normalizeFolderHashKey(resolved), hashText(raw));
+        clearWrittenFileHashesForFolder(resolved);
+        lastOrphanScanImageSignatures.delete(normalizeFolderHashKey(resolved));
         await syncProjectFiles(resolved, hydratedProject, recentStorePath, {
           cleanOrphanImages: false,
           forceOverwrite: true,
@@ -1498,6 +1584,7 @@ export async function saveDesignImage(
     throw new Error('Invalid PNG image header.');
   }
   await fs.writeFile(target, buffer);
+  lastOrphanScanImageSignatures.delete(normalizeFolderHashKey(folderPath));
 }
 
 export async function renameDesignImages(
@@ -1552,6 +1639,7 @@ export async function deleteDesignImage(folderPath: string, filename: string): P
   await assertNoSymlinkEscape(folderPath, target);
   try {
     await fs.unlink(target);
+    lastOrphanScanImageSignatures.delete(normalizeFolderHashKey(folderPath));
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
       throw err;

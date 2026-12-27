@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { CornerDownRight } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { resolveEndpointHierarchy } from '@/shared/endpointRoutes';
 import type { EndpointToEndpointEdge } from '@/shared/types';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -11,7 +13,17 @@ interface EndpointLinkInspectorProps {
 }
 
 export function EndpointLinkInspector({ edge }: EndpointLinkInspectorProps) {
-  const { project, updateEndpointLink, deleteEdge } = useProjectStore();
+  const { project, updateEndpointLink, deleteEdge } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updateEndpointLink: s.updateEndpointLink,
+      deleteEdge: s.deleteEdge,
+    })),
+  );
+  const epRouteMap = useMemo(
+    () => (project ? resolveEndpointHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
 
   if (!project) return null;
 
@@ -19,7 +31,6 @@ export function EndpointLinkInspector({ edge }: EndpointLinkInspectorProps) {
   const targetNode = project.nodes.find((n) => n.id === edge.target);
   const srcName = sourceNode?.data.name ?? 'Proses Induk';
   const tgtName = targetNode?.data.name ?? 'Sub-proses';
-  const epRouteMap = resolveEndpointHierarchy(project.nodes);
   const srcPath = epRouteMap.get(edge.source)?.fullPath ?? '/api';
   const tgtPath = epRouteMap.get(edge.target)?.fullPath ?? '/api';
 

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, FileText, Link2, Plus, Server, Shield, ShieldCheck, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   areAccessControlsEqual,
   cloneAccessControl,
   collectEndpointDescendantIds,
 } from '@/shared/accessCascade';
+import { findUnsafeUrlParams } from '@/shared/browserSystem';
 import {
   MAX_PAGINATION_HARD_CAP,
   createDefaultEndpointPagination,
@@ -92,19 +94,39 @@ const QUICK_PARAM_PRESETS: Array<{
   required: boolean;
   example: string;
 }> = [
+  { label: '+ Field Body ({nama})', name: 'nama', in: 'body', type: 'string', required: true, example: 'Budi' },
   { label: '+ ID data (:id)', name: 'id', in: 'path', type: 'string', required: true, example: '42' },
   { label: '+ Pencarian (?cari)', name: 'cari', in: 'query', type: 'string', required: false, example: 'kopi' },
   { label: '+ Halaman (?halaman)', name: 'halaman', in: 'query', type: 'number', required: false, example: '1' },
 ];
 
+function formatParamToken(paramIn: EndpointParamLocation, name: string): string {
+  if (paramIn === 'body') return `{${name}}`;
+  return `${paramIn === 'path' ? ':' : '?'}${name}`;
+}
+
+function getDefaultParamLocation(crud: CrudOperation[]): EndpointParamLocation {
+  return crud.length === 1 && crud[0] === 'read' ? 'query' : 'body';
+}
+
 export function EndpointInspector({ node }: EndpointInspectorProps) {
   const { project, updateEndpointData, setNodesSyncStatus, deleteNode, showToast } =
-    useProjectStore();
+    useProjectStore(
+      useShallow((s) => ({
+        project: s.project,
+        updateEndpointData: s.updateEndpointData,
+        setNodesSyncStatus: s.setNodesSyncStatus,
+        deleteNode: s.deleteNode,
+        showToast: s.showToast,
+      })),
+    );
   const params = node.data.params ?? [];
   const [activeTab, setActiveTab] = useState<EndpointInspectorTabId>('workflow');
   const [showCustomRoute, setShowCustomRoute] = useState(false);
   const [newParamName, setNewParamName] = useState('');
-  const [newParamIn, setNewParamIn] = useState<EndpointParamLocation>('query');
+  const [newParamIn, setNewParamIn] = useState<EndpointParamLocation>(() =>
+    getDefaultParamLocation(node.data.crud),
+  );
   const descRef = useRef<HTMLTextAreaElement | null>(null);
   const newParamInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -112,16 +134,24 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     setActiveTab('workflow');
     setShowCustomRoute(false);
     setNewParamName('');
-    setNewParamIn('query');
+    setNewParamIn(getDefaultParamLocation(node.data.crud));
   }, [node.id]);
 
-  if (!project) return null;
+  const epRouteMap = useMemo(
+    () => (project ? resolveEndpointHierarchy(project.nodes) : null),
+    [project?.nodes],
+  );
+  const duplicatePaths = useMemo(
+    () => (project ? findDuplicateEndpointPaths(project.nodes) : null),
+    [project?.nodes],
+  );
+
+  if (!project || !epRouteMap || !duplicatePaths) return null;
 
   const contexts = project.nodes.filter(
     (n): n is VcmNode<BoundedContextNodeData> => n.type === 'bounded_context',
   );
-  const epRouteMap = resolveEndpointHierarchy(project.nodes);
-  const epRoute = epRouteMap.get(node.id);
+  const epRoute = epRouteMap?.get(node.id);
   const candidateParentEndpoints = project.nodes.filter(
     (n): n is VcmNode<EndpointNodeData> =>
       n.type === 'endpoint' && !wouldCreateEndpointCycle(project.nodes, node.id, n.id),
@@ -130,15 +160,17 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
   const routePrefixDisplay = `${epRoute?.parentPrefixPath ?? '/api'}/`;
   const autoSegment = slugify(node.data.name);
   const hasCustomRoute = Boolean(node.data.routePath?.trim());
-  const duplicatePaths = findDuplicateEndpointPaths(project.nodes);
-  const conflictingIds = (duplicatePaths.get(fullPath) ?? []).filter((id) => id !== node.id);
-  const isThisNodeConflicting = duplicatePaths.get(fullPath)?.includes(node.id) ?? false;
+  const conflictingIds = (duplicatePaths?.get(fullPath) ?? []).filter((id) => id !== node.id);
+  const isThisNodeConflicting = duplicatePaths?.get(fullPath)?.includes(node.id) ?? false;
   const conflictingNames = isThisNodeConflicting
     ? conflictingIds.map((id) => project.nodes.find((n) => n.id === id)?.data.name ?? id)
     : [];
   const isRouteEditorOpen = showCustomRoute || conflictingNames.length > 0;
+  const bodyParams = params.filter((p) => p.in === 'body');
   const pathParams = params.filter((p) => p.in === 'path');
   const queryParams = params.filter((p) => p.in === 'query');
+  const unsafeUrlParams = findUnsafeUrlParams(params, node.data.crud);
+  const unsafeUrlParamIds = new Set(unsafeUrlParams.map((p) => p.id));
   const descendantEndpointCount = collectEndpointDescendantIds(project.nodes, [node.id]).size;
   const parentEndpoint = node.data.parentEndpointId
     ? project.nodes.find(
@@ -196,7 +228,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
   };
 
   const addParam = (draft: Omit<EndpointParam, 'id'>) => {
-    const cleanName = draft.name.trim().replace(/^[:?]+/, '');
+    const cleanName = draft.name.trim().replace(/^[:?{}]+|[{}]+$/g, '');
     if (!cleanName) return;
     const nextParam: EndpointParam = {
       id: `param_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -207,8 +239,18 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     updateEndpointData(node.id, { params: [...params, nextParam] });
   };
 
+  const moveUnsafeParamsToBody = () => {
+    if (unsafeUrlParams.length === 0) return;
+    updateEndpointData(node.id, {
+      params: params.map((item) =>
+        unsafeUrlParamIds.has(item.id) ? { ...item, in: 'body' } : item,
+      ),
+    });
+    showToast(`${unsafeUrlParams.length} input dipindah ke Body (JSON)`);
+  };
+
   const insertParamTokenIntoDesc = (paramIn: EndpointParamLocation, name: string) => {
-    const token = `${paramIn === 'path' ? ':' : '?'}${name}`;
+    const token = formatParamToken(paramIn, name);
     const el = descRef.current;
     const current = node.data.description;
     if (!el) {
@@ -246,7 +288,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       name: newParamName,
       in: newParamIn,
       type: 'string',
-      required: newParamIn === 'path',
+      required: newParamIn === 'path' || newParamIn === 'body',
       example: '',
     });
     setNewParamName('');
@@ -284,28 +326,36 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       <div className="divide-y divide-border/70 border-y border-border/70">
         {items.map((item) => {
           const isPath = item.in === 'path';
+          const isBody = item.in === 'body';
+          const isFlagged = unsafeUrlParamIds.has(item.id);
           return (
             <div key={item.id} className="space-y-2 py-3">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
+                <Select
+                  value={item.in}
+                  onChange={(e) => {
+                    const nextIn = e.target.value as EndpointParamLocation;
                     updateParam(item.id, {
-                      in: isPath ? 'query' : 'path',
-                      required: isPath ? false : true,
-                    })
-                  }
-                  title={isPath ? 'Klik untuk ubah ke Filter' : 'Klik untuk ubah ke ID'}
-                  aria-label={`Ubah jenis input ${item.name}`}
+                      in: nextIn,
+                      required: nextIn === 'path' ? true : item.required,
+                    });
+                  }}
+                  aria-label={`Lokasi input ${item.name}`}
+                  title="Pilih lokasi kirim data: Body JSON (aman), Path (:id), atau Query (?filter)"
                   className={cn(
-                    'shrink-0 cursor-pointer rounded border px-1.5 py-1 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    isPath
-                      ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
-                      : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
+                    'h-8 w-auto shrink-0 px-1.5 font-mono text-[11px] font-semibold',
+                    isBody
+                      ? 'border-emerald-300/80 bg-emerald-500/8 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200'
+                      : isPath
+                        ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
+                        : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
+                    isFlagged && 'border-red-500/70 ring-1 ring-red-500/40',
                   )}
                 >
-                  {isPath ? ':ID' : '?Filter'}
-                </button>
+                  <option value="body">Body</option>
+                  <option value="path">Path</option>
+                  <option value="query">Query</option>
+                </Select>
 
                 <Input
                   value={item.name}
@@ -382,7 +432,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
     },
     {
       id: 'params',
-      label: 'Input Alamat',
+      label: 'Input & Payload',
       icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
       count: params.length,
     },
@@ -694,14 +744,14 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
               value={node.data.description}
               onChange={(next) => updateEndpointData(node.id, { description: next })}
               params={params}
-              placeholder="Mis. Ambil detail barang berdasarkan :id, atau cari daftar barang memakai ?cari..."
+              placeholder="Mis. Verifikasi {nik} dan {password} di body JSON, atau cari data memakai ?cari..."
             />
 
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {params.length === 0 ? (
                 <>
                   <span className="text-xs text-muted-foreground">
-                    Perlu ID atau kata pencarian?
+                    Perlu field Body JSON, ID, atau filter?
                   </span>
                   <Button
                     type="button"
@@ -710,15 +760,16 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                     onClick={goToParamsTab}
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Atur input alamat</span>
+                    <span>Atur Input & Payload</span>
                   </Button>
                 </>
               ) : (
                 <>
                   <span className="text-xs text-muted-foreground">Sisipkan:</span>
                   {params.map((item) => {
+                    const isBody = item.in === 'body';
                     const isPath = item.in === 'path';
-                    const token = `${isPath ? ':' : '?'}${item.name}`;
+                    const token = formatParamToken(item.in, item.name);
                     return (
                       <button
                         key={item.id}
@@ -727,13 +778,15 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                         title={`Sisipkan ${token} ke Langkah Kerja`}
                         className={cn(
                           'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 font-mono text-xs font-medium transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10',
-                          isPath
-                            ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
-                            : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
+                          isBody
+                            ? 'border-emerald-300/80 bg-emerald-500/8 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200'
+                            : isPath
+                              ? 'border-sky-300/80 bg-sky-500/8 text-sky-900 dark:border-sky-700 dark:bg-sky-500/15 dark:text-sky-200'
+                              : 'border-dashed border-violet-300/80 bg-violet-500/8 text-violet-900 dark:border-violet-700 dark:bg-violet-500/15 dark:text-violet-200',
                         )}
                       >
                         <span className="font-sans text-[10px] font-semibold uppercase tracking-wide opacity-75">
-                          {isPath ? 'ID' : 'Filter'}
+                          {isBody ? 'Body' : isPath ? 'ID' : 'Query'}
                         </span>
                         <span>{token}</span>
                       </button>
@@ -755,20 +808,69 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
 
       {activeTab === 'params' && (
         <>
+          {unsafeUrlParams.length > 0 && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-xl border border-red-500/45 bg-red-500/10 p-3 text-xs leading-relaxed text-red-950 dark:text-red-100"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">
+                    Data sensitif atau payload tulis terdeteksi di URL
+                  </p>
+                  <p className="mt-0.5 opacity-90">
+                    Input{' '}
+                    <span className="font-mono font-semibold">
+                      {unsafeUrlParams.map((p) => formatParamToken(p.in, p.name)).join(', ')}
+                    </span>{' '}
+                    bisa bocor ke riwayat browser dan log server jika dikirim lewat alamat URL.
+                    Kirim lewat <strong>Body (JSON)</strong>.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                onClick={moveUnsafeParamsToBody}
+                className="border-red-500/40 bg-background text-red-700 hover:bg-red-500/10 dark:text-red-300"
+              >
+                Pindah ke Body (JSON)
+              </Button>
+            </div>
+          )}
+
           <InspectorCard>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Tambahkan <strong>ID di alamat web</strong> (mis.{' '}
-              <code className="font-mono">/produk/42</code>) atau{' '}
-              <strong>kata kunci pencarian</strong> (mis.{' '}
+              Gunakan <strong>Body (JSON)</strong> untuk login, data pribadi, dan aksi simpan.
+              Gunakan <strong>Path</strong> untuk ID data (<code className="font-mono">/produk/42</code>)
+              dan <strong>Query</strong> hanya untuk filter/pencarian non-sensitif (
               <code className="font-mono">?cari=kopi</code>).
             </p>
 
-            <form onSubmit={handleAddParamSubmit} className="flex items-center gap-1.5">
+            <form onSubmit={handleAddParamSubmit} className="space-y-2">
               <div
                 role="group"
                 aria-label="Jenis input baru"
-                className="inline-flex shrink-0 rounded-md border border-border/60 bg-secondary p-0.5"
+                className="grid grid-cols-3 rounded-md border border-border/60 bg-secondary p-0.5"
               >
+                <button
+                  type="button"
+                  aria-pressed={newParamIn === 'body'}
+                  onClick={() => setNewParamIn('body')}
+                  className={cn(
+                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    newParamIn === 'body'
+                      ? 'bg-card text-emerald-700 shadow-2xs dark:text-emerald-300'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Body ({'{JSON}'})
+                </button>
                 <button
                   type="button"
                   aria-pressed={newParamIn === 'path'}
@@ -776,11 +878,11 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   className={cn(
                     'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'path'
-                      ? 'bg-card text-foreground shadow-2xs'
+                      ? 'bg-card text-sky-700 shadow-2xs dark:text-sky-300'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  ID (:id)
+                  Path (:id)
                 </button>
                 <button
                   type="button"
@@ -789,27 +891,35 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   className={cn(
                     'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'query'
-                      ? 'bg-card text-foreground shadow-2xs'
+                      ? 'bg-card text-violet-700 shadow-2xs dark:text-violet-300'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Filter (?cari)
+                  Query (?cari)
                 </button>
               </div>
 
-              <Input
-                ref={newParamInputRef}
-                value={newParamName}
-                onChange={(e) => setNewParamName(e.target.value)}
-                aria-label="Nama input baru"
-                placeholder={newParamIn === 'path' ? 'mis. id' : 'mis. cari'}
-                className="h-9 min-w-0 flex-1 bg-background/60 px-2.5 font-mono text-xs"
-              />
+              <div className="flex items-center gap-1.5">
+                <Input
+                  ref={newParamInputRef}
+                  value={newParamName}
+                  onChange={(e) => setNewParamName(e.target.value)}
+                  aria-label="Nama input baru"
+                  placeholder={
+                    newParamIn === 'body'
+                      ? 'mis. nik, password, nama'
+                      : newParamIn === 'path'
+                        ? 'mis. id'
+                        : 'mis. cari'
+                  }
+                  className="h-9 min-w-0 flex-1 bg-background/60 px-2.5 font-mono text-xs"
+                />
 
-              <Button type="submit" size="sm" variant="secondary" className="h-9 shrink-0 px-2.5">
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Tambah</span>
-              </Button>
+                <Button type="submit" size="sm" variant="secondary" className="h-9 shrink-0 px-2.5">
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tambah</span>
+                </Button>
+              </div>
             </form>
           </InspectorCard>
 
@@ -817,7 +927,7 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
             {params.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Belum ada input alamat. Tambah di atas atau pilih contoh umum:
+                  Belum ada input. Tambah di atas atau pilih contoh umum:
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_PARAM_PRESETS.map((preset) => (
@@ -842,16 +952,22 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
               </div>
             ) : (
               <div className="space-y-5">
+                {bodyParams.length > 0 &&
+                  renderParamList(
+                    'Body JSON (Payload Aman)',
+                    'Dikirim di dalam request body application/json, bukan di URL.',
+                    bodyParams,
+                  )}
                 {pathParams.length > 0 &&
                   renderParamList(
-                    'ID di Alamat Web',
+                    'ID di Alamat Web (Path)',
                     'Selalu wajib diisi, misalnya /produk/42.',
                     pathParams,
                   )}
                 {queryParams.length > 0 &&
                   renderParamList(
-                    'Filter & Pencarian',
-                    'Opsional untuk saring data, pencarian, atau nomor halaman.',
+                    'Filter & Pencarian (Query)',
+                    'Hanya untuk data non-sensitif pada aksi Read (cari, filter, urutan, halaman).',
                     queryParams,
                   )}
                 <p className="text-xs text-muted-foreground">

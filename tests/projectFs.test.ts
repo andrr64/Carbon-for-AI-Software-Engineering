@@ -1034,4 +1034,158 @@ describe('projectFs strict local sync & image lifecycle', () => {
       ]),
     );
   });
+
+  it('skips rewriting unchanged managed files on repeated syncs and writes when content changes', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'write-if-changed-app');
+    await fs.mkdir(projectDir);
+
+    const initRes = await openOrInitProject(projectDir);
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok) return;
+
+    const prdPath = path.join(projectDir, 'docs', 'specs', 'PRD.md');
+    const agentsPath = path.join(projectDir, 'AGENTS.md');
+    const beforePrd = await fs.stat(prdPath);
+    const beforeAgents = await fs.stat(agentsPath);
+
+    await new Promise((r) => setTimeout(r, 30));
+    await syncProjectFiles(projectDir, initRes.project);
+
+    const afterSamePrd = await fs.stat(prdPath);
+    const afterSameAgents = await fs.stat(agentsPath);
+    expect(afterSamePrd.mtimeMs).toBe(beforePrd.mtimeMs);
+    expect(afterSameAgents.mtimeMs).toBe(beforeAgents.mtimeMs);
+
+    const updated: VcmProject = {
+      ...initRes.project,
+      prd: {
+        ...initRes.project.prd,
+        description: 'Deskripsi baru untuk menguji penulisan ulang file.',
+      },
+    };
+    await syncProjectFiles(projectDir, updated);
+
+    const nextPrdContent = await fs.readFile(prdPath, 'utf-8');
+    expect(nextPrdContent).toContain('Deskripsi baru untuk menguji penulisan ulang file.');
+  });
+
+  it('persists body JSON params and browserSystem notifier + authGate config across save/reload', async () => {
+    const root = await makeTempDir();
+    const projectDir = path.join(root, 'browser-system-app');
+    await fs.mkdir(projectDir);
+
+    const initRes = await openOrInitProject(projectDir);
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok) return;
+
+    const projectWithSystem: VcmProject = {
+      ...initRes.project,
+      prd: {
+        ...initRes.project.prd,
+        roles: [{ id: 'role_admin', name: 'Admin', description: 'Administrator' }],
+      },
+      browserSystem: {
+        notifier: {
+          enabled: true,
+          position: 'bottom-right',
+          loadingStyle: 'top_bar',
+          showSuccessToast: true,
+          showErrorToast: true,
+          showProgressBarForMutations: true,
+          preventDoubleSubmit: true,
+          autoDismissMs: 5000,
+          customDesignNotes: 'Clean minimal glass bar',
+        },
+        authGate: {
+          enabled: true,
+          loginPageId: 'p_login',
+          defaultAfterLoginPageId: 'p_admin',
+          unauthorizedPageId: 'p_login',
+          roleRedirects: [{ roleId: 'role_admin', targetPageId: 'p_admin' }],
+          redirectAuthenticatedFromGate: true,
+          preserveReturnUrl: false,
+          sessionEndpointId: 'ep_login',
+          sessionStrategy: 'http_only_cookie',
+          customNotes: 'Redirect ke login saat 401.',
+        },
+      },
+      nodes: [
+        {
+          id: 'p_login',
+          type: 'page',
+          position: { x: 40, y: 100 },
+          data: {
+            kind: 'page',
+            name: 'Login',
+            slugCode: 'login',
+            description: '',
+            access: { visibility: 'public', allRoles: false, roleIds: [] },
+            images: [],
+          },
+        },
+        {
+          id: 'p_admin',
+          type: 'page',
+          position: { x: 320, y: 100 },
+          data: {
+            kind: 'page',
+            name: 'Admin',
+            slugCode: 'admin',
+            description: '',
+            access: { visibility: 'private', allRoles: false, roleIds: ['role_admin'] },
+            images: [],
+          },
+        },
+        {
+          id: 'ep_login',
+          type: 'endpoint',
+          position: { x: 640, y: 100 },
+          data: {
+            kind: 'endpoint',
+            name: 'Login',
+            boundedContextId: null,
+            crud: ['create'],
+            access: { visibility: 'public', allRoles: false, roleIds: [] },
+            description: 'Verifikasi {nik}',
+            validationRules: '',
+            expectedResult: 'OK',
+            params: [
+              { id: 'pr_1', name: 'nik', in: 'body', type: 'string', required: true, example: '3201' },
+            ],
+          },
+        },
+      ],
+    };
+
+    await syncProjectFiles(projectDir, projectWithSystem);
+    clearKnownProjectHash(projectDir);
+    const reloaded = await openOrInitProject(projectDir);
+    expect(reloaded.ok).toBe(true);
+    if (!reloaded.ok) return;
+
+    const ep = reloaded.project.nodes.find((n) => n.id === 'ep_login');
+    expect(ep?.type).toBe('endpoint');
+    if (ep?.type === 'endpoint') {
+      expect(ep.data.params?.[0]).toMatchObject({ name: 'nik', in: 'body' });
+    }
+    expect(reloaded.project.browserSystem?.notifier).toMatchObject({
+      position: 'bottom-right',
+      loadingStyle: 'top_bar',
+      autoDismissMs: 5000,
+      customDesignNotes: 'Clean minimal glass bar',
+    });
+    expect(reloaded.project.browserSystem?.authGate).toMatchObject({
+      loginPageId: 'p_login',
+      defaultAfterLoginPageId: 'p_admin',
+      preserveReturnUrl: false,
+      sessionEndpointId: 'ep_login',
+      roleRedirects: [{ roleId: 'role_admin', targetPageId: 'p_admin' }],
+    });
+
+    const archMd = await fs.readFile(path.join(projectDir, 'docs', 'specs', 'ARCHITECTURE.md'), 'utf-8');
+    expect(archMd).toContain('`{nik}` (body JSON');
+    expect(archMd).toContain('Notifier API Otomatis');
+    expect(archMd).toContain('Auth Gate & Auto Redirect Role');
+  });
 });

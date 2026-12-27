@@ -602,14 +602,62 @@ export function getColorLightness(hex: string): number {
   return rgbToHsl(r, g, b).l;
 }
 
-export function getContrastTextColor(hex: string): '#ffffff' | '#09090b' {
+export function getRelativeLuminance(hex: string): number {
   const { r, g, b } = hexToRgb(hex);
   const toLinear = (c: number) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
-  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.36 ? '#09090b' : '#ffffff';
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+export function getContrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = getRelativeLuminance(fgHex);
+  const l2 = getRelativeLuminance(bgHex);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function ensureContrastOnBackground(
+  fgHex: string,
+  bgHex: string,
+  minRatio = 4.5,
+): string {
+  if (getContrastRatio(fgHex, bgHex) >= minRatio) {
+    return normalizeHexColor(fgHex);
+  }
+  const { r, g, b } = hexToRgb(fgHex);
+  const { h, s, l } = rgbToHsl(r, g, b);
+  const shouldDarken = getRelativeLuminance(bgHex) > 0.5;
+  let candidateL = l;
+  let bestHex = normalizeHexColor(fgHex);
+  let bestRatio = getContrastRatio(bestHex, bgHex);
+
+  for (let step = 0; step < 48; step += 1) {
+    candidateL = shouldDarken
+      ? Math.max(4, candidateL - 2)
+      : Math.min(96, candidateL + 2);
+    const candidateHex = hslToHex(h, s, candidateL);
+    const ratio = getContrastRatio(candidateHex, bgHex);
+    if (ratio >= minRatio) {
+      return candidateHex;
+    }
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      bestHex = candidateHex;
+    }
+    if (candidateL === 4 || candidateL === 96) break;
+  }
+
+  return bestHex;
+}
+
+export function getContrastTextColor(hex: string): '#ffffff' | '#09090b' {
+  const whiteRatio = getContrastRatio('#ffffff', hex);
+  const darkRatio = getContrastRatio('#09090b', hex);
+  if (whiteRatio >= 4.5) return '#ffffff';
+  return whiteRatio >= darkRatio ? '#ffffff' : '#09090b';
 }
 
 // --- Lookup & Normalization ---
@@ -711,6 +759,7 @@ export function resolveDesignTokens(rule: UiDesignSystemRule): ResolvedDesignTok
   const primaryScale = generateColorScale(rule.primaryColor);
   const neutralScale = NEUTRAL_SCALES[template.neutralFamily];
 
+  const lightPrimaryDefault = ensureContrastOnBackground(primaryScale['600'], '#ffffff', 3.0);
   const semanticLight: SurfaceSemanticTokens = {
     bgCanvas: neutralScale['50'],
     bgSurface: '#ffffff',
@@ -721,17 +770,18 @@ export function resolveDesignTokens(rule: UiDesignSystemRule): ResolvedDesignTok
     borderStrong: neutralScale['400'],
     textPrimary: neutralScale['950'],
     textSecondary: neutralScale['700'],
-    textMuted: neutralScale['500'],
-    primaryDefault: primaryScale['600'],
-    primaryHover: primaryScale['700'],
-    primaryActive: primaryScale['800'],
+    textMuted: ensureContrastOnBackground(neutralScale['500'], neutralScale['100'], 4.5),
+    primaryDefault: lightPrimaryDefault,
+    primaryHover: ensureContrastOnBackground(primaryScale['700'], '#ffffff', 3.5),
+    primaryActive: ensureContrastOnBackground(primaryScale['800'], '#ffffff', 4.5),
     primarySubtle: primaryScale['50'],
-    primarySubtleText: primaryScale['700'],
+    primarySubtleText: ensureContrastOnBackground(primaryScale['700'], primaryScale['50'], 4.5),
     primaryBorder: primaryScale['200'],
-    onPrimary: getContrastTextColor(primaryScale['600']),
-    focusRing: primaryScale['500'],
+    onPrimary: getContrastTextColor(lightPrimaryDefault),
+    focusRing: ensureContrastOnBackground(primaryScale['500'], '#ffffff', 3.0),
   };
 
+  const darkPrimaryDefault = ensureContrastOnBackground(primaryScale['500'], neutralScale['900'], 3.0);
   const semanticDark: SurfaceSemanticTokens = {
     bgCanvas: neutralScale['950'],
     bgSurface: neutralScale['900'],
@@ -742,15 +792,15 @@ export function resolveDesignTokens(rule: UiDesignSystemRule): ResolvedDesignTok
     borderStrong: neutralScale['600'],
     textPrimary: neutralScale['50'],
     textSecondary: neutralScale['300'],
-    textMuted: neutralScale['400'],
-    primaryDefault: primaryScale['500'],
-    primaryHover: primaryScale['400'],
-    primaryActive: primaryScale['300'],
+    textMuted: ensureContrastOnBackground(neutralScale['400'], neutralScale['800'], 4.5),
+    primaryDefault: darkPrimaryDefault,
+    primaryHover: ensureContrastOnBackground(primaryScale['400'], neutralScale['900'], 3.5),
+    primaryActive: ensureContrastOnBackground(primaryScale['300'], neutralScale['900'], 4.5),
     primarySubtle: primaryScale['950'],
-    primarySubtleText: primaryScale['300'],
+    primarySubtleText: ensureContrastOnBackground(primaryScale['300'], primaryScale['950'], 4.5),
     primaryBorder: primaryScale['800'],
-    onPrimary: getContrastTextColor(primaryScale['500']),
-    focusRing: primaryScale['400'],
+    onPrimary: getContrastTextColor(darkPrimaryDefault),
+    focusRing: ensureContrastOnBackground(primaryScale['400'], neutralScale['900'], 3.0),
   };
 
   return {
@@ -806,6 +856,8 @@ function renderCssVariablesBlock(tokens: ResolvedDesignTokens): string {
     `  --text-muted: ${baseTokens.textMuted};`,
     `  --primary-default: ${baseTokens.primaryDefault};`,
     `  --primary-hover: ${baseTokens.primaryHover};`,
+    `  --primary-subtle: ${baseTokens.primarySubtle};`,
+    `  --primary-subtle-text: ${baseTokens.primarySubtleText};`,
     `  --primary-on: ${baseTokens.onPrimary};`,
     `  --radius-sm: ${tokens.template.surface.radiusSm};`,
     `  --radius-md: ${tokens.template.surface.radiusMd};`,
@@ -829,6 +881,8 @@ function renderCssVariablesBlock(tokens: ResolvedDesignTokens): string {
       `  --text-muted: ${d.textMuted};`,
       `  --primary-default: ${d.primaryDefault};`,
       `  --primary-hover: ${d.primaryHover};`,
+      `  --primary-subtle: ${d.primarySubtle};`,
+      `  --primary-subtle-text: ${d.primarySubtleText};`,
       `  --primary-on: ${d.onPrimary};`,
       '}',
     );
@@ -979,7 +1033,7 @@ export function generateDesignSystemMarkdown(project: VcmProject): string {
       '',
       `## ${rule.notes.trim() ? '9' : '8'}. Guardrails Wajib untuk AI Coding Agent`,
       '1. **Dilarang hardcode warna acak:** Semua warna UI wajib merujuk pada skala leveling `50–950`, token semantik, atau warna status di atas.',
-      '2. **Kontras WCAG AA:** Teks utama minimal kontras 4.5:1 terhadap latar (`--text-primary` / `--primary-on`).',
+      '2. **Kontras WCAG AA & Rasio 60-30-10:** 60% surface netral, 30% teks/border netral, 10% aksen. Di Light Mode, teks/ikon berwarna wajib memakai `--primary-subtle-text` (shade `700-900`, dilarang `100-500` di atas putih), teks muted wajib `--text-muted` (`>= 4.5:1`), dan teks di atas tombol utama wajib memakai `--primary-on` (kuning/amber/cyan terang wajib teks gelap `#09090b`).',
       '3. **Konsistensi Lintas Halaman:** Gunakan komponen reusable (Button, Input, Card, Badge, Table) yang mengikuti radius, border, dan elevasi template yang sama.',
     );
 
@@ -1105,7 +1159,7 @@ export function generateDesignSystemMarkdown(project: VcmProject): string {
     '',
     `## ${rule.notes.trim() ? '9' : '8'}. Strict AI Coding Agent Guardrails`,
     '1. **No arbitrary hex values:** All UI colors must derive from the `50–950` primary scale, semantic tokens, or status tokens above.',
-    '2. **WCAG AA contrast:** Ensure at least 4.5:1 text contrast against backgrounds (`--text-primary` / `--primary-on`).',
+    '2. **WCAG AA contrast & 60-30-10 hierarchy:** 60% neutral surfaces, 30% neutral text/borders, 10% primary accent. On Light Mode, colored text/icons MUST use `--primary-subtle-text` (shade `700-900`, never `100-500` on white), muted text MUST use `--text-muted` (`>= 4.5:1`), and primary button text MUST use `--primary-on` (bright yellow/amber/cyan buttons require dark `#09090b` text).',
     '3. **Cross-page consistency:** Build shared UI primitives (Button, Input, Card, Badge, Table) aligned to this template’s radius, border, and elevation rules.',
   );
 

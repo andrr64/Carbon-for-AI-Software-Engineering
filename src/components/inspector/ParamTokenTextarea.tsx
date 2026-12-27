@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 
 export interface ParamTextSegment {
   text: string;
-  kind: 'text' | 'path' | 'query';
+  kind: 'text' | 'body' | 'path' | 'query';
 }
 
 function escapeRegExp(value: string): string {
@@ -17,12 +17,15 @@ export function tokenizeParamDescription(
 ): ParamTextSegment[] {
   if (!text) return [];
 
-  const tokenKinds = new Map<string, 'path' | 'query'>();
+  const tokenKinds = new Map<string, 'body' | 'path' | 'query'>();
   for (const param of params) {
     const cleanName = param.name.trim();
     if (!cleanName) continue;
-    const prefix = param.in === 'path' ? ':' : '?';
-    tokenKinds.set(`${prefix}${cleanName}`, param.in);
+    const token =
+      param.in === 'body'
+        ? `{${cleanName}}`
+        : `${param.in === 'path' ? ':' : '?'}${cleanName}`;
+    tokenKinds.set(token, param.in);
   }
 
   if (tokenKinds.size === 0) {
@@ -87,6 +90,16 @@ export const ParamTokenTextarea = forwardRef<HTMLTextAreaElement, ParamTokenText
             className={cn(SHARED_TEXT_CLASSES, 'pointer-events-none select-none text-foreground')}
           >
             {segments.map((seg, i) => {
+              if (seg.kind === 'body') {
+                return (
+                  <span
+                    key={i}
+                    className="rounded-[3px] bg-emerald-500/15 py-[1px] text-emerald-900 ring-1 ring-emerald-500/45 box-decoration-clone dark:bg-emerald-400/20 dark:text-emerald-200 dark:ring-emerald-400/50"
+                  >
+                    {seg.text}
+                  </span>
+                );
+              }
               if (seg.kind === 'path') {
                 return (
                   <span

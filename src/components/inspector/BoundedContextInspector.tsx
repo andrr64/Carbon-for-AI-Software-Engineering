@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Copy, FileCode2, Plus } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { areAccessControlsEqual } from '@/shared/accessCascade';
 import {
   normalizeApiPrefix,
@@ -37,7 +38,18 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
     setNodesSyncStatus,
     deleteNode,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updateBoundedContextData: s.updateBoundedContextData,
+      applyBoundedContextAccessToChildren: s.applyBoundedContextAccessToChildren,
+      addEndpointToContext: s.addEndpointToContext,
+      setSelection: s.setSelection,
+      setNodesSyncStatus: s.setNodesSyncStatus,
+      deleteNode: s.deleteNode,
+      showToast: s.showToast,
+    })),
+  );
   const [activeTab, setActiveTab] = useState<BoundedContextInspectorTabId>('general');
   const [showCustomPrefix, setShowCustomPrefix] = useState(false);
 
@@ -46,13 +58,21 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
     setShowCustomPrefix(false);
   }, [node.id]);
 
+  const endpointRouteMap = useMemo(
+    () => (project ? resolveEndpointHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
+  const buildServerPromptText = useMemo(
+    () => (project && activeTab === 'ai' ? generateBuildServerContextPrompt(project, node.id) : ''),
+    [project, activeTab, node.id],
+  );
+
   if (!project) return null;
 
   const childEndpoints = project.nodes.filter(
     (n): n is VcmNode<EndpointNodeData> =>
       n.type === 'endpoint' && n.data.boundedContextId === node.id,
   );
-  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
   const apiPrefix = resolveBoundedContextPrefix(node.data);
   const autoPrefix = normalizeApiPrefix(node.data.name) || 'api-group';
   const hasCustomPrefix = Boolean(node.data.routePrefix?.trim());
@@ -61,10 +81,10 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
   const hasDivergentChildren = childEndpoints.some(
     (ep) => !areAccessControlsEqual(ep.data.access, defaultAccess),
   );
-  const buildServerPromptText = generateBuildServerContextPrompt(project, node.id);
 
   const handleCopyServerPrompt = async () => {
-    await window.vcmApi.copyText(buildServerPromptText);
+    const text = buildServerPromptText || generateBuildServerContextPrompt(project, node.id);
+    await window.vcmApi.copyText(text);
     showToast('Prompt Build Grup Server tersalin');
   };
 

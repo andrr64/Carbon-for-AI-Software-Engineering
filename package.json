@@ -1,6 +1,6 @@
 {
   "name": "carbon",
-  "version": "0.6.2-beta",
+  "version": "0.6.3-beta",
   "private": true,
   "description": "Carbon — Visual 3-layer software architecture & AI context studio",
   "license": "Apache-2.0",

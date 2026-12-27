@@ -395,7 +395,9 @@ export function formatEndpointParamsSummary(
   if (!params || params.length === 0) return '';
   return params
     .map((p) => {
-      const prefix = p.in === 'path' ? ':' : '?';
+      const prefix = p.in === 'body' ? '' : p.in === 'path' ? ':' : '?';
+      const token = p.in === 'body' ? `{${p.name}}` : `${prefix}${p.name}`;
+      const locLabel = p.in === 'body' ? 'body JSON' : p.in;
       const req =
         language === 'id'
           ? p.required
@@ -409,7 +411,7 @@ export function formatEndpointParamsSummary(
           ? `, contoh: ${p.example.trim()}`
           : `, example: ${p.example.trim()}`
         : '';
-      return `\`${prefix}${p.name}\` (${p.in}, ${p.type}, ${req}${ex})`;
+      return `\`${token}\` (${locLabel}, ${p.type}, ${req}${ex})`;
     })
     .join(', ');
 }

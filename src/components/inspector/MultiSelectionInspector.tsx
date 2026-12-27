@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   Box,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Server,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { resolveBoundedContextPrefix, resolveEndpointHierarchy } from '@/shared/endpointRoutes';
 import { resolvePageContextPrefix, resolvePageHierarchy } from '@/shared/pageRoutes';
 import { generateMultiNodePrompt } from '@/shared/prompts';
@@ -73,31 +75,54 @@ export function MultiSelectionInspector({ nodeIds }: MultiSelectionInspectorProp
     setNodesSyncStatus,
     deleteNodes,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      toggleNodeSelection: s.toggleNodeSelection,
+      setSelection: s.setSelection,
+      setNodesSyncStatus: s.setNodesSyncStatus,
+      deleteNodes: s.deleteNodes,
+      showToast: s.showToast,
+    })),
+  );
 
-  if (!project) return null;
+  const staticMode = project ? isStaticStack(project.prd) : false;
+  const selectedNodes = useMemo(() => {
+    if (!project) return [];
+    const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
+    return nodeIds
+      .map((id) => nodeMap.get(id))
+      .filter((n): n is VcmNode => {
+        if (!n) return false;
+        if (staticMode && n.type !== 'page' && n.type !== 'page_context') return false;
+        return true;
+      });
+  }, [project, nodeIds, staticMode]);
 
-  const staticMode = isStaticStack(project.prd);
-  const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
-  const selectedNodes = nodeIds
-    .map((id) => nodeMap.get(id))
-    .filter((n): n is VcmNode => {
-      if (!n) return false;
-      if (staticMode && n.type !== 'page' && n.type !== 'page_context') return false;
-      return true;
-    });
+  const pageRouteMap = useMemo(
+    () => (project ? resolvePageHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
+  const endpointRouteMap = useMemo(
+    () => (project ? resolveEndpointHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
+  const multiPromptText = useMemo(
+    () =>
+      project && selectedNodes.length > 0
+        ? generateMultiNodePrompt(
+            project,
+            selectedNodes.map((n) => n.id),
+          )
+        : '',
+    [project, selectedNodes],
+  );
 
-  if (selectedNodes.length === 0) return null;
+  if (!project || selectedNodes.length === 0) return null;
 
-  const pageRouteMap = resolvePageHierarchy(project.nodes);
-  const endpointRouteMap = resolveEndpointHierarchy(project.nodes);
   const pendingTrackableIds = selectedNodes
     .filter((n) => isTrackable(n) && (n.data as { syncStatus?: string }).syncStatus !== 'synced')
     .map((n) => n.id);
-  const multiPromptText = generateMultiNodePrompt(
-    project,
-    selectedNodes.map((n) => n.id),
-  );
 
   const handleCopyMultiPrompt = async () => {
     if (!multiPromptText) return;

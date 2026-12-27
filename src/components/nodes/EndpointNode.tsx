@@ -184,7 +184,9 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
           <span
             className="shrink-0 font-mono text-[10px] text-foreground/80"
             title={nodeData.params
-              .map((p) => `${p.in === 'path' ? ':' : '?'}${p.name}`)
+              .map((p) =>
+                p.in === 'body' ? `{${p.name}}` : `${p.in === 'path' ? ':' : '?'}${p.name}`,
+              )
               .join(', ')}
           >
             {nodeData.params.length} param

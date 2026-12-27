@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { Copy, Link2 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   buildPageContextMap,
   resolvePageContextPrefix,
@@ -25,7 +27,28 @@ interface PageLinkInspectorProps {
 
 export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
   const { project, updatePageLink, setPageLinkChildRoute, deleteEdge, showToast } =
-    useProjectStore();
+    useProjectStore(
+      useShallow((s) => ({
+        project: s.project,
+        updatePageLink: s.updatePageLink,
+        setPageLinkChildRoute: s.setPageLinkChildRoute,
+        deleteEdge: s.deleteEdge,
+        showToast: s.showToast,
+      })),
+    );
+
+  const navPromptText = useMemo(
+    () => (project ? generatePageNavigationPrompt(project, edge.id) : ''),
+    [project, edge.id],
+  );
+  const pageContextMap = useMemo(
+    () => (project ? buildPageContextMap(project.nodes) : new Map()),
+    [project?.nodes],
+  );
+  const pageRouteMap = useMemo(
+    () => (project ? resolvePageHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
 
   if (!project) return null;
 
@@ -34,10 +57,7 @@ export function PageLinkInspector({ edge }: PageLinkInspectorProps) {
   const targetNode = project.nodes.find((n) => n.id === edge.target);
   const srcName = sourceNode?.data.name ?? 'Halaman Asal';
   const tgtName = targetNode?.data.name ?? (isContextTarget ? 'Grup Halaman' : 'Halaman Tujuan');
-  const navPromptText = generatePageNavigationPrompt(project, edge.id);
 
-  const pageContextMap = buildPageContextMap(project.nodes);
-  const pageRouteMap = resolvePageHierarchy(project.nodes);
   const targetContext = isContextTarget ? pageContextMap.get(edge.target) : undefined;
   const targetPrefix = targetContext ? resolvePageContextPrefix(targetContext.data) : null;
   const isChildRoute = edge.kind === 'page_to_page' && Boolean(edge.isChildRoute);

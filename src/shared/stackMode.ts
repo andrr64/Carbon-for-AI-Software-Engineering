@@ -375,6 +375,7 @@ export function formatServerZodValidationLines(): string[] {
     '4. [Type Safety & Anti-Bypass]: Derive request/service TypeScript types using `z.infer<typeof ...Schema>`. Pass ONLY explicitly allowlisted fields from `parsed.data` into Prisma queries. FORBIDDEN: `prisma.model.create({ data: req.body })`, `await req.json()` cast with `as Type`, `z.any()`, `z.unknown()` on structured payloads, or `.passthrough()` on write schemas.',
     '5. [Safe Response DTO]: NEVER return `password_hash` / password columns, salts, tokens, or internal fields from API handlers; always use explicit Prisma `select` or a response DTO mapper.',
     '6. [Malformed JSON & Body Limits]: Catch JSON parse errors and return `400` cleanly, and enforce a bounded request body size limit (e.g., `1mb` JSON limit on Express; explicit size guard on Route Handlers).',
+    '7. [Mandatory Payload Transport Security (CWE-598 / OWASP A02)]: NEVER send credentials, passwords, NIK/KTP/NPWP, tokens, OTP, emails, phone numbers, or write/mutation payloads in URL query strings or path segments. Send ALL auth, login, register, create, update, and sensitive inputs inside the `application/json` request body validated with Zod `.strict()`. Reserve URL `?query` strictly for non-sensitive read pagination, search, filter, and sort parameters.',
     '</MANDATORY_ZOD_SERVER_VALIDATION>',
   ];
 }
@@ -384,7 +385,7 @@ export function formatEndpointSecurityAuditLines(_lang?: ProjectLanguage): strin
     '<MANDATORY_SECURITY_AUDIT standard="OWASP Top 10:2025 + Server Cybersecurity">',
     'Audit and satisfy ALL 6 server security pillars before finishing every backend module or endpoint:',
     '1. [A01 Access Control, Anti-IDOR & A07 Auth Hardening]: Verify session and exact Role ON THE SERVER inside every handler/middleware (hiding a UI button is NOT security; never trust client-sent role or userId). For `:id` queries, scope by ownership (`where: { id, userId: session.userId }`) unless caller holds an authorized Admin role. Hash passwords strictly according to `<PASSWORD_HASH_CONTRACT>` (default `argon2id` or `bcrypt` with cost >= 12), use `HttpOnly; Secure; SameSite=Lax` cookies, rotate session tokens on login/privilege change, and enforce rate limiting on auth, write, and destructive endpoints.',
-    '2. [Strict Validation & Anti-Mass-Assignment (A05, A06, A08)]: Parse ALL `:path`, `?query`, headers, and JSON body inputs with **Zod `.strict()` + `.safeParse()`** (see `<MANDATORY_ZOD_SERVER_VALIDATION>`) BEFORE business logic or DB calls, deriving types with `z.infer` and rejecting unknown keys plus `__proto__`/`constructor`/`prototype`. For file uploads, verify allowlisted MIME type, magic bytes, extension, and max byte size.',
+    '2. [Strict Validation & Anti-Mass-Assignment (A05, A06, A08)]: Parse ALL JSON `body`, `:path`, `?query`, and header inputs with **Zod `.strict()` + `.safeParse()`** (see `<MANDATORY_ZOD_SERVER_VALIDATION>`) BEFORE business logic or DB calls, deriving types with `z.infer` and rejecting unknown keys plus `__proto__`/`constructor`/`prototype`. NEVER accept credentials, PII (`nik`, `password`, `email`, `token`), or write payloads in URL `?query` (CWE-598). For file uploads, verify allowlisted MIME type, magic bytes, extension, and max byte size.',
     '3. [Anti-Injection - SQLi, NoSQLi, Command, Template, XSS (A05)]: Use parameterized Prisma queries ONLY. FORBIDDEN: string-concatenated SQL, `$queryRawUnsafe`, unvalidated spreads like `prisma.model.create({ data: req.body })`, shell interpolation (`exec`/`execSync` with user input), `eval`, or `new Function`. Escape untrusted output wherever HTML/email/markdown is rendered.',
     '4. [Anti-Path-Traversal & Anti-SSRF (A01, A05)]: NEVER pass user-supplied filenames or paths directly to filesystem APIs. Reject `..`, `/`, `\\`, null bytes (`\\0`), and encoded traversal (`%2e%2e`, `%2f`, `%5c`); prefer UUID or allowlisted basenames. Canonicalize with `path.resolve(baseDir, safeName)`, confirm `path.relative(baseDir, target)` stays inside `baseDir` (never `..` or absolute), and run `fs.lstat`/`fs.realpath` symlink-escape checks. For outbound HTTP fetches, block private/loopback/metadata IPs (`127.0.0.1`, `169.254.169.254`, `10.0.0.0/8`, `::1`) and restrict targets to explicit HTTPS allowlists.',
     '5. [Cybersecurity Headers, Secrets & Supply Chain (A02, A03, A04)]: Set `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (`frame-ancestors \'none\'`), `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (production). Restrict CORS to explicit allowed origins and enforce CSRF protection on cookie-based state-changing requests. Read credentials ONLY from `process.env` (never read/print/hardcode `.env`), never leak stack traces or SQL errors, and use only verified dependencies from `package.json` (A03).',
@@ -408,5 +409,59 @@ export function formatFrontendSecurityAuditLines(options?: {
     '4. [Anti-Traversal & Anti-Open-Redirect (A01, A05)]: Strip or reject `..`, `\\`, `%2e%2e`, `%2f`, `%5c`, and null bytes (`\\0`) in dynamic route params, asset paths, and query parameters so client routing or fetches can NEVER traverse directories. Validate every redirect or return URL (`?next=`, `?redirect=`, post-login target) to accept ONLY single-leading-slash relative internal paths (reject `//`, `http://`, `https://`, `javascript:`).',
     '5. [Safe Browser Encoding & Error Handling (A09, A10)]: Encode all dynamic query strings with `URLSearchParams` or `encodeURIComponent`. Never render raw backend stack traces, SQL errors, or sensitive tokens in UI alerts, toasts, or console logs; display clear user-safe error messages.',
     '</MANDATORY_FRONTEND_SECURITY_AUDIT>',
+  ];
+}
+
+export function formatAntislopContractLines(options?: {
+  scope?: 'full' | 'copy_only';
+}): string[] {
+  const scope = options?.scope ?? 'full';
+  if (scope === 'copy_only') {
+    return [
+      '<MANDATORY_ANTISLOP_COPYWRITING scope="api_messages">',
+      'Write all user-facing API validation, error, and success messages in natural, direct human language matching the target app language:',
+      '1. State the exact cause and actionable next step (e.g., name which field is missing or invalid and the allowed format). Avoid vague filler like "Error occurred" or "Invalid request".',
+      '2. FORBIDDEN: AI buzzwords (unlock, elevate, empower, seamless, robust, cutting-edge, revolutionary, next-level, game-changer), robotic apologies, chatbot filler, em dashes, exclamation spam, raw stack traces, or SQL error text.',
+      '3. Honest data only: NEVER invent fake names (e.g., John Doe / johndoe@example.com), fake testimonials, or fabricated metrics/counts in API responses or seed scripts.',
+      '</MANDATORY_ANTISLOP_COPYWRITING>',
+    ];
+  }
+
+  return [
+    '<MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING skills="antislop-ui, antislop-human, antislop-copywriting">',
+    'Follow all three Antislop quality pillars on every screen, component, state, and word:',
+    '1. [ANTISLOP-UI - Visual Hierarchy, Real Controls & Honest Data]:',
+    '   - Derive colors, typography, radii, and elevation strictly from `docs/specs/DESIGN_SYSTEM.md` (max 2-3 core colors + 1 deliberate accent). FORBIDDEN as defaults: generic blue-purple/cyan/rainbow gradients, blurred radial hero orbs, excessive glassmorphism (max 1-2 elements), glow everywhere, uniform pill radii on every element, heavy shadows on every card, decorative background grids, nested box-inside-box clutter, decorative colored left stripes, eyebrow pill badges duplicating the H1, fake terminal windows, emoji scattered in headings/bullets/buttons, generic AI icons (sparkle/magic/lightning/robot), or decorative glowing/pulsing status dots.',
+    '   - Shape layout around actual content and the primary user decision (no monotonous template sections, forced bento grids, forced 3-column pricing, invented stat cards, or filler activity feeds).',
+    '   - Zero dead links, zero non-functional buttons, and zero placebo controls (every search, filter, sort, export, and form control must perform its real action or be omitted).',
+    '   - Honest data only: NEVER fabricate numbers, customer logos, testimonials, or `John Doe` / `johndoe@example.com` filler. Empty, loading, and error states must name the cause and next action. Set explicit `width`/`height` or `aspect-ratio` on media, never lazy-load the hero image (`fetchpriority="high"`), and avoid render-blocking scripts.',
+    '2. [ANTISLOP-HUMAN - Accessibility, Contrast, Keyboard & Affordances]:',
+    '   - Meet WCAG AA contrast in both light and dark themes: at least 4.5:1 for normal text, 3:1 for large text (18px+), and 3:1 non-text contrast for borders, icons, focus rings, and chart segments (add a scrim or solid block behind text over photos/gradients; never guess grey-on-grey).',
+    '   - Full keyboard support: logical tab order matching visual order, visible high-contrast `:focus-visible` ring on every interactive control (FORBIDDEN: `outline: none` without replacement), dialogs closable with `Escape`, native `<button type="button">` for actions and `<a href>` for navigation (never `<div onClick>`), visible `<label for>` on every input, and `aria-label` + `aria-hidden="true"` on icon-only controls.',
+    '   - Clear affordances & ergonomics: `cursor: pointer` on enabled controls, `cursor: not-allowed` with real disabled blocking, distinct hover/active/disabled states, never communicate status by color alone (pair color with text and icon), support 200% text zoom without clipping, keep mobile inputs visible above the on-screen keyboard, and respect `prefers-reduced-motion: reduce` (no endless loops).',
+    '3. [ANTISLOP-COPYWRITING - Human, Specific, Non-Slop Copy]:',
+    '   - Write plain, specific, natural human copy in the target app language. FORBIDDEN: AI buzzwords (unlock, elevate, empower, delve, showcase, seamless, robust, cutting-edge, revolutionary, next-level, game-changer), significance inflation ("the future of X", "a new era"), temporal runway clichés ("In today\'s fast-paced world"), chatbot openers/closers, vague quantifiers ("a myriad of", "countless"), negative parallelism ("It\'s not just X, it\'s Y"), staccato drama, theatrical takeaways, or forced rule-of-three lists.',
+    '   - Use ZERO em dashes in generated UI copy, avoid excessive exclamation marks and ALL-CAPS shouting clauses, prefer active voice with plain verbs (avoid "serves as", "boasts", "conduct an analysis of"), write concrete action CTAs (e.g., "Simpan Unit" / "Save Unit"), and never invent claims, customer counts, testimonials, names, or dates.',
+    '</MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING>',
+  ];
+}
+
+export function formatColorTheoryContractLines(): string[] {
+  return [
+    '<MANDATORY_COLOR_THEORY_CONTRACT standard="60-30-10 + WCAG AA Polarity">',
+    'Apply strict color theory and luminance polarity on EVERY UI screen, component, chart, and state:',
+    '1. [60-30-10 Visual Hierarchy]: Allocate 60% to neutral canvas/surfaces (`--bg-canvas`, `--bg-surface`), 30% to neutral text hierarchy, borders, and secondary containers, and 10% to primary/accent ONLY for primary CTAs, active nav states, and semantic status feedback.',
+    '2. [Light Mode Anti-Washout Rules (MANDATORY on white / 50 / 100 surfaces)]:',
+    '   - NEVER use bright or light shades (`100`-`500` of yellow, amber, lime, cyan, emerald, sky, or grey `200`-`400`) for text or icons on white or light backgrounds.',
+    '   - Colored text, links, active tab labels, badge text, and icons on light surfaces MUST use `--primary-subtle-text` or Tailwind shade `700`-`900` (WCAG AA >= 4.5:1).',
+    '   - Secondary and muted copy on light surfaces MUST use `--text-secondary` or `--text-muted` (shade `600`-`900`; NEVER `gray-300` or `gray-400`).',
+    '   - Buttons with bright fills (yellow, amber, lime, cyan, light green) MUST use dark text (`--primary-on` / `#09090b`), NEVER `text-white`.',
+    '   - Input, card, and divider borders on light surfaces MUST meet >= 3:1 non-text contrast (`--border-default` / shade `300`-`400`, never invisible `100` borders).',
+    '3. [Dark Mode Polarity Rules (MANDATORY on 900 / 950 surfaces)]:',
+    '   - Body and muted copy MUST use `--text-primary` / `--text-secondary` / `--text-muted` (shade `50`-`400`; NEVER dark `600`-`800` text on dark backgrounds).',
+    '   - Colored text, links, and icons on dark surfaces MUST use shade `300`-`400` (`--primary-subtle-text` in `.dark`).',
+    '   - Separate layers via surface lightness steps (`--bg-canvas` -> `--bg-surface` -> `--bg-elevated`) and subtle `1px` borders, not heavy shadows or glows.',
+    '4. [Token-First & Media Scrim Discipline]: Always reference semantic CSS variables from `docs/specs/DESIGN_SYSTEM.md` (`--bg-canvas`, `--bg-surface`, `--text-primary`, `--text-secondary`, `--text-muted`, `--primary-default`, `--primary-on`, `--primary-subtle`, `--primary-subtle-text`, `--border-default`) instead of guessing ad-hoc colors. NEVER place white text directly over a photo, video, or bright gradient without a dark scrim (`rgba(0,0,0,0.55)` or darker) guaranteeing >= 4.5:1 contrast across the whole text area.',
+    '</MANDATORY_COLOR_THEORY_CONTRACT>',
   ];
 }

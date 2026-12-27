@@ -3,6 +3,13 @@ import {
   sortEndpointsParentFirst,
   sortPagesParentFirst,
 } from './accessCascade';
+import {
+  AUTH_SESSION_STRATEGY_LABELS,
+  NOTIFIER_LOADING_STYLE_LABELS,
+  NOTIFIER_POSITION_LABELS,
+  normalizeBrowserSystemConfig,
+  resolveAuthGateReadableDetails,
+} from './browserSystem';
 import { formatDbMigrationContextLines } from './dbMigrations';
 import {
   evaluatePasswordHashStrength,
@@ -44,6 +51,8 @@ import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { PROJECT_PATHS } from './projectStructure';
 import {
   formatAntiHallucinationRules,
+  formatAntislopContractLines,
+  formatColorTheoryContractLines,
   formatEndpointSecurityAuditLines,
   formatFinalReportFormatLines,
   formatFrontendSecurityAuditLines,
@@ -323,6 +332,10 @@ export function generateDesignPrompt(
         ]
       : []),
     '</QUALITY_CHECKLIST>',
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
   );
 
   return lines.join('\n');
@@ -403,6 +416,10 @@ export function generateBootstrapPrompt(project: VcmProject): string {
       '',
       ...formatFrontendSecurityAuditLines({ isStatic: true }),
       '',
+      ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
+      '',
       ...antiHallucinationLines,
       '',
       ...formatFinalReportFormatLines(),
@@ -429,6 +446,8 @@ export function generateBootstrapPrompt(project: VcmProject): string {
   const dbMigrationLines = formatDbMigrationContextLines(project);
   const passwordHashLines = formatPasswordHashPromptLines(project);
   const zodValidationLines = formatServerZodValidationLines();
+  const payloadTransportLines = buildPayloadTransportSecurityLines();
+  const browserSystemLines = buildBrowserSystemContextLines(project);
 
   return [
     `<TASK type="bootstrap_fullstack" project="${projectName}">`,
@@ -472,9 +491,17 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     '',
     ...zodValidationLines,
     '',
+    ...payloadTransportLines,
+    '',
+    ...browserSystemLines,
+    '',
     ...formatEndpointSecurityAuditLines(),
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
     '',
     ...antiHallucinationLines,
     '',
@@ -504,6 +531,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   const dbMigrationLines = formatDbMigrationContextLines(project);
   const passwordHashLines = formatPasswordHashPromptLines(project);
   const zodValidationLines = formatServerZodValidationLines();
+  const payloadTransportLines = buildPayloadTransportSecurityLines();
+  const browserSystemLines = buildBrowserSystemContextLines(project);
 
   const pageAccess = formatAccessSummary(page.data.access, roles, 'en');
   const pageContextMap = buildPageContextMap(project.nodes);
@@ -585,7 +614,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       `- Backend Endpoint: "${endpoint.data.name}" in ${domainLabel}`,
       `  - API Path: \`${epApiPath}\`${epRoute?.parentEndpointName ? ` (child of "${epRoute.parentEndpointName}")` : ''}`,
       `  - CRUD Operations: ${crudText} (choose the idiomatic HTTP method & route path for this framework)`,
-      ...(paramsText ? [`  - Parameters (Path / Query): ${paramsText}`] : []),
+      ...(paramsText ? [`  - Input & Payload (Body / Path / Query): ${paramsText}`] : []),
       ...(epPagination ? formatEndpointPaginationPromptBlock(epPagination, '  ') : []),
       `  - Endpoint Access: ${endpointAccess}`,
       `  - Business Logic: ${endpoint.data.description.trim() || '-'}`,
@@ -613,9 +642,17 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
       ...zodValidationLines,
       '',
+      ...payloadTransportLines,
+      '',
+      ...browserSystemLines,
+      '',
       ...endpointSecurityLines,
       '',
       ...formatFrontendSecurityAuditLines({ isStatic: false }),
+      '',
+      ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
       '',
       ...antiHallucinationLines,
       '',
@@ -708,9 +745,17 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
     ...zodValidationLines,
     '',
+    ...payloadTransportLines,
+    '',
+    ...browserSystemLines,
+    '',
     ...endpointSecurityLines,
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
     '',
     ...antiHallucinationLines,
     '',
@@ -858,6 +903,10 @@ export function generateStaticPagePrompt(project: VcmProject, pageNodeId: string
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: true }),
     '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
+    '',
     ...staticAntiHallucinationLines,
     '',
     ...formatFinalReportFormatLines(),
@@ -967,6 +1016,10 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
       '',
       ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
       '',
+      ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
+      '',
       ...navAntiHallucinationLines,
       '',
       ...formatFinalReportFormatLines(),
@@ -1024,6 +1077,10 @@ export function generatePageNavigationPrompt(project: VcmProject, edgeId: string
     '</EXACT_EXECUTION_STEPS>',
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
     '',
     ...navAntiHallucinationLines,
     '',
@@ -1239,17 +1296,25 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     `6. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
     '</EXACT_EXECUTION_STEPS>',
     '',
-    ...(hasBackendConnections
-      ? [
-          ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
-          ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
-          ...zodValidationLines,
-          '',
-          ...endpointSecurityLines,
-          '',
-        ]
-      : []),
-    ...formatFrontendSecurityAuditLines({ isStatic: false }),
+      ...(hasBackendConnections
+        ? [
+            ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
+            ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
+            ...zodValidationLines,
+            '',
+            ...buildPayloadTransportSecurityLines(),
+            '',
+            ...endpointSecurityLines,
+            '',
+          ]
+        : []),
+      ...buildBrowserSystemContextLines(project),
+      '',
+      ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
     '',
     ...antiHallucinationLines,
     '',
@@ -1491,8 +1556,13 @@ export function generateBuildPageContextPrompt(
     '</EXACT_EXECUTION_STEPS>',
     ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
     ...(securityLines.length > 0 ? ['', ...securityLines] : []),
+    ...(!staticMode ? ['', ...buildBrowserSystemContextLines(project)] : []),
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: staticMode }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
     '',
     ...antiHallucinationLines,
     '',
@@ -1565,7 +1635,7 @@ export function generateBuildServerContextPrompt(
         `     - CRUD Operations: ${crudText} (choose idiomatic HTTP method for this framework)`,
       );
       if (paramsText) {
-        endpointLines.push(`     - Parameters (Path / Query): ${paramsText}`);
+        endpointLines.push(`     - Input & Payload (Body / Path / Query): ${paramsText}`);
       }
       const epPagination = getActiveEndpointPagination(ep.data);
       if (epPagination) {
@@ -1618,7 +1688,11 @@ export function generateBuildServerContextPrompt(
     '',
     ...zodValidationLines,
     '',
+    ...buildPayloadTransportSecurityLines(),
+    '',
     ...securityLines,
+    '',
+    ...formatAntislopContractLines({ scope: 'copy_only' }),
     '',
     ...antiHallucinationLines,
     '',
@@ -1715,7 +1789,7 @@ export function generateBuildEndpointPrompt(
     `- CRUD Operations: ${crudText} (choose idiomatic framework methods for each operation)`,
   );
   if (paramsText) {
-    specLines.push(`- Parameters (Path / Query): ${paramsText}`);
+    specLines.push(`- Input & Payload (Body / Path / Query): ${paramsText}`);
   }
   const epPagination = getActiveEndpointPagination(ep.data);
   if (epPagination) {
@@ -1771,7 +1845,11 @@ export function generateBuildEndpointPrompt(
     '',
     ...zodValidationLines,
     '',
+    ...buildPayloadTransportSecurityLines(),
+    '',
     ...securityLines,
+    '',
+    ...formatAntislopContractLines({ scope: 'copy_only' }),
     '',
     ...antiHallucinationLines,
     '',
@@ -1831,6 +1909,109 @@ function formatDatabaseTableBlock(project: VcmProject, table: VcmNode<DatabaseNo
   }
 
   return lines.join('\n');
+}
+
+const HOISTABLE_SHARED_TAGS = [
+  'SECURITY_BOUNDARY',
+  'ACTIVE_STACK',
+  'DATABASE_MIGRATION_STATE',
+  'PASSWORD_HASH_CONTRACT',
+  'MANDATORY_ZOD_SERVER_VALIDATION',
+  'MANDATORY_PAYLOAD_TRANSPORT_SECURITY',
+  'MANDATORY_SECURITY_AUDIT',
+  'BROWSER_SYSTEM_CONTRACT',
+  'MANDATORY_FRONTEND_SECURITY_AUDIT',
+  'MANDATORY_ANTISLOP_UI_HUMAN_COPYWRITING',
+  'MANDATORY_COLOR_THEORY_CONTRACT',
+  'MANDATORY_ANTISLOP_COPYWRITING',
+  'CRITICAL_RULES_ANTI_HALLUCINATION',
+  'FINAL_REPORT_FORMAT',
+] as const;
+
+const COPY_LANG_LINE_PREFIX = 'APP UI COPY LANGUAGE (MANDATORY):';
+
+export function hoistSharedMultiPromptBlocks(
+  sections: Array<{ label: string; body: string }>,
+): {
+  sharedLines: string[];
+  sharedBlocks: string[];
+  sections: Array<{ label: string; body: string }>;
+} {
+  if (sections.length < 2) {
+    return { sharedLines: [], sharedBlocks: [], sections };
+  }
+
+  const workingBodies = sections.map((s) => s.body.replace(/\r\n/g, '\n'));
+  const sharedLines: string[] = [];
+  const sharedBlocks: string[] = [];
+
+  // 1. Hoist repeated APP UI COPY LANGUAGE lines appearing in >= 2 sections.
+  const lineCounts = new Map<string, number>();
+  for (const body of workingBodies) {
+    const seenInSection = new Set<string>();
+    for (const line of body.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith(COPY_LANG_LINE_PREFIX) || seenInSection.has(trimmed)) continue;
+      seenInSection.add(trimmed);
+      lineCounts.set(trimmed, (lineCounts.get(trimmed) ?? 0) + 1);
+    }
+  }
+  const hoistedLines = new Set<string>();
+  for (const [line, count] of lineCounts.entries()) {
+    if (count >= 2) {
+      sharedLines.push(line);
+      hoistedLines.add(line);
+    }
+  }
+  if (hoistedLines.size > 0) {
+    for (let i = 0; i < workingBodies.length; i += 1) {
+      workingBodies[i] = workingBodies[i]
+        .split('\n')
+        .filter((line) => !hoistedLines.has(line.trim()))
+        .join('\n');
+    }
+  }
+
+  // 2. Hoist repeated global XML blocks in deterministic order.
+  for (const tag of HOISTABLE_SHARED_TAGS) {
+    const pattern = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'g');
+    const blockCounts = new Map<string, number>();
+
+    for (const body of workingBodies) {
+      const seenInSection = new Set<string>();
+      const matches = body.match(pattern);
+      if (!matches) continue;
+      for (const match of matches) {
+        const normalized = match.trim();
+        if (seenInSection.has(normalized)) continue;
+        seenInSection.add(normalized);
+        blockCounts.set(normalized, (blockCounts.get(normalized) ?? 0) + 1);
+      }
+    }
+
+    const blocksToHoist = new Set<string>();
+    for (const [block, count] of blockCounts.entries()) {
+      if (count >= 2 || (tag === 'BROWSER_SYSTEM_CONTRACT' && count >= 1)) {
+        sharedBlocks.push(block);
+        blocksToHoist.add(block);
+      }
+    }
+
+    if (blocksToHoist.size > 0) {
+      for (let i = 0; i < workingBodies.length; i += 1) {
+        workingBodies[i] = workingBodies[i].replace(pattern, (match) =>
+          blocksToHoist.has(match.trim()) ? '' : match,
+        );
+      }
+    }
+  }
+
+  const cleanedSections = sections.map((section, idx) => ({
+    label: section.label,
+    body: workingBodies[idx].replace(/\n{3,}/g, '\n\n').trim(),
+  }));
+
+  return { sharedLines, sharedBlocks, sections: cleanedSections };
 }
 
 export function generateMultiNodePrompt(project: VcmProject, nodeIds: string[]): string {
@@ -1948,26 +2129,47 @@ export function generateMultiNodePrompt(project: VcmProject, nodeIds: string[]):
     );
   }
 
-  const checklistLines = orderedSections.map(
+  const hoisted = hoistSharedMultiPromptBlocks(orderedSections);
+  const hasHoistedBrowserContract = hoisted.sharedBlocks.some((block) =>
+    block.startsWith('<BROWSER_SYSTEM_CONTRACT'),
+  );
+  const finalSharedBlocks = [...hoisted.sharedBlocks];
+  if (!staticMode && !hasHoistedBrowserContract) {
+    const browserLines = buildBrowserSystemContextLines(project);
+    if (browserLines.length > 0) {
+      finalSharedBlocks.push(browserLines.join('\n'));
+    }
+  }
+
+  const checklistLines = hoisted.sections.map(
     (section, idx) => `${idx + 1}. ${section.label}`,
   );
 
   return [
-    `<MULTI_TASK_EXECUTION_CONTRACT count="${orderedSections.length}" stack="${stackProfile.shortName}" mode="${
+    `<MULTI_TASK_EXECUTION_CONTRACT count="${hoisted.sections.length}" stack="${stackProfile.shortName}" mode="${
       staticMode ? 'static' : 'fullstack'
     }">`,
-    `Implement or update ALL ${orderedSections.length} selected item(s) below in EXACT dependency order: Database -> Server -> Frontend.`,
+    `Implement or update ALL ${hoisted.sections.length} selected item(s) below in EXACT dependency order: Database -> Server -> Frontend.`,
     'Do NOT modify unrelated modules, pages, routes, or tables outside this selected list.',
-    'Keep existing applied Prisma migrations immutable; follow OWASP Top 10:2025, Zod `.strict()`, Anti-Injection, and Anti-Traversal rules on every server and frontend item.',
+    `Keep existing applied Prisma migrations immutable; follow OWASP Top 10:2025, Zod \`.strict()\`, JSON Request Body transport (NEVER credentials/PII in URL query strings), Antislop UI/Human/Copywriting, Anti-Injection, and Anti-Traversal rules on every server and frontend item.`,
     '',
     'Ordered Execution Plan:',
     ...checklistLines,
     ...(dedupNotes.length > 0 ? ['', 'Deduplication Notes:', ...dedupNotes] : []),
     '</MULTI_TASK_EXECUTION_CONTRACT>',
+    ...(hoisted.sharedLines.length > 0 ? ['', ...hoisted.sharedLines] : []),
+    ...(finalSharedBlocks.length > 0
+      ? [
+          '',
+          '<SHARED_GLOBAL_CONTRACTS note="Applies to ALL steps below - read once, obey on every step">',
+          ...finalSharedBlocks.flatMap((block, idx) => (idx === 0 ? [block] : ['', block])),
+          '</SHARED_GLOBAL_CONTRACTS>',
+        ]
+      : []),
     '',
-    ...orderedSections.flatMap((section, idx) => [
+    ...hoisted.sections.flatMap((section, idx) => [
       `============================================================`,
-      `STEP ${idx + 1}/${orderedSections.length}: ${section.label}`,
+      `STEP ${idx + 1}/${hoisted.sections.length}: ${section.label}`,
       `============================================================`,
       section.body,
       '',
@@ -1975,4 +2177,175 @@ export function generateMultiNodePrompt(project: VcmProject, nodeIds: string[]):
   ]
     .join('\n')
     .trimEnd();
+}
+
+export function buildPayloadTransportSecurityLines(): string[] {
+  return [
+    '<MANDATORY_PAYLOAD_TRANSPORT_SECURITY standard="CWE-598 / OWASP A02">',
+    'Strict rule for EVERY client-to-server call and backend endpoint handler:',
+    '1. [Request Body for Auth & Write Data]: ALL login, register, password, NIK/KTP/NPWP, email, phone, token, OTP, create, update, and sensitive inputs MUST travel in the `application/json` **request body**, parsed with Zod `.strict()`. NEVER append sensitive fields or write payloads to the URL query string (e.g., FORBIDDEN: `/api/login?nik=...&password=...`).',
+    '2. [URL Query Only for Non-Sensitive Read]: Use URL `?query` parameters strictly for non-sensitive read controls such as pagination (`?page`, `?limit`, `?cursor`), search keywords, filters, and sort order.',
+    '3. [Path Params for Identifiers Only]: Use `:path` params strictly for opaque resource identifiers (UUID / numeric ID / slug) validated against `SCHEMA.md`. Never put emails, phone numbers, NIK, or secrets in path segments.',
+    '4. [Client Fetch Hygiene]: Pass `Content-Type: application/json` and `JSON.stringify(payload)` for every write/auth request. Never log request bodies containing passwords, tokens, or personal identity numbers.',
+    '</MANDATORY_PAYLOAD_TRANSPORT_SECURITY>',
+  ];
+}
+
+export function buildBrowserSystemContextLines(project: VcmProject): string[] {
+  if (isStaticStack(project.prd)) return [];
+  const system = normalizeBrowserSystemConfig(project.browserSystem);
+  const notifier = system.notifier;
+  const auth = system.authGate;
+  const details = resolveAuthGateReadableDetails(project);
+
+  const lines: string[] = ['<BROWSER_SYSTEM_CONTRACT layer="browser">'];
+
+  lines.push('1. [API Request Notifier - MANDATORY FOR EVERY ENDPOINT CALL]:');
+  if (!notifier.enabled) {
+    lines.push('   - Status: Disabled by user configuration (keep basic inline loading/error states).');
+  } else {
+    lines.push(
+      `   - Status: ACTIVE | Position: \`${notifier.position}\` (${NOTIFIER_POSITION_LABELS[notifier.position].en}) | Loading Style: \`${notifier.loadingStyle}\` (${NOTIFIER_LOADING_STYLE_LABELS[notifier.loadingStyle].en}) | Auto-dismiss: ${notifier.autoDismissMs}ms.`,
+    );
+    lines.push(
+      `   - Behavior: Success toast=${notifier.showSuccessToast ? 'ON' : 'OFF'}, Error toast=${notifier.showErrorToast ? 'ON' : 'OFF'}, Progress bar for write/upload=${notifier.showProgressBarForMutations ? 'ON' : 'OFF'}, Anti double-submit=${notifier.preventDoubleSubmit ? 'ON' : 'OFF'}.`,
+    );
+    lines.push(
+      '   - Route ALL frontend API calls through ONE centralized API client/wrapper that automatically triggers: waiting/loading state, progress bar (for mutations/uploads), success notifier, and user-safe error notifier (never raw stack traces).',
+    );
+  }
+
+  lines.push('2. [Auth Gate & Role Redirect]:');
+  if (!auth.enabled) {
+    lines.push('   - Status: Disabled by user configuration.');
+  } else {
+    lines.push(
+      `   - Gate (Login) Page: ${details.loginPageUrl ? `"${details.loginPageName}" (\`${details.loginPageUrl}\`)` : 'NOT YET ASSIGNED (configure in Browser Auth Gate)'}.`,
+    );
+    lines.push(
+      `   - Session Strategy: \`${auth.sessionStrategy}\` (${AUTH_SESSION_STRATEGY_LABELS[auth.sessionStrategy].en}).`,
+    );
+    if (details.sessionEndpointPath) {
+      lines.push(
+        `   - Session Check Endpoint: "${details.sessionEndpointName}" (\`${details.sessionEndpointPath}\`).`,
+      );
+    }
+    if (details.defaultTargetUrl) {
+      lines.push(
+        `   - Default Post-Login Redirect: "${details.defaultTargetName}" (\`${details.defaultTargetUrl}\`).`,
+      );
+    }
+    if (details.roleRedirects.length > 0) {
+      lines.push('   - Role Auto-Redirects:');
+      for (const rule of details.roleRedirects) {
+        lines.push(`     - Role "${rule.roleName}" -> \`${rule.pageUrl}\` (${rule.pageName})`);
+      }
+    }
+    if (details.unauthorizedUrl) {
+      lines.push(
+        `   - Unauthorized / Wrong Role Redirect: "${details.unauthorizedName}" (\`${details.unauthorizedUrl}\`).`,
+      );
+    }
+    lines.push(
+      `   - Redirect authenticated users away from Gate: ${auth.redirectAuthenticatedFromGate ? 'YES' : 'NO'} | Preserve safe internal \`returnUrl\`: ${auth.preserveReturnUrl ? 'YES (reject external URLs, allow single-slash `/` paths only)' : 'NO'}.`,
+    );
+    lines.push(
+      '   - Remember: client-side Auth Gate is for UX routing ONLY; every private server endpoint MUST independently verify session & Role.',
+    );
+  }
+
+  lines.push('</BROWSER_SYSTEM_CONTRACT>');
+  return lines;
+}
+
+export function generateBrowserNotifierPrompt(project: VcmProject): string {
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const system = normalizeBrowserSystemConfig(project.browserSystem);
+  const notifier = system.notifier;
+  const appLang = project.prd.language;
+  const trimmedCustomDesign = notifier.customDesignNotes.trim();
+
+  return [
+    `<TASK type="browser_notifier_system" stack="${stackProfile.shortName}">`,
+    'Create or update the centralized **API Request Notifier** system in the Browser/Frontend layer so EVERY endpoint call automatically shows clean feedback.',
+    'Do NOT break existing endpoint callers or server contracts; wire the notifier through ONE shared API client helper/wrapper/provider.',
+    '</TASK>',
+    '',
+    formatTargetAppLanguageRule(appLang),
+    '',
+    '<MANDATORY_NOTIFIER_CONTRACT>',
+    `- Enabled: ${notifier.enabled ? 'YES' : 'NO'}`,
+    `- Toast / Notification Position: \`${notifier.position}\` (${NOTIFIER_POSITION_LABELS[notifier.position].en})`,
+    `- Waiting / Loading Indicator: \`${notifier.loadingStyle}\` (${NOTIFIER_LOADING_STYLE_LABELS[notifier.loadingStyle].en})`,
+    `- Auto-dismiss Duration: ${notifier.autoDismissMs}ms (pause on hover / allow manual close)`,
+    `- Success State: ${notifier.showSuccessToast ? 'Show automatic success notification for mutations (and optional quiet feedback for reads).' : 'Disabled unless explicitly opted in per call.'}`,
+    `- Error State: ${notifier.showErrorToast ? 'Show clear, user-safe error notification mapping HTTP 400/401/403/404/429/500 & network errors (NEVER raw stack traces or SQL).' : 'Disabled unless explicitly opted in per call.'}`,
+    `- Loading with Progress Bar: ${notifier.showProgressBarForMutations ? 'YES - show determinate/indeterminate progress bar for writes, form submits, and file uploads (plus optional progress callback).' : 'Optional.'}`,
+    `- Anti Double-Submit: ${notifier.preventDoubleSubmit ? 'YES - expose pending state so submit buttons automatically disable while the request is in flight.' : 'Optional.'}`,
+    '- Accessibility: Use `role="status"` + `aria-live="polite"` for loading/success and `role="alert"` + `aria-live="assertive"` for errors, with keyboard-accessible dismiss button.',
+    '- Single Entry Point: Refactor frontend API calls to flow through one shared `apiClient` / `useApiAction` wrapper (or interceptor) so future endpoints get Success / Error / Loading / Progress Bar automatically.',
+    '- Security: NEVER display raw passwords, tokens, cookies, `.env` values, or server stack traces inside notifier messages. Use `docs/specs/DESIGN_SYSTEM.md` color tokens.',
+    '</MANDATORY_NOTIFIER_CONTRACT>',
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
+    '',
+    `Isi dengan desain kamu: ${trimmedCustomDesign || '{desain}'}`,
+  ].join('\n');
+}
+
+export function generateBrowserAuthGatePrompt(project: VcmProject): string {
+  const stackProfile = resolveTechStackProfile(project.prd);
+  const auth = normalizeBrowserSystemConfig(project.browserSystem).authGate;
+  const details = resolveAuthGateReadableDetails(project);
+  const appLang = project.prd.language;
+
+  const roleLines =
+    details.roleRedirects.length > 0
+      ? details.roleRedirects.map(
+          (rule) => `- Role "${rule.roleName}" -> \`${rule.pageUrl}\` (${rule.pageName})`,
+        )
+      : ['- (No per-role redirects mapped yet; fall back to Default Post-Login Redirect.)'];
+
+  return [
+    `<TASK type="browser_auth_gate" stack="${stackProfile.shortName}">`,
+    'Implement or update the centralized **Browser Auth Gate & Role Redirect** component/guard protecting private routes and routing authenticated users by Role.',
+    '</TASK>',
+    '',
+    formatTargetAppLanguageRule(appLang),
+    '',
+    '<MANDATORY_AUTH_GATE_CONTRACT>',
+    `- Enabled: ${auth.enabled ? 'YES' : 'NO'}`,
+    `- Gate (Login) Page: ${details.loginPageUrl ? `"${details.loginPageName}" (\`${details.loginPageUrl}\`)` : 'NOT SET (create or assign a Login page URL)'}`,
+    `- Session Strategy: \`${auth.sessionStrategy}\` (${AUTH_SESSION_STRATEGY_LABELS[auth.sessionStrategy].en})`,
+    ...(details.sessionEndpointPath
+      ? [
+          `- Session Check Endpoint: "${details.sessionEndpointName}" (\`${details.sessionEndpointPath}\`)`,
+        ]
+      : ['- Session Check Endpoint: Use the stack auth session check endpoint (e.g., `/api/auth/me`).']),
+    `- Default Post-Login Redirect: ${details.defaultTargetUrl ? `"${details.defaultTargetName}" (\`${details.defaultTargetUrl}\`)` : 'Use the first allowed private page or `/`.'}`,
+    `- Unauthorized / Wrong Role Handling: ${details.unauthorizedUrl ? `Redirect to "${details.unauthorizedName}" (\`${details.unauthorizedUrl}\`).` : 'Redirect to the caller role\'s own home route (or show a clean 403 access-denied view).'}`,
+    `- Redirect Authenticated Users Away From Gate: ${auth.redirectAuthenticatedFromGate ? 'YES - visiting the Login Gate while already signed in automatically redirects by Role.' : 'NO'}`,
+    `- Preserve Return URL (\`?returnUrl=\`): ${auth.preserveReturnUrl ? 'YES - after login, return to the originally requested path ONLY if it is a safe single-slash internal path (`/` prefix, reject `//`, `http://`, `https://`, `javascript:`) AND permitted for the user Role.' : 'NO'}`,
+    '- Role Auto-Redirect Table:',
+    ...roleLines,
+    ...(auth.customNotes.trim() ? [`- Additional Auth Gate Notes: ${auth.customNotes.trim()}`] : []),
+    '- Loading State: While checking session, render a clean loading indicator (do NOT flash protected content before redirect).',
+    '- Security Boundary: Client Auth Gate is strictly for UX navigation. Every private server endpoint MUST independently verify session and Role (returning `401`/`403`).',
+    '- Login Transport Rule: Submit login/register credentials strictly via `application/json` request body (NEVER via URL query string).',
+    '</MANDATORY_AUTH_GATE_CONTRACT>',
+    '',
+    ...buildPayloadTransportSecurityLines(),
+    '',
+    ...formatFrontendSecurityAuditLines({ isStatic: false }),
+    '',
+    ...formatAntislopContractLines({ scope: 'full' }),
+    '',
+    ...formatColorTheoryContractLines(),
+    '',
+    ...formatFinalReportFormatLines(),
+  ].join('\n');
 }

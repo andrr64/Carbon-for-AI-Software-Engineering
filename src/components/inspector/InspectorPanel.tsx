@@ -1,5 +1,7 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useProjectStore } from '@/store/useProjectStore';
 import { BoundedContextInspector } from './BoundedContextInspector';
+import { BrowserAuthGateInspector } from './BrowserAuthGateInspector';
 import { DatabaseInspector } from './DatabaseInspector';
 import { DbRelationInspector } from './DbRelationInspector';
 import { EndpointInspector } from './EndpointInspector';
@@ -11,8 +13,25 @@ import { PageLinkInspector } from './PageLinkInspector';
 import { SliceEdgeInspector } from './SliceEdgeInspector';
 
 export function InspectorPanel() {
-  const { project, selectedNodeId, selectedNodeIds, selectedEdgeId } = useProjectStore();
+  const { project, selectedNodeId, selectedNodeIds, selectedEdgeId, selectedSystemComponent } =
+    useProjectStore(
+      useShallow((s) => ({
+        project: s.project,
+        selectedNodeId: s.selectedNodeId,
+        selectedNodeIds: s.selectedNodeIds,
+        selectedEdgeId: s.selectedEdgeId,
+        selectedSystemComponent: s.selectedSystemComponent,
+      })),
+    );
   if (!project) return null;
+
+  if (selectedSystemComponent === 'auth_gate') {
+    return (
+      <aside className="flex h-full w-[432px] shrink-0 flex-col overflow-hidden border-l border-border bg-card">
+        <BrowserAuthGateInspector />
+      </aside>
+    );
+  }
 
   if (selectedNodeIds.length >= 2) {
     return (

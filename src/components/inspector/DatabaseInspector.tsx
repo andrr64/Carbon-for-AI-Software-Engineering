@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Database, Plus, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ARGON2_MEMORY_PRESETS_KIB,
   COLUMN_TYPE_OPTIONS,
@@ -127,10 +128,33 @@ interface DatabaseInspectorProps {
 
 export function DatabaseInspector({ node }: DatabaseInspectorProps) {
   const { project, updateDatabaseData, deleteNode, requestDelete, setSelection, showToast } =
-    useProjectStore();
+    useProjectStore(
+      useShallow((s) => ({
+        project: s.project,
+        updateDatabaseData: s.updateDatabaseData,
+        deleteNode: s.deleteNode,
+        requestDelete: s.requestDelete,
+        setSelection: s.setSelection,
+        showToast: s.showToast,
+      })),
+    );
   const [newColName, setNewColName] = useState('');
   const [newColType, setNewColType] = useState<ColumnType>('text');
   const [expandedColId, setExpandedColId] = useState<string | null>(null);
+
+  const relations = useMemo(
+    () => (project ? getRelatedDbRelations(project, new Set([node.id])) : []),
+    [project, node.id],
+  );
+  const otherTables = useMemo(
+    () =>
+      project
+        ? project.nodes.filter(
+            (n): n is VcmNode<DatabaseNodeData> => n.type === 'database' && n.id !== node.id,
+          )
+        : [],
+    [project?.nodes, node.id],
+  );
 
   if (!project) return null;
 
@@ -141,10 +165,6 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
     DATABASE_ID_TYPE_OPTIONS.find((opt) => opt.value === currentIdType) ??
     DATABASE_ID_TYPE_OPTIONS[0];
   const idPrismaDef = getPrismaIdDefinition(currentIdType, dbCfg.engine);
-  const relations = getRelatedDbRelations(project, new Set([node.id]));
-  const otherTables = project.nodes.filter(
-    (n): n is VcmNode<DatabaseNodeData> => n.type === 'database' && n.id !== node.id,
-  );
   const tableById = new Map(otherTables.map((t) => [t.id, t]));
 
   const handleAddColumn = (e: React.FormEvent) => {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -15,7 +16,7 @@ import { WelcomeScreen } from '@/components/WelcomeScreen';
 export function App() {
   const {
     folderPath,
-    project,
+    hasProject,
     activeTab,
     syncErrorCode,
     syncError,
@@ -25,7 +26,21 @@ export function App() {
     flushPendingSync,
     flushIfPending,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      folderPath: s.folderPath,
+      hasProject: Boolean(s.project),
+      activeTab: s.activeTab,
+      syncErrorCode: s.syncErrorCode,
+      syncError: s.syncError,
+      toastMessage: s.toastMessage,
+      loadRecentProjects: s.loadRecentProjects,
+      reloadCurrentProjectFromDisk: s.reloadCurrentProjectFromDisk,
+      flushPendingSync: s.flushPendingSync,
+      flushIfPending: s.flushIfPending,
+      showToast: s.showToast,
+    })),
+  );
   const [aboutOpen, setAboutOpen] = useState(false);
   // Ensure theme store initializes DOM class on mount
   useThemeStore((s) => s.theme);
@@ -89,7 +104,7 @@ export function App() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-      {!project ? (
+      {!hasProject ? (
         <WelcomeScreen onOpenAbout={() => setAboutOpen(true)} />
       ) : (
         <>

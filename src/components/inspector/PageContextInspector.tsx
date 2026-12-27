@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Copy, FileCode2, FolderKanban, PanelLeft, Plus } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { areAccessControlsEqual } from '@/shared/accessCascade';
 import {
   normalizeRoutePrefix,
@@ -50,7 +51,19 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
     setNodesSyncStatus,
     deleteNode,
     showToast,
-  } = useProjectStore();
+  } = useProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updatePageContextData: s.updatePageContextData,
+      applyPageContextAccessToChildren: s.applyPageContextAccessToChildren,
+      addPageToContext: s.addPageToContext,
+      updatePageData: s.updatePageData,
+      setSelection: s.setSelection,
+      setNodesSyncStatus: s.setNodesSyncStatus,
+      deleteNode: s.deleteNode,
+      showToast: s.showToast,
+    })),
+  );
 
   const [activeTab, setActiveTab] = useState<PageContextInspectorTabId>('general');
   const [existingPageToAdd, setExistingPageToAdd] = useState('');
@@ -60,10 +73,18 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
     setExistingPageToAdd('');
   }, [node.id]);
 
+  const pageRouteMap = useMemo(
+    () => (project ? resolvePageHierarchy(project.nodes) : new Map()),
+    [project?.nodes],
+  );
+  const buildContextPromptText = useMemo(
+    () => (project && activeTab === 'ai' ? generateBuildPageContextPrompt(project, node.id) : ''),
+    [project, activeTab, node.id],
+  );
+
   if (!project) return null;
 
   const isStatic = isStaticStack(project.prd);
-  const pageRouteMap = resolvePageHierarchy(project.nodes);
   const allPages = project.nodes.filter(
     (n): n is VcmNode<PageNodeData> => n.type === 'page',
   );
@@ -79,10 +100,10 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
     childPages.some((pg) => !areAccessControlsEqual(pg.data.access, defaultAccess));
 
   const nav = getDefaultNavigation(node.data.navigation);
-  const buildContextPromptText = generateBuildPageContextPrompt(project, node.id);
 
   const handleCopyContextPrompt = async () => {
-    await window.vcmApi.copyText(buildContextPromptText);
+    const text = buildContextPromptText || generateBuildPageContextPrompt(project, node.id);
+    await window.vcmApi.copyText(text);
     showToast('Prompt Build Grup Halaman tersalin');
   };
 
