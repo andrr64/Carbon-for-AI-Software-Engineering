@@ -244,6 +244,15 @@ export interface BoundedContextNodeData {
 export type EndpointParamLocation = 'path' | 'query';
 export type EndpointParamType = 'string' | 'number' | 'boolean';
 
+export type EndpointPaginationStyle = 'offset' | 'cursor';
+
+export interface EndpointPaginationConfig {
+  enabled: boolean;
+  style: EndpointPaginationStyle;
+  defaultLimit: number;
+  maxLimit: number;
+}
+
 export interface EndpointParam {
   id: string;
   name: string;
@@ -265,6 +274,7 @@ export interface EndpointNodeData {
   validationRules: string;
   expectedResult: string;
   params?: EndpointParam[];
+  pagination?: EndpointPaginationConfig;
   syncStatus?: NodeSyncStatus;
 }
 
@@ -653,6 +663,49 @@ export interface SyncProjectResult {
   code?: SyncProjectErrorCode;
 }
 
+export type DevRunnerStatus =
+  | 'idle'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'error';
+
+export type DevLogStream = 'stdout' | 'stderr' | 'system';
+
+export interface DevLogEntry {
+  id: number;
+  ts: string;
+  stream: DevLogStream;
+  text: string;
+}
+
+export interface DevRunnerSnapshot {
+  folderPath: string | null;
+  status: DevRunnerStatus;
+  pid: number | null;
+  exitCode: number | null;
+  detectedUrl: string | null;
+  errorMessage: string | null;
+  logs: DevLogEntry[];
+}
+
+export interface DevActionResult {
+  ok: boolean;
+  message?: string;
+  snapshot: DevRunnerSnapshot;
+}
+
+export interface TrackedDevProcess {
+  pid: number;
+  folderPath: string;
+  projectName: string;
+  port: number | null;
+  detectedUrl: string | null;
+  startedAt: string;
+  managedByCurrentSession: boolean;
+}
+
 export interface VcmApi {
   pickDirectory: () => Promise<string | null>;
   openOrInitProject: (folderPath: string) => Promise<OpenProjectResult>;
@@ -713,6 +766,19 @@ export interface VcmApi {
   gitListStashes: (folderPath: string) => Promise<GitStashEntry[]>;
   gitStashPush: (folderPath: string, message?: string) => Promise<GitActionResult>;
   gitStashPop: (folderPath: string) => Promise<GitActionResult>;
+  devStart: (folderPath: string) => Promise<DevActionResult>;
+  devStop: (folderPath: string) => Promise<DevActionResult>;
+  devRestart: (folderPath: string) => Promise<DevActionResult>;
+  devGetStatus: (folderPath: string) => Promise<DevRunnerSnapshot>;
+  devClearLogs: (folderPath: string) => Promise<DevRunnerSnapshot>;
+  devListRunning: () => Promise<TrackedDevProcess[]>;
+  devKillProcess: (pid: number) => Promise<{ ok: boolean; processes: TrackedDevProcess[] }>;
+  devKillAll: () => Promise<{ ok: boolean; processes: TrackedDevProcess[] }>;
+  openLocalUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  onDevLog: (
+    listener: (payload: { folderPath: string; entries: DevLogEntry[] }) => void,
+  ) => () => void;
+  onDevStatus: (listener: (snapshot: DevRunnerSnapshot) => void) => () => void;
   copyText: (text: string) => Promise<void>;
 }
 

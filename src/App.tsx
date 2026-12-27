@@ -1,16 +1,19 @@
 import { useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { Button } from '@/components/ui/button';
 import { CanvasWorkspace } from '@/components/CanvasWorkspace';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
+import { DevConsolePanel } from '@/components/DevConsolePanel';
 import { SetupPrdTab } from '@/components/SetupPrdTab';
 import { TopBar } from '@/components/TopBar';
 import { WelcomeScreen } from '@/components/WelcomeScreen';
 
 export function App() {
   const {
+    folderPath,
     project,
     activeTab,
     syncErrorCode,
@@ -27,7 +30,28 @@ export function App() {
 
   useEffect(() => {
     void loadRecentProjects();
+    void useDevRunnerStore.getState().refreshRunningProcesses();
   }, [loadRecentProjects]);
+
+  useEffect(() => {
+    const devStore = useDevRunnerStore.getState();
+    if (!folderPath) {
+      devStore.reset();
+      return;
+    }
+    void devStore.syncStatus(folderPath);
+    if (!window.vcmApi?.onDevLog || !window.vcmApi?.onDevStatus) return;
+    const unsubLog = window.vcmApi.onDevLog(({ folderPath: logFolder, entries }) => {
+      useDevRunnerStore.getState().appendLogEntries(logFolder, entries);
+    });
+    const unsubStatus = window.vcmApi.onDevStatus((snapshot) => {
+      useDevRunnerStore.getState().applySnapshot(snapshot);
+    });
+    return () => {
+      unsubLog();
+      unsubStatus();
+    };
+  }, [folderPath]);
 
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -100,6 +124,7 @@ export function App() {
           <main className="min-h-0 flex-1 overflow-hidden">
             {activeTab === 'prd' ? <SetupPrdTab /> : <CanvasWorkspace />}
           </main>
+          <DevConsolePanel />
         </>
       )}
 

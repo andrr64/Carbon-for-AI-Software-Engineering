@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, clipboard, dialog, ipcMain, nativeImage, session } from 'electron';
+import { BrowserWindow, app, clipboard, dialog, ipcMain, nativeImage, session, shell } from 'electron';
+import { isAllowedLocalDevUrl } from '../src/shared/devRunnerUtils';
 import type { DatabasePingPayload, RenameImagePair, VcmProject } from '../src/shared/types';
+import { DevRunnerManager } from './devRunner';
 import {
   abortMergeOrRebase,
   addToGitignore,
@@ -54,7 +56,21 @@ import {
 let mainWindow: BrowserWindow | null = null;
 const activeSyncPromises = new Set<Promise<unknown>>();
 let allowWindowClose = false;
+let quitCleanupDone = false;
 const authorizedFolders = new AuthorizedFolderRegistry();
+const devRunner = new DevRunnerManager({
+  onLog: (folderPath, entries) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('vcm:dev-log', { folderPath, entries });
+    }
+  },
+  onStatus: (snapshot) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('vcm:dev-status', snapshot);
+    }
+  },
+  getRegistryPath: () => path.join(app.getPath('userData'), 'dev-processes.json'),
+});
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const APP_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
 const APP_INDEX_HTML_URL = pathToFileURL(APP_INDEX_HTML_PATH).href;
@@ -124,9 +140,15 @@ function createWindow(): void {
   });
 
   mainWindow.on('close', (event) => {
-    if (allowWindowClose || activeSyncPromises.size === 0) return;
+    if (allowWindowClose) return;
+    const needsSyncDrain = activeSyncPromises.size > 0;
+    const needsDevStop = devRunner.getSnapshot().pid !== null;
+    if (!needsSyncDrain && !needsDevStop) return;
     event.preventDefault();
-    void Promise.allSettled(Array.from(activeSyncPromises)).finally(() => {
+    void Promise.allSettled([
+      ...Array.from(activeSyncPromises),
+      devRunner.stopAll(),
+    ]).finally(() => {
       allowWindowClose = true;
       mainWindow?.close();
     });
@@ -689,6 +711,69 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('vcm:dev-start', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    authorizedFolders.assertAuthorized(folderPath);
+    return devRunner.start(folderPath);
+  });
+
+  ipcMain.handle('vcm:dev-stop', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return { ok: true, snapshot: devRunner.getSnapshot(folderPath) };
+    }
+    return devRunner.stop(folderPath);
+  });
+
+  ipcMain.handle('vcm:dev-restart', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    authorizedFolders.assertAuthorized(folderPath);
+    return devRunner.restart(folderPath);
+  });
+
+  ipcMain.handle('vcm:dev-status', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return devRunner.getSnapshot();
+    }
+    return devRunner.getSnapshot(folderPath);
+  });
+
+  ipcMain.handle('vcm:dev-clear-logs', async (event, folderPath: string) => {
+    assertIpcSender(event);
+    if (!authorizedFolders.isAuthorized(folderPath)) {
+      return devRunner.getSnapshot();
+    }
+    return devRunner.clearLogs(folderPath);
+  });
+
+  ipcMain.handle('vcm:dev-list-running', async (event) => {
+    assertIpcSender(event);
+    return devRunner.listTrackedProcesses();
+  });
+
+  ipcMain.handle('vcm:dev-kill-process', async (event, pid: number) => {
+    assertIpcSender(event);
+    if (typeof pid !== 'number' || !Number.isInteger(pid)) {
+      return { ok: false, processes: devRunner.listTrackedProcesses() };
+    }
+    return devRunner.killTrackedProcess(pid);
+  });
+
+  ipcMain.handle('vcm:dev-kill-all', async (event) => {
+    assertIpcSender(event);
+    return devRunner.killAllTrackedProcesses();
+  });
+
+  ipcMain.handle('vcm:open-local-url', async (event, url: string) => {
+    assertIpcSender(event);
+    if (!isAllowedLocalDevUrl(url)) {
+      return { ok: false, error: 'Hanya URL localhost yang diizinkan.' };
+    }
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+
   ipcMain.handle('vcm:copy-text', async (event, text: string) => {
     assertIpcSender(event);
     if (typeof text === 'string') {
@@ -734,6 +819,33 @@ app.whenReady().then(async () => {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', (event) => {
+  if (quitCleanupDone || devRunner.getSnapshot().pid === null) return;
+  event.preventDefault();
+  quitCleanupDone = true;
+  void devRunner.stopAll().finally(() => {
+    app.quit();
+  });
+});
+
+app.on('will-quit', () => {
+  devRunner.stopAllSync();
+});
+
+process.on('exit', () => {
+  devRunner.stopAllSync();
+});
+
+process.on('SIGINT', () => {
+  devRunner.stopAllSync();
+  process.exit(130);
+});
+
+process.on('SIGTERM', () => {
+  devRunner.stopAllSync();
+  process.exit(0);
 });
 
 app.on('window-all-closed', () => {

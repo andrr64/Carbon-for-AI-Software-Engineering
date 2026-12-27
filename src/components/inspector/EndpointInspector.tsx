@@ -6,6 +6,12 @@ import {
   collectEndpointDescendantIds,
 } from '@/shared/accessCascade';
 import {
+  MAX_PAGINATION_HARD_CAP,
+  createDefaultEndpointPagination,
+  getActiveEndpointPagination,
+  sanitizeEndpointPagination,
+} from '@/shared/endpointPagination';
+import {
   findDuplicateEndpointPaths,
   resolveEndpointHierarchy,
   wouldCreateEndpointCycle,
@@ -16,6 +22,7 @@ import type {
   BoundedContextNodeData,
   CrudOperation,
   EndpointNodeData,
+  EndpointPaginationStyle,
   EndpointParam,
   EndpointParamLocation,
   EndpointParamType,
@@ -155,13 +162,37 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
       : null;
   const isManualAccessOverride =
     accessSource !== null && !areAccessControlsEqual(node.data.access, accessSource.access);
+  const hasReadCrud = node.data.crud.includes('read');
+  const activePagination = getActiveEndpointPagination(node.data);
 
   const toggleCrud = (op: CrudOperation) => {
     const exists = node.data.crud.includes(op);
     const next = exists
       ? node.data.crud.filter((item) => item !== op)
       : [...node.data.crud, op];
-    updateEndpointData(node.id, { crud: next });
+    updateEndpointData(node.id, {
+      crud: next,
+      ...(op === 'read' && exists ? { pagination: undefined } : {}),
+    });
+  };
+
+  const updatePagination = (patch: Partial<NonNullable<EndpointNodeData['pagination']>>) => {
+    const current = activePagination ?? createDefaultEndpointPagination('offset');
+    const nextMaxLimit =
+      patch.maxLimit !== undefined
+        ? Math.min(MAX_PAGINATION_HARD_CAP, Math.max(1, Math.floor(patch.maxLimit)))
+        : current.maxLimit;
+    const nextDefaultLimit =
+      patch.defaultLimit !== undefined
+        ? Math.min(nextMaxLimit, Math.max(1, Math.floor(patch.defaultLimit)))
+        : Math.min(current.defaultLimit, nextMaxLimit);
+    const next = sanitizeEndpointPagination({
+      enabled: true,
+      style: patch.style ?? current.style,
+      maxLimit: nextMaxLimit,
+      defaultLimit: nextDefaultLimit,
+    });
+    updateEndpointData(node.id, { pagination: next });
   };
 
   const addParam = (draft: Omit<EndpointParam, 'id'>) => {
@@ -552,6 +583,102 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                 })}
               </div>
             </div>
+
+            {hasReadCrud && (
+              <div className="space-y-3 border-t border-border/70 pt-3.5">
+                <div className="space-y-1">
+                  <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activePagination)}
+                      onChange={(e) =>
+                        updateEndpointData(node.id, {
+                          pagination: e.target.checked
+                            ? createDefaultEndpointPagination('offset')
+                            : undefined,
+                        })
+                      }
+                      className="h-4 w-4 accent-violet-700"
+                    />
+                    <span>Aktifkan Pagination (Strict)</span>
+                  </label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Membatasi jumlah data per permintaan dengan validasi ketat Zod agar server
+                    aman dari beban berlebih.
+                  </p>
+                </div>
+
+                {activePagination && (
+                  <div className="space-y-2.5">
+                    <div>
+                      <Label htmlFor="endpoint-pagination-style" className="mb-1 text-xs">
+                        Mode Pagination
+                      </Label>
+                      <Select
+                        id="endpoint-pagination-style"
+                        value={activePagination.style}
+                        onChange={(e) =>
+                          updatePagination({
+                            style: e.target.value as EndpointPaginationStyle,
+                          })
+                        }
+                        className="h-9 bg-background/60 px-2.5 text-sm"
+                      >
+                        <option value="offset">Halaman (Offset: ?page & ?limit)</option>
+                        <option value="cursor">Cursor (Infinite Scroll: ?cursor & ?limit)</option>
+                      </Select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <Label htmlFor="endpoint-pagination-default" className="mb-1 text-xs">
+                          Data per halaman (Default)
+                        </Label>
+                        <Input
+                          id="endpoint-pagination-default"
+                          type="number"
+                          min={1}
+                          max={activePagination.maxLimit}
+                          value={activePagination.defaultLimit}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val) && val >= 1) {
+                              updatePagination({ defaultLimit: val });
+                            }
+                          }}
+                          className="h-9 bg-background/60 px-2.5 font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="endpoint-pagination-max" className="mb-1 text-xs">
+                          Batas maksimal (Max Limit)
+                        </Label>
+                        <Input
+                          id="endpoint-pagination-max"
+                          type="number"
+                          min={1}
+                          max={MAX_PAGINATION_HARD_CAP}
+                          value={activePagination.maxLimit}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val) && val >= 1) {
+                              updatePagination({ maxLimit: val });
+                            }
+                          }}
+                          className="h-9 bg-background/60 px-2.5 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="rounded-lg bg-secondary/65 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
+                      {activePagination.style === 'offset'
+                        ? `Query: ?page (>= 1) & ?limit (1-${activePagination.maxLimit}, default ${activePagination.defaultLimit}). Nilai melebihi batas ditolak 400.`
+                        : `Query: ?cursor & ?limit (1-${activePagination.maxLimit}, default ${activePagination.defaultLimit}). Nilai melebihi batas ditolak 400.`}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </InspectorCard>
 
           <InspectorCard>

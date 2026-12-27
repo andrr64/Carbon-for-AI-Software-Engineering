@@ -5,12 +5,17 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   Copy,
+  ExternalLink,
   FileText,
   GitBranch,
   History,
   Layers,
   Loader2,
+  Play,
   Redo2,
+  RotateCw,
+  Square,
+  Terminal,
   Undo2,
 } from 'lucide-react';
 import { generateStackMigrationSteps } from '@/shared/migrationPrompts';
@@ -18,6 +23,7 @@ import { generateBootstrapPrompt } from '@/shared/prompts';
 import { isStaticStack } from '@/shared/stackMode';
 import type { GitRepoStatus } from '@/shared/types';
 import { cn } from '@/lib/utils';
+import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
 import { CarbonLogo } from '@/components/CarbonLogo';
@@ -46,6 +52,17 @@ export function TopBar() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+  const {
+    status: devStatus,
+    detectedUrl: devUrl,
+    runningProcesses,
+    consoleOpen,
+    isBusy: devBusy,
+    start: startDev,
+    stop: stopDev,
+    restart: restartDev,
+    toggleConsole,
+  } = useDevRunnerStore();
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {
@@ -127,6 +144,27 @@ export function TopBar() {
     const prompt = generateBootstrapPrompt(project);
     await window.vcmApi.copyText(prompt);
     showToast('Prompt Bootstrap tersalin ke clipboard');
+  };
+
+  const isDevRunningOrTransition =
+    devStatus === 'starting' || devStatus === 'running' || devStatus === 'stopping';
+  const orphanDevCount = runningProcesses.filter((p) => !p.managedByCurrentSession).length;
+  const hasBackgroundDev = orphanDevCount > 0 || (runningProcesses.length > 0 && !isDevRunningOrTransition);
+
+  const handleRunDev = async () => {
+    if (!folderPath) return;
+    const res = await startDev(folderPath);
+    if (res && !res.ok && res.message) {
+      showToast(res.message);
+    }
+  };
+
+  const handleOpenLocalWebsite = async () => {
+    if (!devUrl || !window.vcmApi?.openLocalUrl) return;
+    const res = await window.vcmApi.openLocalUrl(devUrl);
+    if (!res.ok && res.error) {
+      showToast(res.error);
+    }
   };
 
   return (
@@ -280,6 +318,113 @@ export function TopBar() {
             className="h-7 w-7"
           >
             <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Kontrol server pengembangan"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
+        >
+          {!isDevRunningOrTransition ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!folderPath || devBusy}
+              onClick={() => void handleRunDev()}
+              aria-label="Jalankan npm run dev"
+              title="Jalankan npm run dev"
+              className="h-7 gap-1 px-2 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200"
+            >
+              <Play className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
+              <span className="hidden xl:inline">Run</span>
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!folderPath || devBusy || devStatus === 'stopping'}
+                onClick={() => folderPath && void stopDev(folderPath)}
+                aria-label="Hentikan server"
+                title="Hentikan server (Stop)"
+                className="h-7 gap-1 px-2 text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <Square className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                <span className="hidden xl:inline">Stop</span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={!folderPath || devBusy || devStatus === 'stopping'}
+                onClick={() => folderPath && void restartDev(folderPath)}
+                aria-label="Restart server"
+                title="Restart (npm run dev)"
+                className="h-7 w-7"
+              >
+                <RotateCw
+                  className={cn('h-3.5 w-3.5', devBusy && 'animate-spin')}
+                  aria-hidden="true"
+                />
+              </Button>
+              {devUrl && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleOpenLocalWebsite()}
+                  aria-label={`Buka website ${devUrl}`}
+                  title={`Buka website (${devUrl})`}
+                  className="h-7 gap-1 px-2 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden xl:inline">Buka Web</span>
+                </Button>
+              )}
+            </>
+          )}
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-pressed={consoleOpen}
+            onClick={toggleConsole}
+            aria-label={consoleOpen ? 'Sembunyikan Console' : 'Tampilkan Console'}
+            title={
+              hasBackgroundDev
+                ? `Ada ${runningProcesses.length} proses dev masih berjalan di latar belakang. Klik untuk lihat & hentikan`
+                : consoleOpen
+                  ? 'Sembunyikan Console'
+                  : 'Tampilkan Console'
+            }
+            className={cn(
+              'relative h-7 w-7',
+              consoleOpen
+                ? 'bg-accent text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+            {devStatus === 'error' ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-red-500"
+              />
+            ) : hasBackgroundDev ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-amber-500"
+              />
+            ) : devStatus === 'running' ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-500"
+              />
+            ) : null}
           </Button>
         </div>
 

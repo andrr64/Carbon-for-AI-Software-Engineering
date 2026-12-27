@@ -11,6 +11,7 @@ import {
   sanitizePasswordHashConfig,
 } from '../src/shared/dbTypes';
 import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
+import { sanitizeEndpointPagination } from '../src/shared/endpointPagination';
 import { normalizeApiPrefix } from '../src/shared/endpointRoutes';
 import {
   DATABASE_ENGINE_LABELS,
@@ -594,6 +595,9 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
           ? asBoundedString(d.parentEndpointId, MAX_SHORT_TEXT).trim()
           : undefined;
       const syncStatus = sanitizeNodeSyncStatus(d.syncStatus);
+      const pagination = crud.includes('read')
+        ? sanitizeEndpointPagination(d.pagination)
+        : undefined;
       const epData: EndpointNodeData = {
         kind: 'endpoint',
         name: asBoundedString(d.name, MAX_SHORT_TEXT, 'Endpoint'),
@@ -609,6 +613,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
         validationRules: asBoundedString(d.validationRules, MAX_LONG_TEXT),
         expectedResult: asBoundedString(d.expectedResult, MAX_LONG_TEXT),
         ...(params.length > 0 ? { params } : {}),
+        ...(pagination ? { pagination } : {}),
         ...(syncStatus ? { syncStatus } : {}),
       };
       nodes.push({

@@ -28,6 +28,7 @@ import {
 } from '@/shared/canvasGrid';
 import { captureDbSchemaSnapshot, computePendingDbMigration } from '@/shared/dbMigrations';
 import { normalizeDatabaseColumn } from '@/shared/dbTypes';
+import { sanitizeEndpointPagination } from '@/shared/endpointPagination';
 import { wouldCreateEndpointCycle } from '@/shared/endpointRoutes';
 import { wouldCreatePageCycle } from '@/shared/pageRoutes';
 import { getRawPageSections } from '@/shared/pageSections';
@@ -617,6 +618,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     openProject: async (folderPath: string) => {
       if (!window.vcmApi) return;
+      const prevFolder = get().folderPath;
+      if (prevFolder && prevFolder !== folderPath && window.vcmApi.devStop) {
+        void window.vcmApi.devStop(prevFolder);
+      }
       set({ openError: null });
       const res = await window.vcmApi.openOrInitProject(folderPath);
       if (!res.ok) {
@@ -724,6 +729,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     closeProject: () => {
+      const activeFolder = get().folderPath;
+      if (activeFolder && window.vcmApi?.devStop) {
+        void window.vcmApi.devStop(activeFolder);
+      }
       if (syncTimer !== null) {
         clearTimeout(syncTimer);
         syncTimer = null;
@@ -2424,20 +2433,32 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
         const nextNodes = prev.nodes.map((node) => {
           if (node.id === id && node.type === 'endpoint') {
+            const nextCrud = partial.crud ?? node.data.crud;
+            const nextPagination = !nextCrud.includes('read')
+              ? undefined
+              : partial.pagination !== undefined
+                ? sanitizeEndpointPagination(partial.pagination)
+                : node.data.pagination;
+            const mergedData: EndpointNodeData = {
+              ...node.data,
+              ...partial,
+              ...(partial.parentEndpointId !== undefined
+                ? { parentEndpointId: nextParentEndpointId }
+                : {}),
+              ...(effectiveAccess
+                ? { access: cloneAccessControl(effectiveAccess) }
+                : {}),
+              syncStatus: partial.syncStatus ?? ('pending' as const),
+            };
+            if (nextPagination) {
+              mergedData.pagination = nextPagination;
+            } else {
+              delete mergedData.pagination;
+            }
             return {
               ...node,
               position: nextPosition,
-              data: {
-                ...node.data,
-                ...partial,
-                ...(partial.parentEndpointId !== undefined
-                  ? { parentEndpointId: nextParentEndpointId }
-                  : {}),
-                ...(effectiveAccess
-                  ? { access: cloneAccessControl(effectiveAccess) }
-                  : {}),
-                syncStatus: partial.syncStatus ?? ('pending' as const),
-              },
+              data: mergedData,
             };
           }
           if (dirtyContextIds.has(node.id)) {

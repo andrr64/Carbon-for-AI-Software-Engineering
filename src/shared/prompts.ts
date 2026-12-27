@@ -15,6 +15,11 @@ import {
 } from './dbTypes';
 import { normalizeUiDesignSystem, resolveDesignTokens } from './designSystem';
 import {
+  formatEndpointPaginationPromptBlock,
+  formatEndpointPaginationSummary,
+  getActiveEndpointPagination,
+} from './endpointPagination';
+import {
   resolveBoundedContextPrefix,
   resolveEndpointHierarchy,
 } from './endpointRoutes';
@@ -531,6 +536,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     const endpointAccess = formatAccessSummary(endpoint.data.access, roles, 'en');
     const crudText = endpoint.data.crud.length > 0 ? endpoint.data.crud.join(', ') : '-';
     const paramsText = formatEndpointParamsSummary(endpoint.data.params, 'en');
+    const epPagination = getActiveEndpointPagination(endpoint.data);
     const epRoute = endpointRouteMap.get(endpoint.id);
     const epApiPath = epRoute?.fullPath ?? '/api';
     const domainLabel = boundedContext
@@ -580,6 +586,7 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       `  - API Path: \`${epApiPath}\`${epRoute?.parentEndpointName ? ` (child of "${epRoute.parentEndpointName}")` : ''}`,
       `  - CRUD Operations: ${crudText} (choose the idiomatic HTTP method & route path for this framework)`,
       ...(paramsText ? [`  - Parameters (Path / Query): ${paramsText}`] : []),
+      ...(epPagination ? formatEndpointPaginationPromptBlock(epPagination, '  ') : []),
       `  - Endpoint Access: ${endpointAccess}`,
       `  - Business Logic: ${endpoint.data.description.trim() || '-'}`,
       `  - Validation / Preconditions: ${endpoint.data.validationRules.trim() || '-'}`,
@@ -622,12 +629,16 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     childEndpoints.length > 0
       ? [
           '  - Endpoints defined inside this Bounded Context:',
-          ...childEndpoints.map((ep) => {
+          ...childEndpoints.flatMap((ep) => {
             const epAccess = formatAccessSummary(ep.data.access, roles, 'en');
             const crud = ep.data.crud.length > 0 ? ep.data.crud.join(', ') : '-';
             const epParams = formatEndpointParamsSummary(ep.data.params, 'en');
+            const epPagination = getActiveEndpointPagination(ep.data);
             const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
-            return `    - "${ep.data.name}" (\`${epPath}\` | CRUD: ${crud} | Access: ${epAccess}${epParams ? ` | Params: ${epParams}` : ''})${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
+            return [
+              `    - "${ep.data.name}" (\`${epPath}\` | CRUD: ${crud} | Access: ${epAccess}${epParams ? ` | Params: ${epParams}` : ''}${epPagination ? ` | Pagination: ${formatEndpointPaginationSummary(epPagination, 'en')}` : ''})${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`,
+              ...(epPagination ? formatEndpointPaginationPromptBlock(epPagination, '      ') : []),
+            ];
           }),
           '  - Add any extra endpoints required by this page workflow inside the same Bounded Context.',
         ]
@@ -1182,8 +1193,9 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
           ...connectedEndpoints.map((ep) => {
             const crudText = ep.data.crud.length > 0 ? ` [CRUD: ${ep.data.crud.join(', ')}]` : '';
             const epParams = formatEndpointParamsSummary(ep.data.params, 'en');
+            const epPagination = getActiveEndpointPagination(ep.data);
             const epPath = endpointRouteMap.get(ep.id)?.fullPath ?? '/api';
-            return `  - Endpoint "${ep.data.name}" (\`${epPath}\`)${crudText}${epParams ? ` [Params: ${epParams}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
+            return `  - Endpoint "${ep.data.name}" (\`${epPath}\`)${crudText}${epParams ? ` [Params: ${epParams}]` : ''}${epPagination ? ` [Pagination: ${formatEndpointPaginationSummary(epPagination, 'en')}]` : ''}${ep.data.description.trim() ? `: ${ep.data.description.trim()}` : ''}`;
           }),
           ...connectedContexts.map(
             (ctx) =>
@@ -1555,6 +1567,10 @@ export function generateBuildServerContextPrompt(
       if (paramsText) {
         endpointLines.push(`     - Parameters (Path / Query): ${paramsText}`);
       }
+      const epPagination = getActiveEndpointPagination(ep.data);
+      if (epPagination) {
+        endpointLines.push(...formatEndpointPaginationPromptBlock(epPagination, '     '));
+      }
       endpointLines.push(
         `     - Access: ${epAccess}${isCustomAccess ? ' [CUSTOM OVERRIDE - differs from context default]' : ''}`,
       );
@@ -1700,6 +1716,10 @@ export function generateBuildEndpointPrompt(
   );
   if (paramsText) {
     specLines.push(`- Parameters (Path / Query): ${paramsText}`);
+  }
+  const epPagination = getActiveEndpointPagination(ep.data);
+  if (epPagination) {
+    specLines.push(...formatEndpointPaginationPromptBlock(epPagination, ''));
   }
   specLines.push(`- Access Control: ${accessText}`);
   specLines.push(`- Business Logic / Workflow: ${ep.data.description.trim() || '-'}`);

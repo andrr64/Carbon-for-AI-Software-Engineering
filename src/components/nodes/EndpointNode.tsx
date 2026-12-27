@@ -9,6 +9,7 @@ import {
   Lock,
   Server,
 } from 'lucide-react';
+import { getActiveEndpointPagination } from '@/shared/endpointPagination';
 import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
 import { formatAccessSummary } from '@/shared/validation';
 
@@ -48,6 +49,7 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
   const isPublic = nodeData.access.visibility === 'public';
   const accessLabel = formatAccessSummary(nodeData.access, roles, language);
   const isSynced = nodeData.syncStatus === 'synced';
+  const pagination = getActiveEndpointPagination(nodeData);
 
   return (
     <div
@@ -157,6 +159,20 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
               {op}
             </span>
           ))
+        )}
+        {pagination && (
+          <span
+            className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-sky-300"
+            title={
+              pagination.style === 'cursor'
+                ? `Pagination Cursor (?cursor, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
+                : `Pagination Halaman (?page, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
+            }
+          >
+            {pagination.style === 'cursor'
+              ? `Cursor <=${pagination.maxLimit}`
+              : `Page <=${pagination.maxLimit}`}
+          </span>
         )}
       </div>
 

@@ -18,6 +18,11 @@ import {
   normalizeUiDesignSystem,
 } from './designSystem';
 import {
+  formatEndpointPaginationEnvelope,
+  formatEndpointPaginationSummary,
+  getActiveEndpointPagination,
+} from './endpointPagination';
+import {
   resolveBoundedContextPrefix,
   resolveEndpointHierarchy,
 } from './endpointRoutes';
@@ -859,6 +864,12 @@ export function generateArchitectureMarkdown(project: VcmProject): string {
     if (paramsText) {
       lines.push(
         `- **${lang === 'id' ? 'Parameter (Path / Query)' : 'Parameters (Path / Query)'}:** ${paramsText}`,
+      );
+    }
+    const pagination = getActiveEndpointPagination(ep.data);
+    if (pagination) {
+      lines.push(
+        `- **Pagination (Strict):** ${formatEndpointPaginationSummary(pagination, lang)} | Envelope: \`${formatEndpointPaginationEnvelope(pagination)}\``,
       );
     }
     lines.push(

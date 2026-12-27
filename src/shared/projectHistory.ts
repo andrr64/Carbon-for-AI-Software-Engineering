@@ -3,6 +3,7 @@ import {
   sanitizePasswordHashConfig,
 } from './dbTypes';
 import { normalizeUiDesignSystem } from './designSystem';
+import { getActiveEndpointPagination } from './endpointPagination';
 import {
   resolveBoundedContextPrefix,
   resolveEndpointHierarchy,
@@ -76,10 +77,13 @@ function columnsSignature(node: VcmNode<DatabaseNodeData>): string {
 }
 
 function endpointParamsSignature(node: VcmNode<EndpointNodeData>): string {
-  return (node.data.params ?? [])
+  const paramsSig = (node.data.params ?? [])
     .map((p) => `${p.in}:${p.name}:${p.type}:${p.required ? '1' : '0'}`)
     .sort()
     .join('|');
+  const pg = getActiveEndpointPagination(node.data);
+  const pgSig = pg ? `${pg.style}:${pg.defaultLimit}:${pg.maxLimit}` : 'none';
+  return `${paramsSig}||pg:${pgSig}`;
 }
 
 function pageNavSignature(node: VcmNode): string {

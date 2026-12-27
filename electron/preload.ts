@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DatabasePingPayload,
+  DevLogEntry,
+  DevRunnerSnapshot,
   RenameImagePair,
   VcmApi,
   VcmProject,
@@ -73,6 +75,36 @@ const api: VcmApi = {
   gitStashPush: (folderPath: string, message?: string) =>
     ipcRenderer.invoke('vcm:git-stash-push', folderPath, message),
   gitStashPop: (folderPath: string) => ipcRenderer.invoke('vcm:git-stash-pop', folderPath),
+  devStart: (folderPath: string) => ipcRenderer.invoke('vcm:dev-start', folderPath),
+  devStop: (folderPath: string) => ipcRenderer.invoke('vcm:dev-stop', folderPath),
+  devRestart: (folderPath: string) => ipcRenderer.invoke('vcm:dev-restart', folderPath),
+  devGetStatus: (folderPath: string) => ipcRenderer.invoke('vcm:dev-status', folderPath),
+  devClearLogs: (folderPath: string) => ipcRenderer.invoke('vcm:dev-clear-logs', folderPath),
+  devListRunning: () => ipcRenderer.invoke('vcm:dev-list-running'),
+  devKillProcess: (pid: number) => ipcRenderer.invoke('vcm:dev-kill-process', pid),
+  devKillAll: () => ipcRenderer.invoke('vcm:dev-kill-all'),
+  openLocalUrl: (url: string) => ipcRenderer.invoke('vcm:open-local-url', url),
+  onDevLog: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { folderPath: string; entries: DevLogEntry[] },
+    ) => {
+      listener(payload);
+    };
+    ipcRenderer.on('vcm:dev-log', handler);
+    return () => {
+      ipcRenderer.removeListener('vcm:dev-log', handler);
+    };
+  },
+  onDevStatus: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: DevRunnerSnapshot) => {
+      listener(snapshot);
+    };
+    ipcRenderer.on('vcm:dev-status', handler);
+    return () => {
+      ipcRenderer.removeListener('vcm:dev-status', handler);
+    };
+  },
   copyText: (text: string) => ipcRenderer.invoke('vcm:copy-text', text),
 };
 
