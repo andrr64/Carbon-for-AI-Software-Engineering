@@ -14,12 +14,16 @@ import {
 } from './pageRoutes';
 import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { PROJECT_PATHS } from './projectStructure';
-import { buildUntrustedDataBoundaryNote } from './prompts';
+import {
+  buildUntrustedDataBoundaryNote,
+  formatPasswordHashPromptLines,
+} from './prompts';
 import {
   formatAntiHallucinationRules,
   formatEndpointSecurityAuditLines,
   formatFinalReportFormatLines,
   formatFrontendSecurityAuditLines,
+  formatServerZodValidationLines,
   formatStackBlueprintLines,
   formatTargetAppLanguageRule,
   isStaticStack,
@@ -165,6 +169,8 @@ export function generateStackMigrationSteps(
     useDocker,
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
+  const serverZodLines = formatServerZodValidationLines();
+  const passwordHashLines = formatPasswordHashPromptLines(project);
   const frontendSecurityLines = formatFrontendSecurityAuditLines({ isStatic: targetIsStatic });
   const dbMigrationLines = formatDbMigrationContextLines(project);
 
@@ -237,16 +243,19 @@ export function generateStackMigrationSteps(
           `4. Copy reusable images/fonts/icons from \`${BACKUP_DIR}/\` into the new stack's public/assets folder.`,
           `5. Initialize global CSS theme tokens (50-950 color scale, Light/Dark surfaces, radii, typography) strictly from \`${PROJECT_PATHS.designSystem}\`.`,
           `6. Wire the ${dbEngineLabel} database connection via Prisma ORM using variable names from \`.env.example\` (NEVER read, print, or overwrite real \`.env\`).`,
-          `7. Write initial \`${schemaFile}\` matching \`${PROJECT_PATHS.schema}\` 100%, plus base auth/Role plumbing matching \`${PROJECT_PATHS.prd}\`.`,
+          `7. Write initial \`${schemaFile}\` matching \`${PROJECT_PATHS.schema}\` 100%, plus base auth/Role plumbing matching \`${PROJECT_PATHS.prd}\`, and install \`zod\` with the centralized Zod \`.strict()\` validator helper (\`${targetProfile.id === 'react-express-prisma' ? 'server/src/middleware/validate.ts' : 'src/lib/validate.ts'}\`).`,
           useDocker
             ? '8. Create `Dockerfile`, `.dockerignore`, and `docker-compose.yml` per <TECH_STACK_CONTRACT>, then run `docker compose config`.'
             : '8. Do NOT create `Dockerfile` or `docker-compose.yml` because Docker mode is disabled.',
           `9. Run ${targetProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')}${useDocker ? ' -> `docker compose config`' : ''} until ALL exit with code 0.`,
           '</EXACT_EXECUTION_STEPS>',
+          ...(passwordHashLines.length > 0 ? ['', ...passwordHashLines] : []),
           '',
           '<ENV_EXAMPLE_STRUCTURE note="Variable names and placeholders ONLY - NO real secrets">',
           ...envExampleLines,
           '</ENV_EXAMPLE_STRUCTURE>',
+          '',
+          ...serverZodLines,
           '',
           ...endpointSecurityLines,
           '',

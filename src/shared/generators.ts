@@ -1,12 +1,15 @@
 import { formatDbMigrationContextLines } from './dbMigrations';
 import {
+  evaluatePasswordHashStrength,
   formatDbCardinalityTag,
+  formatPasswordHashParamsSummary,
   getColumnTypeOption,
   getEffectiveColumnFlags,
   getEffectiveIdType,
   getOnDeletePrismaAction,
   getPrismaColumnTypeHint,
   getPrismaIdDefinition,
+  sanitizePasswordHashConfig,
 } from './dbTypes';
 import {
   generateDesignSystemMarkdown,
@@ -39,6 +42,7 @@ import {
   formatDatabaseLayerLabel,
   formatEndpointSecurityAuditLines,
   formatFrontendSecurityAuditLines,
+  formatServerZodValidationLines,
   formatStackBlueprintLines,
   formatTargetAppLanguageRule,
   isStaticStack,
@@ -453,6 +457,7 @@ export function generateAgentInstructionsMarkdown(
     useDocker,
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
+  const serverZodLines = formatServerZodValidationLines();
   const frontendSecurityLines = formatFrontendSecurityAuditLines({ isStatic: false });
   const dbMigrationLines = formatDbMigrationContextLines(project);
 
@@ -502,6 +507,9 @@ export function generateAgentInstructionsMarkdown(
     '',
     '## 5. Mandatory Server Security Audit (OWASP Top 10:2025, Cybersecurity, Anti-Injection, Strict Validation & Anti-Traversal)',
     ...endpointSecurityLines.slice(1, -1),
+    '',
+    '### Strict Zod Server Validation Rules (Mandatory on Every Endpoint)',
+    ...serverZodLines.slice(1, -1),
     '',
     '## 6. Mandatory Frontend Security Audit (OWASP Top 10:2025, Anti-XSS, Strict Validation & Anti-Traversal)',
     ...frontendSecurityLines.slice(1, -1),
@@ -1042,17 +1050,26 @@ export function generateSchemaMarkdown(project: VcmProject): string {
         const flags = getEffectiveColumnFlags(col);
         const reqLabel = lang === 'id' ? (flags.required ? 'Ya' : 'Tidak') : flags.required ? 'Yes' : 'No';
         const techHint = getPrismaColumnTypeHint(col.type, dbCfg.engine, col.maxLength);
+        const hashCfg =
+          col.type === 'password_hash' ? sanitizePasswordHashConfig(col.passwordHash) : null;
+        const hashStrength = hashCfg ? evaluatePasswordHashStrength(hashCfg) : null;
+        const hashSummary = hashCfg ? formatPasswordHashParamsSummary(hashCfg) : null;
         const typeDisplay =
-          col.type === 'text' && col.maxLength
-            ? `${lang === 'id' ? typeInfo.labelId : typeInfo.labelEn} (max ${col.maxLength})`
-            : lang === 'id'
-              ? typeInfo.labelId
-              : typeInfo.labelEn;
+          col.type === 'password_hash' && hashCfg
+            ? `${lang === 'id' ? typeInfo.labelId : typeInfo.labelEn} (${hashCfg.algorithm})`
+            : col.type === 'text' && col.maxLength
+              ? `${lang === 'id' ? typeInfo.labelId : typeInfo.labelEn} (max ${col.maxLength})`
+              : lang === 'id'
+                ? typeInfo.labelId
+                : typeInfo.labelEn;
         const constraints: string[] = [];
         if (flags.isPrimaryKey) constraints.push('PK');
         if (flags.isUnique) constraints.push('UNIQUE');
         if (flags.isIndexed) constraints.push('INDEX');
         if (col.type === 'text' && col.maxLength) constraints.push(`MAX ${col.maxLength}`);
+        if (hashSummary && hashStrength) {
+          constraints.push(`HASH: ${hashSummary} [${hashStrength.level.toUpperCase()}]`);
+        }
         if (col.defaultValue?.trim()) constraints.push(`DEFAULT ${col.defaultValue.trim()}`);
         if (col.foreignKey) {
           const targetDb = dbById.get(col.foreignKey.targetTableId);
@@ -1075,6 +1092,37 @@ export function generateSchemaMarkdown(project: VcmProject): string {
       } else {
         lines.push('| `created_at` *(auto)* | Date & Time | `timestamp` | Yes | - | Automatic system column |');
         lines.push('| `updated_at` *(auto)* | Date & Time | `timestamp` | Yes | - | Automatic system column |');
+      }
+
+      const passwordCols = db.data.columns.filter((c) => c.type === 'password_hash');
+      if (passwordCols.length > 0) {
+        lines.push('');
+        lines.push(
+          lang === 'id'
+            ? '**Aturan Hashing Password (Wajib Server-Side):**'
+            : '**Password Hashing Rules (Mandatory Server-Side):**',
+        );
+        for (const pCol of passwordCols) {
+          const cfg = sanitizePasswordHashConfig(pCol.passwordHash);
+          const strength = evaluatePasswordHashStrength(cfg);
+          const summary = formatPasswordHashParamsSummary(cfg);
+          const pepperNote = cfg.usePepper
+            ? lang === 'id'
+              ? ' Baca secret `PASSWORD_PEPPER` hanya dari `process.env` (jangan simpan di repo).'
+              : ' Read `PASSWORD_PEPPER` secret from `process.env` only (never commit it).'
+            : '';
+          const warning =
+            strength.level === 'weak' || strength.level === 'insecure'
+              ? lang === 'id'
+                ? ` PERINGATAN [${strength.labelId}]: ${strength.reasonId}`
+                : ` WARNING [${strength.labelEn}]: ${strength.reasonEn}`
+              : '';
+          lines.push(
+            lang === 'id'
+              ? `- \`${db.data.name}.${pCol.name}\`: \`${summary}\` (tingkat keamanan: **${strength.labelId}**). Hash hanya di server, verifikasi constant-time, dan jangan pernah mengembalikan kolom ini di response API.${pepperNote}${warning}`
+              : `- \`${db.data.name}.${pCol.name}\`: \`${summary}\` (strength: **${strength.labelEn}**). Hash server-side only, use constant-time verification, and never return this column in API responses.${pepperNote}${warning}`,
+          );
+        }
       }
       lines.push('');
     }

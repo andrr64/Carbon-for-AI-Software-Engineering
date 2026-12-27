@@ -1,9 +1,14 @@
-import { useState } from 'react';
-import { ChevronDown, Database, Plus, Trash2, Unlink } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, Database, Plus, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react';
 import {
+  ARGON2_MEMORY_PRESETS_KIB,
   COLUMN_TYPE_OPTIONS,
   DATABASE_ID_TYPE_OPTIONS,
   ON_DELETE_OPTIONS,
+  PASSWORD_HASH_ALGORITHM_OPTIONS,
+  SCRYPT_N_PRESETS,
+  createDefaultPasswordHashConfig,
+  evaluatePasswordHashStrength,
   formatColumnTypeShortLabel,
   formatDbCardinalityTag,
   getEffectiveColumnFlags,
@@ -12,6 +17,7 @@ import {
   getPrismaIdDefinition,
   getTableTargetColumns,
   sanitizeMaxLength,
+  sanitizePasswordHashConfig,
 } from '@/shared/dbTypes';
 import { normalizeDatabaseConfig } from '@/shared/envConfig';
 import type {
@@ -21,6 +27,8 @@ import type {
   DatabaseNodeData,
   DbCardinality,
   DbOnDeleteAction,
+  PasswordHashAlgorithm,
+  PasswordHashConfig,
   VcmNode,
 } from '@/shared/types';
 import { getRelatedDbRelations } from '@/shared/validation';
@@ -32,6 +40,86 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { InspectorDisclosure } from './InspectorDisclosure';
 import { InspectorCard, InspectorLayout } from './InspectorLayout';
+
+interface BoundedNumberInputProps {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  onCommit: (next: number) => void;
+  className?: string;
+}
+
+function BoundedNumberInput({
+  id,
+  value,
+  min,
+  max,
+  onCommit,
+  className,
+}: BoundedNumberInputProps) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commitDraft = () => {
+    const parsed = Number(draft.replace(/\D+/g, ''));
+    if (!Number.isFinite(parsed) || draft.trim() === '') {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, Math.floor(parsed)));
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <Input
+      id={id}
+      type="text"
+      inputMode="numeric"
+      value={draft}
+      onChange={(e) => {
+        const digits = e.target.value.replace(/\D+/g, '');
+        setDraft(digits);
+        if (digits) {
+          const parsed = Number(digits);
+          if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+            onCommit(Math.floor(parsed));
+          }
+        }
+      }}
+      onBlur={commitDraft}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitDraft();
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
+const BCRYPT_COST_OPTIONS = Array.from({ length: 13 }, (_, idx) => idx + 4);
+
+const HASH_STRENGTH_STYLES = {
+  strong: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200',
+  moderate: 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200',
+  weak: 'border-amber-500/50 bg-amber-500/15 text-amber-950 dark:text-amber-100',
+  insecure: 'border-red-500/50 bg-red-500/12 text-red-900 dark:text-red-200',
+} as const;
+
+const HASH_STRENGTH_SHORT_ID = {
+  strong: 'Kuat',
+  moderate: 'Sedang',
+  weak: 'Lemah',
+  insecure: 'Tidak aman',
+} as const;
 
 interface DatabaseInspectorProps {
   node: VcmNode<DatabaseNodeData>;
@@ -68,6 +156,9 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
       id: newId,
       name: trimmed,
       type: newColType,
+      ...(newColType === 'password_hash'
+        ? { passwordHash: createDefaultPasswordHashConfig('argon2id') }
+        : {}),
       required: true,
       notes: '',
     };
@@ -81,6 +172,32 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
   const updateColumn = (colId: string, partial: Partial<DatabaseColumn>) => {
     updateDatabaseData(node.id, {
       columns: node.data.columns.map((c) => (c.id === colId ? { ...c, ...partial } : c)),
+    });
+  };
+
+  const handleColumnTypeChange = (col: DatabaseColumn, nextType: ColumnType) => {
+    if (nextType === 'password_hash') {
+      updateColumn(col.id, {
+        type: nextType,
+        maxLength: undefined,
+        required: true,
+        passwordHash: col.passwordHash
+          ? sanitizePasswordHashConfig(col.passwordHash)
+          : createDefaultPasswordHashConfig('argon2id'),
+      });
+      return;
+    }
+    updateColumn(col.id, {
+      type: nextType,
+      passwordHash: undefined,
+      ...(nextType !== 'text' ? { maxLength: undefined } : {}),
+    });
+  };
+
+  const updatePasswordHash = (col: DatabaseColumn, partial: Partial<PasswordHashConfig>) => {
+    const current = sanitizePasswordHashConfig(col.passwordHash);
+    updateColumn(col.id, {
+      passwordHash: sanitizePasswordHashConfig({ ...current, ...partial }),
     });
   };
 
@@ -208,11 +325,17 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
               const fk = col.foreignKey;
               const targetTable = fk ? tableById.get(fk.targetTableId) : undefined;
               const isExpanded = expandedColId === col.id;
+              const hashCfg =
+                col.type === 'password_hash'
+                  ? sanitizePasswordHashConfig(col.passwordHash)
+                  : null;
+              const hashStrength = hashCfg ? evaluatePasswordHashStrength(hashCfg) : null;
 
               const summaryParts: string[] = [];
               if (flags.isPrimaryKey) summaryParts.push('Kunci utama');
               if (flags.required && !flags.isPrimaryKey) summaryParts.push('Wajib diisi');
               else if (!flags.required) summaryParts.push('Opsional');
+              if (hashStrength) summaryParts.push(HASH_STRENGTH_SHORT_ID[hashStrength.level]);
               if (flags.isUnique && !flags.isPrimaryKey) summaryParts.push('Tidak boleh sama');
               if (flags.isIndexed) summaryParts.push('Diindeks');
               if (col.defaultValue?.trim()) summaryParts.push(`Default: ${col.defaultValue.trim()}`);
@@ -255,7 +378,18 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
+                      <span
+                        className={cn(
+                          'text-xs',
+                          hashStrength?.level === 'insecure'
+                            ? 'font-semibold text-red-600 dark:text-red-400'
+                            : hashStrength?.level === 'weak'
+                              ? 'font-semibold text-amber-700 dark:text-amber-300'
+                              : hashStrength?.level === 'strong'
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-muted-foreground',
+                        )}
+                      >
                         {formatColumnTypeShortLabel(col)}
                       </span>
                       <ChevronDown
@@ -289,7 +423,9 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                           <Select
                             id={`col-type-${col.id}`}
                             value={col.type}
-                            onChange={(e) => updateColumn(col.id, { type: e.target.value as ColumnType })}
+                            onChange={(e) =>
+                              handleColumnTypeChange(col, e.target.value as ColumnType)
+                            }
                             className="h-9 bg-card px-2 text-sm"
                           >
                             {COLUMN_TYPE_OPTIONS.map((t) => (
@@ -327,6 +463,361 @@ export function DatabaseInspector({ node }: DatabaseInspectorProps) {
                                 : 'Kosongkan jika bebas'}
                             </span>
                           </div>
+                        </div>
+                      )}
+
+                      {col.type === 'password_hash' && hashCfg && hashStrength && (
+                        <div className="space-y-3 border-t border-border/60 pt-3">
+                          <div>
+                            <Label htmlFor={`hash-algo-${col.id}`} className="mb-1 text-xs">
+                              Algoritma Hash Password
+                            </Label>
+                            <Select
+                              id={`hash-algo-${col.id}`}
+                              value={hashCfg.algorithm}
+                              onChange={(e) => {
+                                const nextAlgo = e.target.value as PasswordHashAlgorithm;
+                                const nextCfg = createDefaultPasswordHashConfig(nextAlgo);
+                                updateColumn(col.id, {
+                                  passwordHash: {
+                                    ...nextCfg,
+                                    usePepper: Boolean(hashCfg.usePepper),
+                                  },
+                                });
+                              }}
+                              className="h-9 bg-card px-2.5 text-sm"
+                            >
+                              {PASSWORD_HASH_ALGORITHM_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {lang === 'id' ? opt.labelId : opt.labelEn}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+
+                          <div
+                            role="status"
+                            className={cn(
+                              'flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-relaxed',
+                              HASH_STRENGTH_STYLES[hashStrength.level],
+                            )}
+                          >
+                            {hashStrength.level === 'strong' ? (
+                              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="font-semibold">
+                                Level keamanan: {hashStrength.labelId}
+                              </p>
+                              <p className="opacity-95">{hashStrength.reasonId}</p>
+                              {(hashStrength.level === 'weak' ||
+                                hashStrength.level === 'insecure') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(col.id, {
+                                      passwordHash: {
+                                        ...createDefaultPasswordHashConfig('argon2id'),
+                                        usePepper: Boolean(hashCfg.usePepper),
+                                      },
+                                    })
+                                  }
+                                  className="mt-1 inline-flex cursor-pointer items-center rounded-md border border-current/25 bg-card/85 px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  Pakai Argon2id
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {(hashCfg.algorithm === 'argon2id' ||
+                            hashCfg.algorithm === 'argon2i') && (
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="col-span-2">
+                                <Label htmlFor={`hash-mem-${col.id}`} className="mb-1 text-xs">
+                                  Memori (Memory Cost)
+                                </Label>
+                                <Select
+                                  id={`hash-mem-${col.id}`}
+                                  value={String(hashCfg.memoryCostKiB ?? 65536)}
+                                  onChange={(e) =>
+                                    updatePasswordHash(col, {
+                                      memoryCostKiB: Number(e.target.value),
+                                    })
+                                  }
+                                  className="h-9 bg-card px-2.5 text-sm"
+                                >
+                                  {ARGON2_MEMORY_PRESETS_KIB.map((kib) => (
+                                    <option key={kib} value={String(kib)}>
+                                      {Math.round(kib / 1024)} MB ({kib.toLocaleString('id-ID')} KB)
+                                      {kib === 65536 ? ' - Standar' : ''}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-time-${col.id}`} className="mb-1 text-xs">
+                                  Putaran / Iterasi (1-20)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-time-${col.id}`}
+                                  value={hashCfg.timeCost ?? 3}
+                                  min={1}
+                                  max={20}
+                                  onCommit={(v) => updatePasswordHash(col, { timeCost: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-par-${col.id}`} className="mb-1 text-xs">
+                                  Parallelism / Thread (1-16)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-par-${col.id}`}
+                                  value={hashCfg.parallelism ?? 1}
+                                  min={1}
+                                  max={16}
+                                  onCommit={(v) => updatePasswordHash(col, { parallelism: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-salt-${col.id}`} className="mb-1 text-xs">
+                                  Random Salt (byte, 8-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-salt-${col.id}`}
+                                  value={hashCfg.saltBytes ?? 16}
+                                  min={8}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { saltBytes: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-len-${col.id}`} className="mb-1 text-xs">
+                                  Panjang Hash (byte, 16-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-len-${col.id}`}
+                                  value={hashCfg.hashLength ?? 32}
+                                  min={16}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { hashLength: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {hashCfg.algorithm === 'bcrypt' && (
+                            <div className="space-y-2">
+                              <div>
+                                <Label htmlFor={`hash-cost-${col.id}`} className="mb-1 text-xs">
+                                  Putaran / Cost Factor
+                                </Label>
+                                <Select
+                                  id={`hash-cost-${col.id}`}
+                                  value={String(hashCfg.costFactor ?? 12)}
+                                  onChange={(e) =>
+                                    updatePasswordHash(col, { costFactor: Number(e.target.value) })
+                                  }
+                                  className="h-9 bg-card px-2.5 text-sm"
+                                >
+                                  {BCRYPT_COST_OPTIONS.map((cost) => (
+                                    <option key={cost} value={String(cost)}>
+                                      {cost} ({(2 ** cost).toLocaleString('id-ID')} putaran)
+                                      {cost === 12
+                                        ? ' - Standar'
+                                        : cost < 10
+                                          ? ' - Lemah'
+                                          : ''}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                Random salt 16 byte dibuat otomatis unik untuk setiap password.
+                              </p>
+                            </div>
+                          )}
+
+                          {hashCfg.algorithm === 'scrypt' && (
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="col-span-2">
+                                <Label htmlFor={`hash-sn-${col.id}`} className="mb-1 text-xs">
+                                  Cost N (Jumlah putaran CPU/memori)
+                                </Label>
+                                <Select
+                                  id={`hash-sn-${col.id}`}
+                                  value={String(hashCfg.scryptN ?? 32768)}
+                                  onChange={(e) =>
+                                    updatePasswordHash(col, { scryptN: Number(e.target.value) })
+                                  }
+                                  className="h-9 bg-card px-2.5 text-sm"
+                                >
+                                  {SCRYPT_N_PRESETS.map((nVal) => (
+                                    <option key={nVal} value={String(nVal)}>
+                                      N = {nVal.toLocaleString('id-ID')}
+                                      {nVal === 32768
+                                        ? ' - Standar'
+                                        : nVal < 16384
+                                          ? ' - Lemah'
+                                          : ''}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-sr-${col.id}`} className="mb-1 text-xs">
+                                  Block Size r (1-32)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-sr-${col.id}`}
+                                  value={hashCfg.scryptR ?? 8}
+                                  min={1}
+                                  max={32}
+                                  onCommit={(v) => updatePasswordHash(col, { scryptR: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-sp-${col.id}`} className="mb-1 text-xs">
+                                  Parallelism p (1-16)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-sp-${col.id}`}
+                                  value={hashCfg.scryptP ?? 1}
+                                  min={1}
+                                  max={16}
+                                  onCommit={(v) => updatePasswordHash(col, { scryptP: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-ssalt-${col.id}`} className="mb-1 text-xs">
+                                  Random Salt (byte, 8-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-ssalt-${col.id}`}
+                                  value={hashCfg.saltBytes ?? 16}
+                                  min={8}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { saltBytes: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-slen-${col.id}`} className="mb-1 text-xs">
+                                  Panjang Hash (byte, 16-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-slen-${col.id}`}
+                                  value={hashCfg.hashLength ?? 64}
+                                  min={16}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { hashLength: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {hashCfg.algorithm === 'pbkdf2_sha256' && (
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="col-span-2">
+                                <Label htmlFor={`hash-iter-${col.id}`} className="mb-1 text-xs">
+                                  Jumlah Putaran / Iterasi (min. 600.000 disarankan)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-iter-${col.id}`}
+                                  value={hashCfg.iterations ?? 600000}
+                                  min={1000}
+                                  max={5000000}
+                                  onCommit={(v) => updatePasswordHash(col, { iterations: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-psalt-${col.id}`} className="mb-1 text-xs">
+                                  Random Salt (byte, 8-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-psalt-${col.id}`}
+                                  value={hashCfg.saltBytes ?? 16}
+                                  min={8}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { saltBytes: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor={`hash-plen-${col.id}`} className="mb-1 text-xs">
+                                  Panjang Hash (byte, 16-64)
+                                </Label>
+                                <BoundedNumberInput
+                                  id={`hash-plen-${col.id}`}
+                                  value={hashCfg.hashLength ?? 32}
+                                  min={16}
+                                  max={64}
+                                  onCommit={(v) => updatePasswordHash(col, { hashLength: v })}
+                                  className="h-9 bg-card px-2.5 font-mono text-sm"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {(hashCfg.algorithm === 'sha256' || hashCfg.algorithm === 'md5') && (
+                            <div className="space-y-2">
+                              <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-foreground">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(hashCfg.useRandomSalt)}
+                                  onChange={(e) =>
+                                    updatePasswordHash(col, {
+                                      useRandomSalt: e.target.checked,
+                                      ...(e.target.checked
+                                        ? { saltBytes: hashCfg.saltBytes ?? 16 }
+                                        : {}),
+                                    })
+                                  }
+                                  className="h-4 w-4 accent-emerald-700"
+                                />
+                                <span>Gunakan Random Salt (garam acak per pengguna)</span>
+                              </label>
+                              {hashCfg.useRandomSalt && (
+                                <div>
+                                  <Label htmlFor={`hash-lsalt-${col.id}`} className="mb-1 text-xs">
+                                    Ukuran Random Salt (byte, 8-64)
+                                  </Label>
+                                  <BoundedNumberInput
+                                    id={`hash-lsalt-${col.id}`}
+                                    value={hashCfg.saltBytes ?? 16}
+                                    min={8}
+                                    max={64}
+                                    onCommit={(v) => updatePasswordHash(col, { saltBytes: v })}
+                                    className="h-9 w-32 bg-card px-2.5 font-mono text-sm"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {hashCfg.algorithm !== 'md5' && hashCfg.algorithm !== 'sha256' && (
+                            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-foreground">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(hashCfg.usePepper)}
+                                onChange={(e) =>
+                                  updatePasswordHash(col, { usePepper: e.target.checked })
+                                }
+                                className="h-4 w-4 accent-emerald-700"
+                              />
+                              <span>Tambah Pepper rahasia dari .env (PASSWORD_PEPPER)</span>
+                            </label>
+                          )}
                         </div>
                       )}
 

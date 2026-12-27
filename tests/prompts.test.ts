@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   generateBootstrapPrompt,
+  generateBuildEndpointPrompt,
   generateBuildPagePrompt,
+  generateBuildServerContextPrompt,
   generateDesignPrompt,
   generateFeatureSlicePrompt,
 } from '../src/shared/prompts';
@@ -247,5 +249,41 @@ describe('prompt generators', () => {
       expect(generateBuildPagePrompt(project, 'p1')).toContain('<SECURITY_BOUNDARY>');
       expect(generateDesignPrompt(project, 'p1', 'html')).toContain('<SECURITY_BOUNDARY>');
     }
+  });
+
+  it('includes strict Zod server validation and PASSWORD_HASH_CONTRACT rules across server prompts without HTTP verb leakage', () => {
+    const project = createPromptProject();
+    const userTable = project.nodes.find((n) => n.id === 'd1');
+    if (userTable?.type === 'database') {
+      userTable.data.columns.push({
+        id: 'pw1',
+        name: 'password_hash',
+        type: 'password_hash',
+        passwordHash: {
+          algorithm: 'md5',
+          useRandomSalt: false,
+        },
+        required: true,
+        notes: '',
+      });
+    }
+
+    const bootstrap = generateBootstrapPrompt(project);
+    const slice = generateFeatureSlicePrompt(project, 's1');
+    const endpoint = generateBuildEndpointPrompt(project, 'e1');
+    const serverCtx = generateBuildServerContextPrompt(project, 'bc1');
+
+    for (const prompt of [bootstrap, slice, endpoint, serverCtx]) {
+      expect(prompt).toContain('<MANDATORY_ZOD_SERVER_VALIDATION library="zod">');
+      expect(prompt).toContain('.strict()');
+      expect(prompt).toContain('.safeParse()');
+      expect(prompt).toContain('z.infer');
+      expect(prompt).toContain('<PASSWORD_HASH_CONTRACT>');
+      expect(prompt).toContain('orders.password_hash');
+      expect(prompt).toContain('md5 (unsalted, INSECURE)');
+      expect(prompt).toContain('SECURITY WARNING');
+    }
+
+    expect(slice).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
   });
 });

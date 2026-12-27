@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CONTEXT_SEPARATION_GAP,
   CTX_HEADER_H,
   CTX_PAD_X,
   MIN_CONTEXT_HEIGHT,
   MIN_CONTEXT_WIDTH,
+  clampContextResizeAgainstSiblings,
   computeDynamicContextSize,
   findNextFreeContextSlot,
+  findNonOverlappingNewContextPosition,
   fitAllBoundedContextsToChildren,
   getContextSlotPosition,
+  isContextOverlappingOther,
   resolveEndpointDragTarget,
   snapToCanvasGrid,
 } from '../src/shared/canvasGrid';
-import type { BoundedContextNodeData, EndpointNodeData, VcmNode } from '../src/shared/types';
+import type {
+  BoundedContextNodeData,
+  EndpointNodeData,
+  PageContextNodeData,
+  PageNodeData,
+  VcmNode,
+} from '../src/shared/types';
 
 function makeContext(
   id: string,
@@ -146,5 +156,187 @@ describe('canvasGrid dynamic Bounded Context & ghost shadow helpers', () => {
       width: MIN_CONTEXT_WIDTH,
       height: MIN_CONTEXT_HEIGHT,
     });
+  });
+
+  it('detects nested, contained, and overlapping contexts of the same type while ignoring other types', () => {
+    const outer = makeContext('bc1', 100, 100, { width: 500, height: 400 });
+    const pageCtx: VcmNode<PageContextNodeData> = {
+      id: 'pc1',
+      type: 'page_context',
+      position: { x: 140, y: 140 },
+      size: { width: 320, height: 240 },
+      data: {
+        kind: 'page_context',
+        name: 'Owner',
+        description: '',
+        color: '#0369a1',
+      },
+    };
+    const nodes: VcmNode[] = [outer, pageCtx];
+
+    // Completely nested inside outer
+    expect(
+      isContextOverlappingOther(
+        'bc2',
+        'bounded_context',
+        { x: 150, y: 150 },
+        { width: 320, height: 240 },
+        nodes,
+      ),
+    ).toBe(true);
+
+    // Partial edge overlap
+    expect(
+      isContextOverlappingOther(
+        'bc2',
+        'bounded_context',
+        { x: 550, y: 450 },
+        { width: 320, height: 240 },
+        nodes,
+      ),
+    ).toBe(true);
+
+    // Non-overlapping below
+    expect(
+      isContextOverlappingOther(
+        'bc2',
+        'bounded_context',
+        { x: 100, y: 524 },
+        { width: 320, height: 240 },
+        nodes,
+      ),
+    ).toBe(false);
+
+    // Ignores self
+    expect(
+      isContextOverlappingOther(
+        'bc1',
+        'bounded_context',
+        outer.position,
+        outer.size!,
+        nodes,
+      ),
+    ).toBe(false);
+
+    // Ignores different container type at the same position
+    expect(
+      isContextOverlappingOther(
+        'pc2',
+        'page_context',
+        outer.position,
+        outer.size!,
+        [outer],
+      ),
+    ).toBe(false);
+  });
+
+  it('places a new context below a tall existing context without overlapping', () => {
+    const tallCtx = makeContext('bc1', 480, 96, { width: 420, height: 700 });
+    const placed = findNonOverlappingNewContextPosition(
+      'bounded_context',
+      { x: 480, y: 380 },
+      { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+      [tallCtx],
+    );
+
+    expect(placed.x).toBe(480);
+    expect(placed.y).toBeGreaterThanOrEqual(96 + 700 + CONTEXT_SEPARATION_GAP);
+    expect(
+      isContextOverlappingOther(
+        null,
+        'bounded_context',
+        placed,
+        { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+        [tallCtx],
+      ),
+    ).toBe(false);
+  });
+
+  it('clamps context resizing so it cannot expand over a sibling context', () => {
+    const upper = makeContext('bc1', 480, 96, { width: 320, height: 240 });
+    const lower = makeContext('bc2', 480, 400, { width: 320, height: 240 });
+    const right = makeContext('bc3', 900, 96, { width: 320, height: 240 });
+
+    const heightRes = clampContextResizeAgainstSiblings(
+      'bc1',
+      'bounded_context',
+      upper.position,
+      { width: 320, height: 500 },
+      { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+      upper.size!,
+      [upper, lower, right],
+    );
+    expect(heightRes.blocked).toBe(true);
+    expect(heightRes.size.height).toBe(400 - 96 - CONTEXT_SEPARATION_GAP);
+
+    const widthRes = clampContextResizeAgainstSiblings(
+      'bc1',
+      'bounded_context',
+      upper.position,
+      { width: 600, height: 240 },
+      { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+      upper.size!,
+      [upper, lower, right],
+    );
+    expect(widthRes.blocked).toBe(true);
+    expect(widthRes.size.width).toBe(900 - 480 - CONTEXT_SEPARATION_GAP);
+  });
+
+  it('pushes lower sibling page context and its child pages down when an upper context expands', () => {
+    const upper: VcmNode<PageContextNodeData> = {
+      id: 'pc1',
+      type: 'page_context',
+      position: { x: 48, y: 72 },
+      size: { width: 320, height: 240 },
+      data: { kind: 'page_context', name: 'Public', description: '', color: '#0369a1' },
+    };
+    const upperChild: VcmNode<PageNodeData> = {
+      id: 'p1',
+      type: 'page',
+      position: { x: 76, y: 380 },
+      data: {
+        kind: 'page',
+        name: 'Beranda',
+        slugCode: 'aa11',
+        pageContextId: 'pc1',
+        description: '',
+        sections: [],
+        access: { visibility: 'public', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    };
+    const lower: VcmNode<PageContextNodeData> = {
+      id: 'pc2',
+      type: 'page_context',
+      position: { x: 48, y: 360 },
+      size: { width: 320, height: 240 },
+      data: { kind: 'page_context', name: 'Owner', description: '', color: '#0369a1' },
+    };
+    const lowerChild: VcmNode<PageNodeData> = {
+      id: 'p2',
+      type: 'page',
+      position: { x: 76, y: 434 },
+      data: {
+        kind: 'page',
+        name: 'Dashboard',
+        slugCode: 'bb22',
+        pageContextId: 'pc2',
+        description: '',
+        sections: [],
+        access: { visibility: 'public', allRoles: true, roleIds: [] },
+        images: [],
+      },
+    };
+
+    const result = fitAllBoundedContextsToChildren([upper, upperChild, lower, lowerChild]);
+    const nextUpper = result.find((n) => n.id === 'pc1')!;
+    const nextLower = result.find((n) => n.id === 'pc2')!;
+    const nextLowerChild = result.find((n) => n.id === 'p2')!;
+
+    const upperBottom = nextUpper.position.y + (nextUpper.size?.height ?? MIN_CONTEXT_HEIGHT);
+    expect(nextLower.position.y).toBeGreaterThanOrEqual(upperBottom + CONTEXT_SEPARATION_GAP);
+    expect(nextLowerChild.position.y - nextLower.position.y).toBe(
+      lowerChild.position.y - lower.position.y,
+    );
   });
 });

@@ -8,6 +8,7 @@ import {
   VALID_ON_DELETE_ACTIONS,
   getEffectiveColumnFlags,
   sanitizeMaxLength,
+  sanitizePasswordHashConfig,
 } from '../src/shared/dbTypes';
 import { normalizeHexColor, normalizeUiDesignSystem } from '../src/shared/designSystem';
 import { normalizeApiPrefix } from '../src/shared/endpointRoutes';
@@ -642,6 +643,10 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
                   ? (col.type as ColumnType)
                   : 'text';
               const maxLength = colType === 'text' ? sanitizeMaxLength(col.maxLength) : undefined;
+              const passwordHash =
+                colType === 'password_hash'
+                  ? sanitizePasswordHashConfig(col.passwordHash)
+                  : undefined;
               const defaultValue =
                 typeof col.defaultValue === 'string'
                   ? asBoundedString(col.defaultValue, MAX_SHORT_TEXT).trim()
@@ -652,6 +657,7 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
                 name: asBoundedString(col.name, MAX_SHORT_TEXT),
                 type: colType,
                 ...(maxLength !== undefined ? { maxLength } : {}),
+                ...(passwordHash ? { passwordHash } : {}),
                 required: flags.required,
                 ...(flags.isPrimaryKey ? { isPrimaryKey: true } : {}),
                 ...(flags.isUnique ? { isUnique: true } : {}),
@@ -903,10 +909,15 @@ export function sanitizeLoadedProject(raw: unknown): VcmProject | null {
                             : 'text';
                         const maxLength =
                           colType === 'text' ? sanitizeMaxLength(c.maxLength) : undefined;
+                        const passwordHash =
+                          colType === 'password_hash'
+                            ? sanitizePasswordHashConfig(c.passwordHash)
+                            : undefined;
                         return {
                           name: asBoundedString(c.name, MAX_SHORT_TEXT),
                           type: colType,
                           ...(maxLength !== undefined ? { maxLength } : {}),
+                          ...(passwordHash ? { passwordHash } : {}),
                           required: flags.required,
                           ...(flags.isPrimaryKey ? { isPrimaryKey: true } : {}),
                           ...(flags.isUnique ? { isUnique: true } : {}),

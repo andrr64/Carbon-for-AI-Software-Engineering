@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Database } from 'lucide-react';
 import {
+  evaluatePasswordHashStrength,
   formatColumnTypeShortLabel,
   getEffectiveColumnFlags,
   getEffectiveIdType,
@@ -60,6 +61,16 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
           previewCols.map((col) => {
             const flags = getEffectiveColumnFlags(col);
             const hasFk = Boolean(col.foreignKey);
+            const hashStrength =
+              col.type === 'password_hash'
+                ? evaluatePasswordHashStrength(col.passwordHash)
+                : null;
+            const typeColorClass =
+              hashStrength?.level === 'insecure'
+                ? 'font-semibold text-red-600 dark:text-red-400'
+                : hashStrength?.level === 'weak'
+                  ? 'font-semibold text-amber-700 dark:text-amber-300'
+                  : 'text-muted-foreground';
             return (
               <div key={col.id} className="flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex min-w-0 items-center gap-1">
@@ -85,8 +96,19 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
                     </span>
                   )}
                 </div>
-                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                <span
+                  className={`shrink-0 font-mono text-[10px] ${typeColorClass}`}
+                  title={
+                    hashStrength
+                      ? `${hashStrength.labelId}: ${hashStrength.reasonId}`
+                      : undefined
+                  }
+                >
                   {formatColumnTypeShortLabel(col)}
+                  {hashStrength &&
+                  (hashStrength.level === 'weak' || hashStrength.level === 'insecure')
+                    ? ' (!)'
+                    : ''}
                 </span>
               </div>
             );

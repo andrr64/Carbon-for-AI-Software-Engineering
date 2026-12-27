@@ -146,7 +146,7 @@ function makeProject(language: 'id' | 'en' = 'id', preset = NEXTJS_PRISMA_PRESET
       slugCode: '100',
       routePath: '/',
     },
-    { x: 60, y: 920 },
+    { x: 60, y: 1200 },
   );
   const epProduk: VcmNode<EndpointNodeData> = {
     id: 'ep_produk',
@@ -422,12 +422,24 @@ describe('useProjectStore page_context lifecycle', () => {
     const beforeChildPos = (
       useProjectStore.getState().project!.nodes.find((n) => n.id === 'p_produk')!
     ).position;
-    store.commitNodeDrop('pc_karyawan', { x: beforeCtxPos.x + 48, y: beforeCtxPos.y + 48 });
+    store.commitNodeDrop('pc_karyawan', { x: beforeCtxPos.x + 48, y: beforeCtxPos.y + 24 });
+    const afterCtxPos = (
+      useProjectStore.getState().project!.nodes.find((n) => n.id === 'pc_karyawan')!
+    ).position;
     const afterChildPos = (
       useProjectStore.getState().project!.nodes.find((n) => n.id === 'p_produk')!
     ).position;
     expect(afterChildPos.x).toBe(beforeChildPos.x + 48);
-    expect(afterChildPos.y).toBe(beforeChildPos.y + 48);
+    expect(afterChildPos.y).toBe(beforeChildPos.y + 24);
+
+    // Dropping page_context onto another page_context (pc_admin) is rejected
+    const adminPos = (
+      useProjectStore.getState().project!.nodes.find((n) => n.id === 'pc_admin')!
+    ).position;
+    store.commitNodeDrop('pc_karyawan', adminPos);
+    expect(
+      useProjectStore.getState().project!.nodes.find((n) => n.id === 'pc_karyawan')!.position,
+    ).toEqual(afterCtxPos);
 
     // Selecting pageContextId via inspector moves outside page into context (2-col grid slot 1,0)
     await store.updatePageData('p_home', { pageContextId: 'pc_admin' });

@@ -1,4 +1,10 @@
-import { getEffectiveColumnFlags, getEffectiveIdType, sanitizeMaxLength } from './dbTypes';
+import {
+  formatPasswordHashParamsSummary,
+  getEffectiveColumnFlags,
+  getEffectiveIdType,
+  sanitizeMaxLength,
+  sanitizePasswordHashConfig,
+} from './dbTypes';
 import { DATABASE_ENGINE_LABELS, normalizeDatabaseConfig } from './envConfig';
 import { PROJECT_PATHS } from './projectStructure';
 import {
@@ -78,10 +84,13 @@ export function captureDbSchemaSnapshot(project: VcmProject): DbSchemaSnapshot {
               ? `${fkTargetTable}.${col.foreignKey.targetColumn.trim() || 'id'}`
               : '';
           const maxLength = col.type === 'text' ? sanitizeMaxLength(col.maxLength) : undefined;
+          const passwordHash =
+            col.type === 'password_hash' ? sanitizePasswordHashConfig(col.passwordHash) : undefined;
           return {
             name: col.name.trim(),
             type: col.type,
             ...(maxLength !== undefined ? { maxLength } : {}),
+            ...(passwordHash ? { passwordHash } : {}),
             required: flags.required,
             ...(flags.isPrimaryKey ? { isPrimaryKey: true } : {}),
             ...(flags.isUnique ? { isUnique: true } : {}),
@@ -228,7 +237,12 @@ export function diffDbSchemas(
           col.foreignKeyTarget ? `FK -> ${col.foreignKeyTarget}` : '',
         ].filter(Boolean);
         const tagSuffix = extraTags.length > 0 ? `, ${extraTags.join(', ')}` : '';
-        const colTypeLabel = col.maxLength ? `${col.type}(${col.maxLength})` : col.type;
+        const colTypeLabel =
+          col.type === 'password_hash'
+            ? `password_hash [${sanitizePasswordHashConfig(col.passwordHash).algorithm}]`
+            : col.maxLength
+              ? `${col.type}(${col.maxLength})`
+              : col.type;
         changes.push({
           kind: 'column_added',
           risk: colFlags.required && !col.defaultValue ? 'destructive' : 'safe',
@@ -249,6 +263,15 @@ export function diffDbSchemas(
           maxLenChanged &&
           newMaxLen !== undefined &&
           (oldMaxLen === undefined || newMaxLen < oldMaxLen);
+        const oldHashStr =
+          oldCol.type === 'password_hash'
+            ? formatPasswordHashParamsSummary(sanitizePasswordHashConfig(oldCol.passwordHash))
+            : '';
+        const newHashStr =
+          col.type === 'password_hash'
+            ? formatPasswordHashParamsSummary(sanitizePasswordHashConfig(col.passwordHash))
+            : '';
+        const hashChanged = !typeChanged && oldHashStr !== newHashStr;
         const reqChanged = oldFlags.required !== newFlags.required;
         const becomingRequired = !oldFlags.required && newFlags.required;
         const pkChanged = oldFlags.isPrimaryKey !== newFlags.isPrimaryKey;
@@ -263,6 +286,7 @@ export function diffDbSchemas(
         if (
           typeChanged ||
           maxLenChanged ||
+          hashChanged ||
           reqChanged ||
           pkChanged ||
           uniqueChanged ||
@@ -279,6 +303,7 @@ export function diffDbSchemas(
               `${oldTypeStr}/${oldFlags.required ? (lang === 'id' ? 'wajib' : 'required') : lang === 'id' ? 'opsional' : 'optional'} -> ${newTypeStr}/${newFlags.required ? (lang === 'id' ? 'wajib' : 'required') : lang === 'id' ? 'opsional' : 'optional'}`,
             );
           }
+          if (hashChanged) details.push(`hash: ${oldHashStr} -> ${newHashStr}`);
           if (pkChanged) details.push(`PK: ${oldFlags.isPrimaryKey ? 'on' : 'off'} -> ${newFlags.isPrimaryKey ? 'on' : 'off'}`);
           if (uniqueChanged) details.push(`UNIQUE: ${oldFlags.isUnique ? 'on' : 'off'} -> ${newFlags.isUnique ? 'on' : 'off'}`);
           if (indexChanged) details.push(`INDEX: ${oldFlags.isIndexed ? 'on' : 'off'} -> ${newFlags.isIndexed ? 'on' : 'off'}`);

@@ -76,6 +76,7 @@ export function SliceEdge({
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
             pointerEvents: 'all',
             opacity: edgeData.dimmed ? 0.25 : 1,
+            zIndex: selected || edgeData.highlighted ? 16 : 11,
           }}
           className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow-sm ${styleCfg.badgeClass} ${
             selected ? 'ring-2 ring-sky-500/80' : ''

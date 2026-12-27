@@ -1,3 +1,7 @@
+import {
+  formatPasswordHashParamsSummary,
+  sanitizePasswordHashConfig,
+} from './dbTypes';
 import { normalizeUiDesignSystem } from './designSystem';
 import {
   resolveBoundedContextPrefix,
@@ -60,7 +64,11 @@ function columnsSignature(node: VcmNode<DatabaseNodeData>): string {
       const fk = c.foreignKey
         ? `${c.foreignKey.targetTableId}.${c.foreignKey.targetColumn}:${c.foreignKey.cardinality}:${c.foreignKey.onDelete}`
         : '';
-      return `${c.name}:${c.type}${c.maxLength ? `(${c.maxLength})` : ''}:${c.required ? '1' : '0'}:${c.isPrimaryKey ? 'pk' : ''}:${c.isUnique ? 'uq' : ''}:${c.isIndexed ? 'idx' : ''}:${c.defaultValue ?? ''}:${fk}`;
+      const hashTag =
+        c.type === 'password_hash'
+          ? `:${formatPasswordHashParamsSummary(sanitizePasswordHashConfig(c.passwordHash))}`
+          : '';
+      return `${c.name}:${c.type}${c.maxLength ? `(${c.maxLength})` : ''}${hashTag}:${c.required ? '1' : '0'}:${c.isPrimaryKey ? 'pk' : ''}:${c.isUnique ? 'uq' : ''}:${c.isIndexed ? 'idx' : ''}:${c.defaultValue ?? ''}:${fk}`;
     })
     .sort()
     .join('|');

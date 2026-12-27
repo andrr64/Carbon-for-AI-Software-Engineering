@@ -6,11 +6,447 @@ import type {
   DatabaseNodeData,
   DbCardinality,
   DbOnDeleteAction,
+  PasswordHashAlgorithm,
+  PasswordHashConfig,
+  PasswordHashStrength,
   ProjectLanguage,
 } from './types';
 
 export const DEFAULT_DATABASE_ID_TYPE: DatabaseIdType = 'uuid';
+export const DEFAULT_PASSWORD_HASH_ALGORITHM: PasswordHashAlgorithm = 'argon2id';
 export const MAX_COLUMN_TEXT_LENGTH = 65_535;
+export const ARGON2_MEMORY_PRESETS_KIB = [16384, 32768, 65536, 131072, 262144] as const;
+export const SCRYPT_N_PRESETS = [4096, 8192, 16384, 32768, 65536, 131072] as const;
+
+export interface PasswordHashAlgorithmOption {
+  value: PasswordHashAlgorithm;
+  labelId: string;
+  labelEn: string;
+  shortLabel: string;
+  recommended?: boolean;
+}
+
+export const PASSWORD_HASH_ALGORITHM_OPTIONS: readonly PasswordHashAlgorithmOption[] = [
+  {
+    value: 'argon2id',
+    labelId: 'Argon2id (Disarankan)',
+    labelEn: 'Argon2id (Recommended)',
+    shortLabel: 'Argon2id',
+    recommended: true,
+  },
+  {
+    value: 'argon2i',
+    labelId: 'Argon2i',
+    labelEn: 'Argon2i',
+    shortLabel: 'Argon2i',
+  },
+  {
+    value: 'bcrypt',
+    labelId: 'Bcrypt (Crypt)',
+    labelEn: 'Bcrypt (Crypt)',
+    shortLabel: 'Bcrypt',
+  },
+  {
+    value: 'scrypt',
+    labelId: 'Scrypt',
+    labelEn: 'Scrypt',
+    shortLabel: 'Scrypt',
+  },
+  {
+    value: 'pbkdf2_sha256',
+    labelId: 'PBKDF2 (HMAC-SHA256)',
+    labelEn: 'PBKDF2 (HMAC-SHA256)',
+    shortLabel: 'PBKDF2',
+  },
+  {
+    value: 'sha256',
+    labelId: 'SHA-256 (Lemah untuk password)',
+    labelEn: 'SHA-256 (Weak for passwords)',
+    shortLabel: 'SHA-256',
+  },
+  {
+    value: 'md5',
+    labelId: 'MD5 (Sangat lemah / tidak aman)',
+    labelEn: 'MD5 (Insecure / broken)',
+    shortLabel: 'MD5',
+  },
+];
+
+export const VALID_PASSWORD_HASH_ALGORITHMS = new Set<PasswordHashAlgorithm>(
+  PASSWORD_HASH_ALGORITHM_OPTIONS.map((item) => item.value),
+);
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.min(max, Math.max(min, Math.floor(raw)));
+  }
+  return fallback;
+}
+
+function snapScryptN(raw: unknown): number {
+  const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : 32768;
+  let nearest: number = SCRYPT_N_PRESETS[0];
+  let bestDist = Math.abs(value - nearest);
+  for (const preset of SCRYPT_N_PRESETS) {
+    const dist = Math.abs(value - preset);
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = preset;
+    }
+  }
+  return nearest;
+}
+
+export function getPasswordHashAlgorithmOption(
+  algorithm: PasswordHashAlgorithm,
+): PasswordHashAlgorithmOption {
+  return (
+    PASSWORD_HASH_ALGORITHM_OPTIONS.find((item) => item.value === algorithm) ??
+    PASSWORD_HASH_ALGORITHM_OPTIONS[0]
+  );
+}
+
+export function createDefaultPasswordHashConfig(
+  algorithm: PasswordHashAlgorithm = DEFAULT_PASSWORD_HASH_ALGORITHM,
+): PasswordHashConfig {
+  switch (algorithm) {
+    case 'argon2id':
+    case 'argon2i':
+      return {
+        algorithm,
+        useRandomSalt: true,
+        saltBytes: 16,
+        memoryCostKiB: 65536,
+        timeCost: 3,
+        parallelism: 1,
+        hashLength: 32,
+        usePepper: false,
+      };
+    case 'bcrypt':
+      return {
+        algorithm: 'bcrypt',
+        useRandomSalt: true,
+        saltBytes: 16,
+        costFactor: 12,
+        usePepper: false,
+      };
+    case 'scrypt':
+      return {
+        algorithm: 'scrypt',
+        useRandomSalt: true,
+        saltBytes: 16,
+        scryptN: 32768,
+        scryptR: 8,
+        scryptP: 1,
+        hashLength: 64,
+        usePepper: false,
+      };
+    case 'pbkdf2_sha256':
+      return {
+        algorithm: 'pbkdf2_sha256',
+        useRandomSalt: true,
+        saltBytes: 16,
+        iterations: 600000,
+        hashLength: 32,
+        usePepper: false,
+      };
+    case 'sha256':
+      return {
+        algorithm: 'sha256',
+        useRandomSalt: true,
+        saltBytes: 16,
+        usePepper: false,
+      };
+    case 'md5':
+      return {
+        algorithm: 'md5',
+        useRandomSalt: false,
+        usePepper: false,
+      };
+  }
+}
+
+export function sanitizePasswordHashConfig(raw: unknown): PasswordHashConfig {
+  const input =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const rawAlgo = input.algorithm;
+  const algorithm: PasswordHashAlgorithm =
+    typeof rawAlgo === 'string' &&
+    VALID_PASSWORD_HASH_ALGORITHMS.has(rawAlgo as PasswordHashAlgorithm)
+      ? (rawAlgo as PasswordHashAlgorithm)
+      : DEFAULT_PASSWORD_HASH_ALGORITHM;
+  const defaults = createDefaultPasswordHashConfig(algorithm);
+  const usePepper = Boolean(input.usePepper);
+
+  switch (algorithm) {
+    case 'argon2id':
+    case 'argon2i':
+      return {
+        algorithm,
+        useRandomSalt: true,
+        saltBytes: clampInt(input.saltBytes, defaults.saltBytes ?? 16, 8, 64),
+        memoryCostKiB: clampInt(
+          input.memoryCostKiB,
+          defaults.memoryCostKiB ?? 65536,
+          8192,
+          1048576,
+        ),
+        timeCost: clampInt(input.timeCost, defaults.timeCost ?? 3, 1, 20),
+        parallelism: clampInt(input.parallelism, defaults.parallelism ?? 1, 1, 16),
+        hashLength: clampInt(input.hashLength, defaults.hashLength ?? 32, 16, 64),
+        usePepper,
+      };
+    case 'bcrypt':
+      return {
+        algorithm: 'bcrypt',
+        useRandomSalt: true,
+        saltBytes: 16,
+        costFactor: clampInt(input.costFactor, defaults.costFactor ?? 12, 4, 16),
+        usePepper,
+      };
+    case 'scrypt':
+      return {
+        algorithm: 'scrypt',
+        useRandomSalt: true,
+        saltBytes: clampInt(input.saltBytes, defaults.saltBytes ?? 16, 8, 64),
+        scryptN: input.scryptN !== undefined ? snapScryptN(input.scryptN) : (defaults.scryptN ?? 32768),
+        scryptR: clampInt(input.scryptR, defaults.scryptR ?? 8, 1, 32),
+        scryptP: clampInt(input.scryptP, defaults.scryptP ?? 1, 1, 16),
+        hashLength: clampInt(input.hashLength, defaults.hashLength ?? 64, 16, 64),
+        usePepper,
+      };
+    case 'pbkdf2_sha256':
+      return {
+        algorithm: 'pbkdf2_sha256',
+        useRandomSalt: true,
+        saltBytes: clampInt(input.saltBytes, defaults.saltBytes ?? 16, 8, 64),
+        iterations: clampInt(input.iterations, defaults.iterations ?? 600000, 1000, 5000000),
+        hashLength: clampInt(input.hashLength, defaults.hashLength ?? 32, 16, 64),
+        usePepper,
+      };
+    case 'sha256': {
+      const useRandomSalt =
+        typeof input.useRandomSalt === 'boolean'
+          ? input.useRandomSalt
+          : Boolean(defaults.useRandomSalt);
+      return {
+        algorithm: 'sha256',
+        useRandomSalt,
+        ...(useRandomSalt
+          ? { saltBytes: clampInt(input.saltBytes, defaults.saltBytes ?? 16, 8, 64) }
+          : {}),
+        usePepper,
+      };
+    }
+    case 'md5': {
+      const useRandomSalt =
+        typeof input.useRandomSalt === 'boolean'
+          ? input.useRandomSalt
+          : Boolean(defaults.useRandomSalt);
+      return {
+        algorithm: 'md5',
+        useRandomSalt,
+        ...(useRandomSalt ? { saltBytes: clampInt(input.saltBytes, 16, 8, 64) } : {}),
+        usePepper,
+      };
+    }
+  }
+}
+
+export interface PasswordHashStrengthAssessment {
+  level: PasswordHashStrength;
+  labelId: string;
+  labelEn: string;
+  reasonId: string;
+  reasonEn: string;
+}
+
+export function evaluatePasswordHashStrength(
+  config?: PasswordHashConfig,
+): PasswordHashStrengthAssessment {
+  const cfg = sanitizePasswordHashConfig(config);
+
+  switch (cfg.algorithm) {
+    case 'md5':
+      return {
+        level: 'insecure',
+        labelId: 'Sangat Lemah (Tidak Aman)',
+        labelEn: 'Insecure (Broken)',
+        reasonId:
+          'MD5 sudah mudah ditembus dengan brute-force dan rainbow table. Sangat disarankan ganti ke Argon2id.',
+        reasonEn:
+          'MD5 is cryptographically broken and vulnerable to rainbow tables and GPU brute-force. Switch to Argon2id.',
+      };
+    case 'sha256':
+      if (!cfg.useRandomSalt) {
+        return {
+          level: 'insecure',
+          labelId: 'Sangat Lemah (Tanpa Salt)',
+          labelEn: 'Insecure (Unsalted)',
+          reasonId:
+            'SHA-256 tanpa random salt membuat password sama menghasilkan hash sama dan sangat mudah ditebak massal.',
+          reasonEn:
+            'Unsalted SHA-256 produces identical hashes for identical passwords and is trivial to attack with lookup tables.',
+        };
+      }
+      return {
+        level: 'weak',
+        labelId: 'Lemah untuk Password',
+        labelEn: 'Weak for Passwords',
+        reasonId:
+          'SHA-256 terlalu cepat dihitung sehingga rentan serangan brute-force GPU. Disarankan ganti ke Argon2id atau Bcrypt.',
+        reasonEn:
+          'SHA-256 is a fast general-purpose hash vulnerable to GPU brute-force. Switch to Argon2id or Bcrypt.',
+      };
+    case 'bcrypt': {
+      const cost = cfg.costFactor ?? 12;
+      if (cost < 10) {
+        return {
+          level: 'weak',
+          labelId: 'Lemah (Putaran Rendah)',
+          labelEn: 'Weak (Low Cost)',
+          reasonId: `Cost factor ${cost} terlalu kecil. Naikkan minimal ke 10 (disarankan 12).`,
+          reasonEn: `Cost factor ${cost} is too low. Increase to at least 10 (12 recommended).`,
+        };
+      }
+      if (cost === 10) {
+        return {
+          level: 'moderate',
+          labelId: 'Sedang (Cukup)',
+          labelEn: 'Moderate',
+          reasonId: 'Cost factor 10 cukup untuk dasar, tetapi disarankan 12 untuk perlindungan lebih kuat.',
+          reasonEn: 'Cost factor 10 is baseline acceptable; 12 is recommended for stronger resistance.',
+        };
+      }
+      return {
+        level: 'strong',
+        labelId: 'Kuat',
+        labelEn: 'Strong',
+        reasonId: `Bcrypt cost factor ${cost} (${(2 ** cost).toLocaleString('id-ID')} putaran) dengan random salt otomatis 16 byte.`,
+        reasonEn: `Bcrypt cost factor ${cost} (${2 ** cost} rounds) with automatic 16-byte random salt.`,
+      };
+    }
+    case 'argon2id': {
+      const mem = cfg.memoryCostKiB ?? 65536;
+      const time = cfg.timeCost ?? 3;
+      if (mem < 19456 || time < 2) {
+        return {
+          level: 'moderate',
+          labelId: 'Sedang (Parameter Rendah)',
+          labelEn: 'Moderate (Low Parameters)',
+          reasonId: 'Disarankan memori minimal 19 MB (standar 64 MB) dan putaran minimal 2 (standar 3).',
+          reasonEn: 'Use at least 19 MiB memory (64 MiB recommended) and 2+ iterations (3 recommended).',
+        };
+      }
+      return {
+        level: 'strong',
+        labelId: 'Sangat Kuat (Disarankan)',
+        labelEn: 'Strong (Recommended)',
+        reasonId: `Argon2id tahan terhadap serangan GPU maupun side-channel (${Math.round(mem / 1024)} MB, ${time} putaran, random salt ${cfg.saltBytes ?? 16}B).`,
+        reasonEn: `Argon2id resists both GPU and side-channel attacks (${Math.round(mem / 1024)} MiB, ${time} iterations, ${cfg.saltBytes ?? 16}B random salt).`,
+      };
+    }
+    case 'argon2i': {
+      const mem = cfg.memoryCostKiB ?? 65536;
+      const time = cfg.timeCost ?? 3;
+      if (mem < 19456 || time < 2) {
+        return {
+          level: 'moderate',
+          labelId: 'Sedang (Parameter Rendah)',
+          labelEn: 'Moderate (Low Parameters)',
+          reasonId: 'Disarankan memori minimal 19 MB (standar 64 MB) dan putaran minimal 2.',
+          reasonEn: 'Use at least 19 MiB memory (64 MiB recommended) and 2+ iterations.',
+        };
+      }
+      return {
+        level: 'strong',
+        labelId: 'Kuat',
+        labelEn: 'Strong',
+        reasonId: `Argon2i (${Math.round(mem / 1024)} MB, ${time} putaran, random salt ${cfg.saltBytes ?? 16}B). Argon2id tetap sedikit lebih disarankan.`,
+        reasonEn: `Argon2i (${Math.round(mem / 1024)} MiB, ${time} iterations, ${cfg.saltBytes ?? 16}B random salt). Argon2id is slightly preferred for general apps.`,
+      };
+    }
+    case 'scrypt': {
+      const n = cfg.scryptN ?? 32768;
+      if (n < 16384) {
+        return {
+          level: 'weak',
+          labelId: 'Lemah (N Rendah)',
+          labelEn: 'Weak (Low N)',
+          reasonId: `Cost N=${n} terlalu rendah. Naikkan minimal ke 16384 (disarankan 32768).`,
+          reasonEn: `Cost N=${n} is too low. Raise to at least 16384 (32768 recommended).`,
+        };
+      }
+      if (n === 16384) {
+        return {
+          level: 'moderate',
+          labelId: 'Sedang',
+          labelEn: 'Moderate',
+          reasonId: 'Cost N=16384 cukup, disarankan N=32768 untuk ketahanan ekstra.',
+          reasonEn: 'Cost N=16384 is acceptable; N=32768 is recommended for stronger defense.',
+        };
+      }
+      return {
+        level: 'strong',
+        labelId: 'Kuat',
+        labelEn: 'Strong',
+        reasonId: `Scrypt (N=${n}, r=${cfg.scryptR ?? 8}, p=${cfg.scryptP ?? 1}) dengan random salt ${cfg.saltBytes ?? 16}B.`,
+        reasonEn: `Scrypt (N=${n}, r=${cfg.scryptR ?? 8}, p=${cfg.scryptP ?? 1}) with ${cfg.saltBytes ?? 16}B random salt.`,
+      };
+    }
+    case 'pbkdf2_sha256': {
+      const iters = cfg.iterations ?? 600000;
+      if (iters < 100000) {
+        return {
+          level: 'weak',
+          labelId: 'Lemah (Putaran Terlalu Sedikit)',
+          labelEn: 'Weak (Too Few Iterations)',
+          reasonId: `Putaran ${iters.toLocaleString('id-ID')} di bawah standar aman. Naikkan minimal ke 600.000 putaran.`,
+          reasonEn: `${iters} iterations is below safe thresholds. Raise to at least 600,000 iterations.`,
+        };
+      }
+      if (iters < 600000) {
+        return {
+          level: 'moderate',
+          labelId: 'Sedang',
+          labelEn: 'Moderate',
+          reasonId: 'Rekomendasi OWASP untuk PBKDF2-HMAC-SHA256 adalah minimal 600.000 putaran.',
+          reasonEn: 'OWASP recommends at least 600,000 iterations for PBKDF2-HMAC-SHA256.',
+        };
+      }
+      return {
+        level: 'strong',
+        labelId: 'Kuat',
+        labelEn: 'Strong',
+        reasonId: `PBKDF2-HMAC-SHA256 dengan ${iters.toLocaleString('id-ID')} putaran dan random salt ${cfg.saltBytes ?? 16}B.`,
+        reasonEn: `PBKDF2-HMAC-SHA256 with ${iters} iterations and ${cfg.saltBytes ?? 16}B random salt.`,
+      };
+    }
+  }
+}
+
+export function formatPasswordHashParamsSummary(config: PasswordHashConfig): string {
+  const cfg = sanitizePasswordHashConfig(config);
+  const pepperSuffix = cfg.usePepper ? ', pepper=env(PASSWORD_PEPPER)' : '';
+
+  switch (cfg.algorithm) {
+    case 'argon2id':
+    case 'argon2i':
+      return `${cfg.algorithm} (memory=${cfg.memoryCostKiB ?? 65536}KiB, iterations=${cfg.timeCost ?? 3}, parallelism=${cfg.parallelism ?? 1}, randomSalt=${cfg.saltBytes ?? 16}B, hashLen=${cfg.hashLength ?? 32}B${pepperSuffix})`;
+    case 'bcrypt':
+      return `bcrypt (costFactor=${cfg.costFactor ?? 12} [${2 ** (cfg.costFactor ?? 12)} rounds], autoRandomSalt=16B${pepperSuffix})`;
+    case 'scrypt':
+      return `scrypt (N=${cfg.scryptN ?? 32768}, r=${cfg.scryptR ?? 8}, p=${cfg.scryptP ?? 1}, randomSalt=${cfg.saltBytes ?? 16}B, hashLen=${cfg.hashLength ?? 64}B${pepperSuffix})`;
+    case 'pbkdf2_sha256':
+      return `pbkdf2_sha256 (iterations=${cfg.iterations ?? 600000}, randomSalt=${cfg.saltBytes ?? 16}B, hashLen=${cfg.hashLength ?? 32}B${pepperSuffix})`;
+    case 'sha256':
+      return `sha256 (${cfg.useRandomSalt ? `randomSalt=${cfg.saltBytes ?? 16}B` : 'unsalted, INSECURE'}${pepperSuffix})`;
+    case 'md5':
+      return `md5 (${cfg.useRandomSalt ? `randomSalt=${cfg.saltBytes ?? 16}B` : 'unsalted'}, INSECURE${pepperSuffix})`;
+  }
+}
 
 export function sanitizeMaxLength(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -21,11 +457,18 @@ export function sanitizeMaxLength(raw: unknown): number | undefined {
 }
 
 export function formatColumnTypeShortLabel(
-  col: Pick<DatabaseColumn, 'type' | 'maxLength'>,
+  col: Pick<DatabaseColumn, 'type' | 'maxLength' | 'passwordHash'>,
 ): string {
   const base = getColumnTypeOption(col.type).shortLabel;
   if (col.type === 'text' && col.maxLength) {
     return `${base}(${col.maxLength})`;
+  }
+  if (col.type === 'password_hash') {
+    const cfg = sanitizePasswordHashConfig(col.passwordHash);
+    if (cfg.algorithm === 'bcrypt') {
+      return `${base}·Bcrypt(${cfg.costFactor ?? 12})`;
+    }
+    return `${base}·${getPasswordHashAlgorithmOption(cfg.algorithm).shortLabel}`;
   }
   return base;
 }
@@ -100,6 +543,7 @@ export interface ColumnTypeOption {
 
 export const COLUMN_TYPE_OPTIONS: readonly ColumnTypeOption[] = [
   { value: 'text', labelId: 'Teks', labelEn: 'Text', shortLabel: 'Teks', technical: 'string / VARCHAR' },
+  { value: 'password_hash', labelId: 'Password Hash', labelEn: 'Password Hash', shortLabel: 'Hash', technical: 'string (password hash)' },
   { value: 'number', labelId: 'Angka Bulat', labelEn: 'Integer', shortLabel: 'Angka', technical: 'integer' },
   { value: 'int4', labelId: 'Int4 (32-bit)', labelEn: 'Int4 (32-bit)', shortLabel: 'int4', technical: 'int4 / INTEGER' },
   { value: 'int8', labelId: 'Int8 / BigInt (64-bit)', labelEn: 'Int8 / BigInt (64-bit)', shortLabel: 'int8', technical: 'int8 / BIGINT' },
@@ -214,8 +658,13 @@ export function normalizeDatabaseColumn(col: DatabaseColumn): DatabaseColumn {
     } else {
       delete next.maxLength;
     }
+    delete next.passwordHash;
+  } else if (col.type === 'password_hash') {
+    delete next.maxLength;
+    next.passwordHash = sanitizePasswordHashConfig(col.passwordHash);
   } else {
     delete next.maxLength;
+    delete next.passwordHash;
   }
 
   if (col.foreignKey) {
@@ -384,6 +833,11 @@ export function getPrismaColumnTypeHint(
         return `String @db.VarChar(${safeMaxLen})`;
       }
       return getColumnTypeOption(colType).technical;
+    case 'password_hash':
+      if (isSqlite || engine === 'mongodb') {
+        return 'String (password hash)';
+      }
+      return 'String @db.VarChar(255)';
     case 'uuid':
       if (isMysqlLike) return 'String @db.Char(36)';
       if (isSqlite) return 'String (UUID)';

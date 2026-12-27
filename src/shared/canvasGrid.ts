@@ -27,6 +27,157 @@ export const PAGE_CTX_ROW_PITCH = PAGE_SLOT_HEIGHT + PAGE_CTX_ROW_GAP; // 280
 
 export const MIN_CONTEXT_WIDTH = 320;
 export const MIN_CONTEXT_HEIGHT = 240;
+export const CONTEXT_SEPARATION_GAP = 24;
+
+export type ContextContainerType = 'page_context' | 'bounded_context';
+
+export interface CanvasRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function rectsOverlap(a: CanvasRect, b: CanvasRect, gap = 0): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y
+  );
+}
+
+export function isContextOverlappingOther(
+  movingId: string | null,
+  containerType: ContextContainerType,
+  pos: { x: number; y: number },
+  size: { width: number; height: number },
+  nodes: VcmNode[],
+  gap = 0,
+): boolean {
+  const targetRect: CanvasRect = {
+    x: pos.x,
+    y: pos.y,
+    width: size.width,
+    height: size.height,
+  };
+  for (const node of nodes) {
+    if (node.type !== containerType || node.id === movingId) continue;
+    const otherRect: CanvasRect = {
+      x: node.position.x,
+      y: node.position.y,
+      width: node.size?.width ?? MIN_CONTEXT_WIDTH,
+      height: node.size?.height ?? MIN_CONTEXT_HEIGHT,
+    };
+    if (rectsOverlap(targetRect, otherRect, gap)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findNonOverlappingNewContextPosition(
+  containerType: ContextContainerType,
+  desiredPos: { x: number; y: number },
+  size: { width: number; height: number },
+  nodes: VcmNode[],
+): { x: number; y: number } {
+  const snapped = snapToCanvasGrid(desiredPos);
+  let nextY = snapped.y;
+
+  for (let iter = 0; iter < 50; iter += 1) {
+    const candidateRect: CanvasRect = {
+      x: snapped.x,
+      y: nextY,
+      width: size.width,
+      height: size.height,
+    };
+    let maxBottom: number | null = null;
+    for (const node of nodes) {
+      if (node.type !== containerType) continue;
+      const otherRect: CanvasRect = {
+        x: node.position.x,
+        y: node.position.y,
+        width: node.size?.width ?? MIN_CONTEXT_WIDTH,
+        height: node.size?.height ?? MIN_CONTEXT_HEIGHT,
+      };
+      if (rectsOverlap(candidateRect, otherRect, 0)) {
+        const bottom = otherRect.y + otherRect.height;
+        if (maxBottom === null || bottom > maxBottom) {
+          maxBottom = bottom;
+        }
+      }
+    }
+    if (maxBottom === null) break;
+    const pushedY =
+      Math.ceil((maxBottom + CONTEXT_SEPARATION_GAP) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE;
+    if (pushedY <= nextY) break;
+    nextY = pushedY;
+  }
+
+  return { x: snapped.x, y: nextY };
+}
+
+export function clampContextResizeAgainstSiblings(
+  targetId: string,
+  containerType: ContextContainerType,
+  pos: { x: number; y: number },
+  proposedSize: { width: number; height: number },
+  minSize: { width: number; height: number },
+  currentSize: { width: number; height: number },
+  nodes: VcmNode[],
+): { size: { width: number; height: number }; blocked: boolean } {
+  if (!isContextOverlappingOther(targetId, containerType, pos, proposedSize, nodes, 0)) {
+    return { size: proposedSize, blocked: false };
+  }
+
+  const proposedRect: CanvasRect = {
+    x: pos.x,
+    y: pos.y,
+    width: proposedSize.width,
+    height: proposedSize.height,
+  };
+  let nextWidth = proposedSize.width;
+  let nextHeight = proposedSize.height;
+
+  for (const sib of nodes) {
+    if (sib.type !== containerType || sib.id === targetId) continue;
+    const sibRect: CanvasRect = {
+      x: sib.position.x,
+      y: sib.position.y,
+      width: sib.size?.width ?? MIN_CONTEXT_WIDTH,
+      height: sib.size?.height ?? MIN_CONTEXT_HEIGHT,
+    };
+    if (!rectsOverlap(proposedRect, sibRect, 0)) continue;
+
+    const horizontalOverlapIfOnlyHeightResized =
+      pos.x < sibRect.x + sibRect.width && pos.x + currentSize.width > sibRect.x;
+    const verticalOverlapIfOnlyWidthResized =
+      pos.y < sibRect.y + sibRect.height && pos.y + currentSize.height > sibRect.y;
+
+    const canClampWidth =
+      sibRect.x >= pos.x + minSize.width &&
+      (verticalOverlapIfOnlyWidthResized || !horizontalOverlapIfOnlyHeightResized);
+    const canClampHeight =
+      sibRect.y >= pos.y + minSize.height &&
+      (horizontalOverlapIfOnlyHeightResized || !verticalOverlapIfOnlyWidthResized);
+
+    if (canClampWidth) {
+      const maxW = sibRect.x - pos.x - CONTEXT_SEPARATION_GAP;
+      nextWidth = Math.min(nextWidth, Math.max(minSize.width, Math.floor(maxW)));
+    }
+    if (canClampHeight) {
+      const maxH = sibRect.y - pos.y - CONTEXT_SEPARATION_GAP;
+      nextHeight = Math.min(nextHeight, Math.max(minSize.height, Math.floor(maxH)));
+    }
+  }
+
+  const clampedSize = { width: nextWidth, height: nextHeight };
+  if (isContextOverlappingOther(targetId, containerType, pos, clampedSize, nodes, 0)) {
+    return { size: currentSize, blocked: true };
+  }
+  return { size: clampedSize, blocked: true };
+}
 
 export interface GridSlot {
   col: number;
@@ -445,7 +596,7 @@ export function fitAllBoundedContextsToChildren(nodes: VcmNode[]): VcmNode[] {
     }
   }
 
-  return nodes.map((node) => {
+  const fittedNodes = nodes.map((node) => {
     if (node.type === 'bounded_context') {
       const children = endpointsByCtx.get(node.id) ?? [];
       const nextSize = computeDynamicContextSize(node, children);
@@ -476,6 +627,86 @@ export function fitAllBoundedContextsToChildren(nodes: VcmNode[]): VcmNode[] {
       };
     }
 
+    return node;
+  });
+
+  const shiftYByNodeId = new Map<string, number>();
+
+  for (const containerType of ['page_context', 'bounded_context'] as const) {
+    const containers = fittedNodes
+      .filter(
+        (n): n is VcmNode<PageContextNodeData> | VcmNode<BoundedContextNodeData> =>
+          n.type === containerType,
+      )
+      .sort(
+        (a, b) =>
+          a.position.y - b.position.y ||
+          a.position.x - b.position.x ||
+          a.id.localeCompare(b.id),
+      );
+
+    const placedRects: CanvasRect[] = [];
+    for (const curr of containers) {
+      const width = curr.size?.width ?? MIN_CONTEXT_WIDTH;
+      const height = curr.size?.height ?? MIN_CONTEXT_HEIGHT;
+      let currY = curr.position.y;
+
+      for (let iter = 0; iter < 50; iter += 1) {
+        const currRect: CanvasRect = { x: curr.position.x, y: currY, width, height };
+        let maxBottom: number | null = null;
+        for (const prevRect of placedRects) {
+          if (rectsOverlap(prevRect, currRect, 0)) {
+            const bottom = prevRect.y + prevRect.height;
+            if (maxBottom === null || bottom > maxBottom) {
+              maxBottom = bottom;
+            }
+          }
+        }
+        if (maxBottom === null) break;
+        const nextY =
+          Math.ceil((maxBottom + CONTEXT_SEPARATION_GAP) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE;
+        if (nextY <= currY) break;
+        currY = nextY;
+      }
+
+      const dy = currY - curr.position.y;
+      if (dy !== 0) {
+        shiftYByNodeId.set(curr.id, dy);
+      }
+      placedRects.push({ x: curr.position.x, y: currY, width, height });
+    }
+  }
+
+  if (shiftYByNodeId.size === 0) {
+    return fittedNodes;
+  }
+
+  return fittedNodes.map((node) => {
+    const ownShift = shiftYByNodeId.get(node.id);
+    if (ownShift) {
+      return {
+        ...node,
+        position: { x: node.position.x, y: node.position.y + ownShift },
+      };
+    }
+    if (node.type === 'page' && node.data.pageContextId) {
+      const parentShift = shiftYByNodeId.get(node.data.pageContextId);
+      if (parentShift) {
+        return {
+          ...node,
+          position: { x: node.position.x, y: node.position.y + parentShift },
+        };
+      }
+    }
+    if (node.type === 'endpoint' && node.data.boundedContextId) {
+      const parentShift = shiftYByNodeId.get(node.data.boundedContextId);
+      if (parentShift) {
+        return {
+          ...node,
+          position: { x: node.position.x, y: node.position.y + parentShift },
+        };
+      }
+    }
     return node;
   });
 }

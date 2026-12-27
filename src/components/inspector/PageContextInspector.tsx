@@ -116,7 +116,12 @@ export function PageContextInspector({ node }: PageContextInspectorProps) {
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as PageContextInspectorTabId)}
       syncStatus={node.data.syncStatus ?? 'pending'}
-      onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
+      onSyncStatusChange={(status) => {
+        setNodesSyncStatus([node.id], status);
+        if (status === 'synced' && childPages.length > 0) {
+          showToast(`Grup dan ${childPages.length} halaman ditandai OK`);
+        }
+      }}
       scrollResetKey={node.id}
       primaryActionLabel="Salin Prompt AI Grup"
       onPrimaryAction={() => void handleCopyContextPrompt()}

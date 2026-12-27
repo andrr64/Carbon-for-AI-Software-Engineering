@@ -36,6 +36,7 @@ import {
   PAGE_SLOT_HEIGHT,
   computeDynamicContextSize,
   computeDynamicPageContextSize,
+  isContextOverlappingOther,
   resolveEndpointDragTarget,
   resolvePageDragTarget,
   snapToCanvasGrid,
@@ -347,6 +348,7 @@ interface DragPreviewState {
   previewContextSize?: { width: number; height: number };
   previewGrid?: { cols: number; rows: number };
   activeSlot?: { col: number; row: number };
+  isInvalidOverlap?: boolean;
 }
 
 const GHOST_PREVIEW_CLASSES: Record<VcmNodeType, { box: string; pill: string }> = {
@@ -389,7 +391,8 @@ function isSameDragPreview(
     a.previewContextSize?.width === b.previewContextSize?.width &&
     a.previewContextSize?.height === b.previewContextSize?.height &&
     a.activeSlot?.col === b.activeSlot?.col &&
-    a.activeSlot?.row === b.activeSlot?.row
+    a.activeSlot?.row === b.activeSlot?.row &&
+    a.isInvalidOverlap === b.isInvalidOverlap
   );
 }
 
@@ -421,6 +424,7 @@ function CanvasInner() {
   const [dbMigrationOpen, setDbMigrationOpen] = useState(false);
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasDraggedRef = useRef(false);
+  const dragStartNodePosRef = useRef<{ id: string; x: number; y: number } | null>(null);
   const {
     project,
     selectedNodeId,
@@ -635,7 +639,7 @@ function CanvasInner() {
           id: node.id,
           type: 'page_context',
           position: node.position,
-          zIndex: 0,
+          zIndex: 1,
           selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           style: {
@@ -700,7 +704,7 @@ function CanvasInner() {
           id: node.id,
           type: 'bounded_context',
           position: node.position,
-          zIndex: 0,
+          zIndex: 1,
           selected: selectedNodeIds.includes(node.id),
           className: snappingNodeId === node.id ? 'is-snapping' : undefined,
           style: {
@@ -835,6 +839,7 @@ function CanvasInner() {
           target: edge.target,
           sourceHandle: 'page-out',
           targetHandle: 'page-in',
+          zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
           interactionWidth: 24,
           selected: selectedEdgeId === edge.id,
           label,
@@ -866,6 +871,7 @@ function CanvasInner() {
           target: edge.target,
           sourceHandle: 'endpoint-out',
           targetHandle: 'endpoint-in',
+          zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
           interactionWidth: 24,
           selected: selectedEdgeId === edge.id,
           label,
@@ -897,6 +903,7 @@ function CanvasInner() {
           target: edge.target,
           sourceHandle: 'page-out',
           targetHandle: 'page-context-in',
+          zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
           interactionWidth: 24,
           selected: selectedEdgeId === edge.id,
           label,
@@ -935,6 +942,7 @@ function CanvasInner() {
           source: edge.source,
           target: edge.target,
           type: 'slice',
+          zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
           selected: selectedEdgeId === edge.id,
           data: {
             status: edge.status,
@@ -967,6 +975,7 @@ function CanvasInner() {
           target: edge.target,
           targetHandle: 'context-in',
           type: 'slice',
+          zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
           selected: selectedEdgeId === edge.id,
           data: {
             status: edge.status,
@@ -996,6 +1005,7 @@ function CanvasInner() {
         target: edge.target,
         sourceHandle: 'db-rel-out',
         targetHandle: 'db-rel-in',
+        zIndex: selectedEdgeId === edge.id || isHighlighted ? 15 : 10,
         interactionWidth: 24,
         selected: selectedEdgeId === edge.id,
         label,
@@ -1156,6 +1166,17 @@ function CanvasInner() {
       storeNode.type === 'bounded_context' || storeNode.type === 'page_context'
         ? (storeNode.size?.height ?? MIN_CONTEXT_HEIGHT)
         : (rfNode.measured?.height ?? 140);
+    const isInvalidOverlap =
+      storeNode.type === 'bounded_context' || storeNode.type === 'page_context'
+        ? isContextOverlappingOther(
+            storeNode.id,
+            storeNode.type,
+            snapPosition,
+            { width, height },
+            project.nodes,
+            0,
+          )
+        : false;
 
     return {
       nodeId: storeNode.id,
@@ -1164,11 +1185,18 @@ function CanvasInner() {
       width,
       height,
       targetContextId: null,
+      isInvalidOverlap,
     };
   };
 
-  const handleNodeDragStart = () => {
+  const handleNodeDragStart: OnNodeDrag = (_e, rfNode) => {
     hasDraggedRef.current = false;
+    const storeNode = project.nodes.find((n) => n.id === rfNode.id);
+    dragStartNodePosRef.current = {
+      id: rfNode.id,
+      x: storeNode?.position.x ?? rfNode.position.x,
+      y: storeNode?.position.y ?? rfNode.position.y,
+    };
     beginDragHistoryCapture();
     if (snapTimerRef.current) {
       clearTimeout(snapTimerRef.current);
@@ -1185,7 +1213,9 @@ function CanvasInner() {
 
   const handleNodeDragStop: OnNodeDrag = (_e, rfNode) => {
     const didDrag = hasDraggedRef.current;
+    const startPos = dragStartNodePosRef.current;
     hasDraggedRef.current = false;
+    dragStartNodePosRef.current = null;
     setDragPreview(null);
     if (!didDrag) {
       clearDragHistoryCapture();
@@ -1194,6 +1224,17 @@ function CanvasInner() {
     const finalTarget = computeDragPreview(rfNode);
     if (!finalTarget) {
       clearDragHistoryCapture();
+      return;
+    }
+    if (
+      finalTarget.isInvalidOverlap &&
+      (finalTarget.nodeType === 'page_context' || finalTarget.nodeType === 'bounded_context')
+    ) {
+      clearDragHistoryCapture();
+      if (startPos && startPos.id === rfNode.id) {
+        updateNodePosition(rfNode.id, { x: startPos.x, y: startPos.y }, { dragging: true });
+      }
+      showToast('Konteks tidak bisa diletakkan di dalam konteks lain');
       return;
     }
     setSnappingNodeId(rfNode.id);
@@ -1427,7 +1468,7 @@ function CanvasInner() {
             proOptions={{ hideAttribution: true }}
           >
             <ViewportPortal>
-              <div className="pointer-events-none flex select-none">
+              <div className="pointer-events-none flex select-none" style={{ zIndex: 0 }}>
                 {zoneDescriptors.map((item) => {
                   const metric = zones[item.key];
                   const visual = ZONE_VISUALS[item.key];
@@ -1466,17 +1507,24 @@ function CanvasInner() {
                     transform: `translate3d(${dragPreview.snapPosition.x}px, ${dragPreview.snapPosition.y}px, 0)`,
                     width: dragPreview.width,
                     height: dragPreview.height,
+                    zIndex: 25,
                   }}
                   className={`pointer-events-none flex items-center justify-center rounded-2xl border-2 border-dashed shadow-sm transition-transform duration-150 ease-out will-change-transform select-none ${
-                    GHOST_PREVIEW_CLASSES[dragPreview.nodeType].box
+                    dragPreview.isInvalidOverlap
+                      ? 'border-rose-500/85 bg-rose-500/12'
+                      : GHOST_PREVIEW_CLASSES[dragPreview.nodeType].box
                   }`}
                 >
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold shadow-sm ${
-                      GHOST_PREVIEW_CLASSES[dragPreview.nodeType].pill
+                      dragPreview.isInvalidOverlap
+                        ? 'bg-rose-600 text-white'
+                        : GHOST_PREVIEW_CLASSES[dragPreview.nodeType].pill
                     }`}
                   >
-                    Lepas di sini
+                    {dragPreview.isInvalidOverlap
+                      ? 'Tidak bisa di dalam konteks lain'
+                      : 'Lepas di sini'}
                   </span>
                 </div>
               )}

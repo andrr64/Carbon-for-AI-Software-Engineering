@@ -5,10 +5,13 @@ import {
 } from './accessCascade';
 import { formatDbMigrationContextLines } from './dbMigrations';
 import {
+  evaluatePasswordHashStrength,
   formatColumnTypeShortLabel,
+  formatPasswordHashParamsSummary,
   getEffectiveColumnFlags,
   getEffectiveIdType,
   getOnDeletePrismaAction,
+  sanitizePasswordHashConfig,
 } from './dbTypes';
 import { normalizeUiDesignSystem, resolveDesignTokens } from './designSystem';
 import {
@@ -39,6 +42,7 @@ import {
   formatEndpointSecurityAuditLines,
   formatFinalReportFormatLines,
   formatFrontendSecurityAuditLines,
+  formatServerZodValidationLines,
   formatStackBlueprintLines,
   formatStackSliceHintLines,
   formatTargetAppLanguageRule,
@@ -63,6 +67,57 @@ import {
   formatEndpointParamsSummary,
   resolveVerticalSlice,
 } from './validation';
+
+export function formatPasswordHashPromptLines(project: VcmProject): string[] {
+  if (isStaticStack(project.prd)) return [];
+  const entries: Array<{
+    table: string;
+    column: string;
+    summary: string;
+    warning?: string;
+    usePepper: boolean;
+  }> = [];
+  for (const node of project.nodes) {
+    if (node.type !== 'database') continue;
+    for (const col of node.data.columns) {
+      if (col.type !== 'password_hash') continue;
+      const cfg = sanitizePasswordHashConfig(col.passwordHash);
+      const strength = evaluatePasswordHashStrength(cfg);
+      entries.push({
+        table: node.data.name,
+        column: col.name,
+        summary: formatPasswordHashParamsSummary(cfg),
+        usePepper: Boolean(cfg.usePepper),
+        warning:
+          strength.level === 'weak' || strength.level === 'insecure'
+            ? `[${strength.labelEn}] ${strength.reasonEn}`
+            : undefined,
+      });
+    }
+  }
+  if (entries.length === 0) return [];
+  const usesAnyPepper = entries.some((e) => e.usePepper);
+  return [
+    '<PASSWORD_HASH_CONTRACT>',
+    'Apply these EXACT server-side password hashing configurations for every `password_hash` column defined in `SCHEMA.md`:',
+    ...entries.map(
+      (e) =>
+        `- \`${e.table}.${e.column}\`: ${e.summary}${e.warning ? ` | SECURITY WARNING: ${e.warning}` : ''}`,
+    ),
+    '- MANDATORY RULES:',
+    '  - Hash ONLY on the server (never hash passwords exclusively on the client and never store plaintext passwords).',
+    '  - Use a cryptographically secure random salt (`crypto.randomBytes` or built-in library salt) when salt is enabled; never reuse a static salt across users.',
+    '  - Verify passwords using constant-time comparison (`argon2.verify`, `bcrypt.compare`, or `crypto.timingSafeEqual`).',
+    '  - Enforce password length bounds in Zod (`.min(8).max(128)` on signup/change, `.min(1).max(128)` on login) to prevent hash-DoS.',
+    '  - NEVER return any `password_hash` column, salt, or pepper in API responses or logs (always use explicit Prisma `select` / DTO).',
+    ...(usesAnyPepper
+      ? [
+          '  - PEPPER ENABLED: Read `PASSWORD_PEPPER` strictly from `process.env` (document variable name in `.env.example`, NEVER hardcode or commit real value). Apply HMAC-SHA256 or keyed pepper combination before hashing.',
+        ]
+      : []),
+    '</PASSWORD_HASH_CONTRACT>',
+  ];
+}
 
 export function buildUntrustedDataBoundaryNote(_lang?: ProjectLanguage): string {
   return [
@@ -367,6 +422,8 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     useDocker,
   });
   const dbMigrationLines = formatDbMigrationContextLines(project);
+  const passwordHashLines = formatPasswordHashPromptLines(project);
+  const zodValidationLines = formatServerZodValidationLines();
 
   return [
     `<TASK type="bootstrap_fullstack" project="${projectName}">`,
@@ -396,16 +453,19 @@ export function generateBootstrapPrompt(project: VcmProject): string {
     `5. Initialize UI theme tokens (50-950 color scale CSS variables, Light/Dark surface tokens, typography, radii, and optional icon library) strictly from \`${PROJECT_PATHS.designSystem}\`.`,
     `6. Wire the ${dbEngineLabel} database connection via Prisma ORM using the variable names in \`.env.example\`. NEVER read, print, or overwrite the real \`.env\` file; keep \`.env\` in \`.gitignore\`.`,
     `7. Write the initial \`${schemaFile}\` matching \`${PROJECT_PATHS.schema}\` 100%, including all relationships and standard \`id\`, \`createdAt\`/\`created_at\`, and \`updatedAt\`/\`updated_at\` fields on every model.`,
-    `8. Set up base authentication and Role authorization plumbing matching the EXACT Role names in \`${PROJECT_PATHS.prd}\`.`,
+    `8. Set up base authentication and Role authorization plumbing matching the EXACT Role names in \`${PROJECT_PATHS.prd}\`, plus install \`zod\` and scaffold the centralized Zod \`.strict()\` request validation helper (\`${stackProfile.id === 'react-express-prisma' ? 'server/src/middleware/validate.ts' : 'src/lib/validate.ts'}\`).`,
     useDocker
       ? '9. Create `Dockerfile`, `.dockerignore`, and `docker-compose.yml` per <TECH_STACK_CONTRACT>, then run `docker compose config`.'
       : '9. Do NOT create `Dockerfile` or `docker-compose.yml` because Docker mode is disabled.',
     `10. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')}${useDocker ? ' -> `docker compose config`' : ''} and fix every error until exit code is 0.`,
     '</EXACT_EXECUTION_STEPS>',
+    ...(passwordHashLines.length > 0 ? ['', ...passwordHashLines] : []),
     '',
     '<ENV_EXAMPLE_STRUCTURE note="Variable names and placeholder structure ONLY - NO real secrets">',
     ...envExampleLines,
     '</ENV_EXAMPLE_STRUCTURE>',
+    '',
+    ...zodValidationLines,
     '',
     ...formatEndpointSecurityAuditLines(),
     '',
@@ -437,6 +497,8 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
   const dbMigrationLines = formatDbMigrationContextLines(project);
+  const passwordHashLines = formatPasswordHashPromptLines(project);
+  const zodValidationLines = formatServerZodValidationLines();
 
   const pageAccess = formatAccessSummary(page.data.access, roles, 'en');
   const pageContextMap = buildPageContextMap(project.nodes);
@@ -533,14 +595,17 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
       '<EXACT_EXECUTION_STEPS>',
       `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
       '2. Inspect existing routes, services, Prisma models, and page component before editing.',
-      '3. Implement backend validation schema (Zod) covering ALL `:path`, `?query`, and JSON body fields.',
-      '4. Implement server handler with authentication + Role authorization + Prisma query (NO mock data).',
+      '3. Implement strict Zod `.strict()` validation schema (via `.safeParse()`, types derived from `z.infer`) covering ALL `:path`, `?query`, headers, and JSON body fields; return `400` on invalid input or extra keys.',
+      '4. Implement server handler with authentication + Role authorization + Prisma query using ONLY `parsed.data` allowlisted fields (NO mock data, NO raw request body passed to Prisma).',
       '5. Wire the Frontend page UI strictly following `docs/specs/DESIGN_SYSTEM.md`, including loading, empty, error, and success states.',
-      '6. Add automated tests covering happy path, invalid input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR check (if `:id` is used).',
+      '6. Add automated tests covering happy path, invalid/extra-key input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR check (if `:id` is used).',
       `7. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
       '</EXACT_EXECUTION_STEPS>',
       '',
       ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
+      ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
+      ...zodValidationLines,
+      '',
       ...endpointSecurityLines,
       '',
       ...formatFrontendSecurityAuditLines({ isStatic: false }),
@@ -621,14 +686,17 @@ export function generateFeatureSlicePrompt(project: VcmProject, sliceEdgeId: str
     '<EXACT_EXECUTION_STEPS>',
     `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.designSystem}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
     '2. Inspect existing domain modules, Prisma models, and page component before editing.',
-    '3. Design/implement Zod validation schemas and server endpoints inside this Bounded Context module.',
-    '4. Enforce auth, Role checks, ownership checks, and real Prisma queries on every endpoint (NO mock data).',
+    '3. Design/implement strict Zod `.strict()` validation schemas (`.safeParse()`, `z.infer`) and server endpoints inside this Bounded Context module.',
+    '4. Enforce auth, Role checks, ownership checks, and real Prisma queries using ONLY `parsed.data` allowlisted fields on every endpoint (NO mock data, NO raw request body passed to Prisma).',
     '5. Wire the Frontend page UI strictly following `docs/specs/DESIGN_SYSTEM.md`, including loading, empty, error, and success states.',
-    '6. Write automated tests covering happy path, validation (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR.',
+    '6. Write automated tests covering happy path, invalid/extra-key validation (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR.',
     `7. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
     '</EXACT_EXECUTION_STEPS>',
     '',
     ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
+    ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
+    ...zodValidationLines,
+    '',
     ...endpointSecurityLines,
     '',
     ...formatFrontendSecurityAuditLines({ isStatic: false }),
@@ -980,6 +1048,8 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
   });
   const endpointSecurityLines = formatEndpointSecurityAuditLines();
   const dbMigrationLines = formatDbMigrationContextLines(project);
+  const passwordHashLines = formatPasswordHashPromptLines(project);
+  const zodValidationLines = formatServerZodValidationLines();
   const designRef =
     sortedImages.length > 0
       ? sortedImages.map((img) => `docs/designs/${img.filename}`).join(', ')
@@ -1158,7 +1228,14 @@ export function generateBuildPagePrompt(project: VcmProject, pageNodeId: string)
     '</EXACT_EXECUTION_STEPS>',
     '',
     ...(hasBackendConnections
-      ? [...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []), ...endpointSecurityLines, '']
+      ? [
+          ...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []),
+          ...(passwordHashLines.length > 0 ? [...passwordHashLines, ''] : []),
+          ...zodValidationLines,
+          '',
+          ...endpointSecurityLines,
+          '',
+        ]
       : []),
     ...formatFrontendSecurityAuditLines({ isStatic: false }),
     '',
@@ -1445,6 +1522,8 @@ export function generateBuildServerContextPrompt(
     dbEngineLabel,
   });
   const dbMigrationLines = formatDbMigrationContextLines(project);
+  const passwordHashLines = formatPasswordHashPromptLines(project);
+  const zodValidationLines = formatServerZodValidationLines();
   const securityLines = formatEndpointSecurityAuditLines();
   const antiHallucinationLines = formatAntiHallucinationRules({
     isStatic: false,
@@ -1513,12 +1592,15 @@ export function generateBuildServerContextPrompt(
     '<EXACT_EXECUTION_STEPS>',
     `1. Read \`${PROJECT_PATHS.gemini}\`, \`${PROJECT_PATHS.agents}\`, \`${PROJECT_PATHS.prd}\`, \`${PROJECT_PATHS.architecture}\`, and \`${PROJECT_PATHS.schema}\`.`,
     '2. Inspect existing domain modules, routes, Prisma models, and auth/Role middleware before editing.',
-    `3. Scaffold or update the "${ctx.data.name}" domain module following <ACTIVE_STACK> directory conventions (Zod validators, service/repository, route handlers, auth/Role middleware).`,
-    `4. Implement ALL ${childEndpoints.length} child endpoints in exact parent -> child order with real Prisma queries (NO mock data), honoring default access (${defaultAccessText}) and any [CUSTOM OVERRIDE] access rules.`,
-    '5. Write automated tests covering happy paths, invalid input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership checks where `:id` is used.',
+    `3. Scaffold or update the "${ctx.data.name}" domain module following <ACTIVE_STACK> directory conventions (strict Zod \`.strict()\` validators with \`.safeParse()\` and \`z.infer\`, service/repository, route handlers, auth/Role middleware).`,
+    `4. Implement ALL ${childEndpoints.length} child endpoints in exact parent -> child order with real Prisma queries using ONLY \`parsed.data\` allowlisted fields (NO mock data, NO raw request body passed to Prisma), honoring default access (${defaultAccessText}) and any [CUSTOM OVERRIDE] access rules.`,
+    '5. Write automated tests covering happy paths, invalid/extra-key input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership checks where `:id` is used.',
     `6. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
     '</EXACT_EXECUTION_STEPS>',
     ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+    ...(passwordHashLines.length > 0 ? ['', ...passwordHashLines] : []),
+    '',
+    ...zodValidationLines,
     '',
     ...securityLines,
     '',
@@ -1584,6 +1666,8 @@ export function generateBuildEndpointPrompt(
     dbEngineLabel,
   });
   const dbMigrationLines = formatDbMigrationContextLines(project);
+  const passwordHashLines = formatPasswordHashPromptLines(project);
+  const zodValidationLines = formatServerZodValidationLines();
   const securityLines = formatEndpointSecurityAuditLines();
   const antiHallucinationLines = formatAntiHallucinationRules({
     isStatic: false,
@@ -1657,12 +1741,15 @@ export function generateBuildEndpointPrompt(
     `2. Inspect existing handlers, validators, services, and auth/Role guards${
       parentCtx ? ` inside the "${parentCtx.data.name}" module` : ''
     } before editing.`,
-    `3. Implement or update \`${epPath}\` with strict Zod \`.strict()\` validation (body, path, and query params), explicit field allowlisting, and real Prisma queries (NO mock data).`,
+    `3. Implement or update \`${epPath}\` with strict Zod \`.strict()\` + \`.safeParse()\` validation (body, path, query, and headers; types via \`z.infer\`), returning \`400\` on invalid/extra keys, and explicit field allowlisting into real Prisma queries (NO mock data, NO raw request body passed to Prisma).`,
     `4. Enforce access control (${accessText}) and server-side ownership checks where \`:id\` or user-scoped records are touched.`,
-    '5. Add or update automated tests covering happy path, invalid input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership rejection where applicable.',
+    '5. Add or update automated tests covering happy path, invalid/extra-key input (`400`), unauthenticated (`401`), wrong Role (`403`), and IDOR ownership rejection where applicable.',
     `6. Run ${stackProfile.verifyCommands.map((cmd) => `\`${cmd}\``).join(' -> ')} until ALL exit with code 0.`,
     '</EXACT_EXECUTION_STEPS>',
     ...(dbMigrationLines.length > 0 ? ['', ...dbMigrationLines] : []),
+    ...(passwordHashLines.length > 0 ? ['', ...passwordHashLines] : []),
+    '',
+    ...zodValidationLines,
     '',
     ...securityLines,
     '',
@@ -1707,8 +1794,16 @@ function formatDatabaseTableBlock(project: VcmProject, table: VcmNode<DatabaseNo
           )})`,
         );
       }
+      const hashDetail =
+        col.type === 'password_hash'
+          ? (() => {
+              const cfg = sanitizePasswordHashConfig(col.passwordHash);
+              const strength = evaluatePasswordHashStrength(cfg);
+              return ` | hash: ${formatPasswordHashParamsSummary(cfg)} [${strength.level.toUpperCase()}]`;
+            })()
+          : '';
       lines.push(
-        `  - \`${col.name}\` (${formatColumnTypeShortLabel(col)}): ${tags.join(', ')}${
+        `  - \`${col.name}\` (${formatColumnTypeShortLabel(col)}): ${tags.join(', ')}${hashDetail}${
           col.notes.trim() ? ` | note: ${col.notes.trim()}` : ''
         }`,
       );

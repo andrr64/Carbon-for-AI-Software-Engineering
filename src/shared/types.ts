@@ -19,6 +19,7 @@ export type DbOnDeleteAction = 'restrict' | 'cascade' | 'set_null' | 'no_action'
 
 export type ColumnType =
   | 'text'
+  | 'password_hash'
   | 'number'
   | 'int4'
   | 'int8'
@@ -31,6 +32,33 @@ export type ColumnType =
   | 'enum'
   | 'json'
   | 'file_url';
+
+export type PasswordHashAlgorithm =
+  | 'argon2id'
+  | 'argon2i'
+  | 'bcrypt'
+  | 'scrypt'
+  | 'pbkdf2_sha256'
+  | 'sha256'
+  | 'md5';
+
+export type PasswordHashStrength = 'strong' | 'moderate' | 'weak' | 'insecure';
+
+export interface PasswordHashConfig {
+  algorithm: PasswordHashAlgorithm;
+  useRandomSalt?: boolean;
+  saltBytes?: number;
+  memoryCostKiB?: number;
+  timeCost?: number;
+  parallelism?: number;
+  hashLength?: number;
+  costFactor?: number;
+  scryptN?: number;
+  scryptR?: number;
+  scryptP?: number;
+  iterations?: number;
+  usePepper?: boolean;
+}
 
 export interface AccessControl {
   visibility: 'public' | 'private';
@@ -252,6 +280,7 @@ export interface DatabaseColumn {
   name: string;
   type: ColumnType;
   maxLength?: number;
+  passwordHash?: PasswordHashConfig;
   required: boolean;
   isPrimaryKey?: boolean;
   isUnique?: boolean;
@@ -386,6 +415,7 @@ export interface DbSchemaColumnSnapshot {
   name: string;
   type: ColumnType;
   maxLength?: number;
+  passwordHash?: PasswordHashConfig;
   required: boolean;
   isPrimaryKey?: boolean;
   isUnique?: boolean;

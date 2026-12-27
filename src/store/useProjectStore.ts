@@ -15,12 +15,15 @@ import {
   NODE_DEFAULT_WIDTH,
   PAGE_SLOT_HEIGHT,
   PAGE_WIDTH,
+  clampContextResizeAgainstSiblings,
   estimatePageCardHeight,
   findNextFreeContextSlot,
   findNextFreePageContextSlot,
+  findNonOverlappingNewContextPosition,
   fitAllBoundedContextsToChildren,
   getContextSlotPosition,
   getPageContextSlotPosition,
+  isContextOverlappingOther,
   snapToCanvasGrid,
 } from '@/shared/canvasGrid';
 import { captureDbSchemaSnapshot, computePendingDbMigration } from '@/shared/dbMigrations';
@@ -869,6 +872,33 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       const targetSet = new Set(nodeIds);
       if (targetSet.size === 0) return;
       commitProject((prev) => {
+        if (status === 'synced') {
+          const pageCtxIds = new Set(
+            prev.nodes
+              .filter((n) => targetSet.has(n.id) && n.type === 'page_context')
+              .map((n) => n.id),
+          );
+          const boundedCtxIds = new Set(
+            prev.nodes
+              .filter((n) => targetSet.has(n.id) && n.type === 'bounded_context')
+              .map((n) => n.id),
+          );
+          for (const node of prev.nodes) {
+            if (
+              node.type === 'page' &&
+              node.data.pageContextId &&
+              pageCtxIds.has(node.data.pageContextId)
+            ) {
+              targetSet.add(node.id);
+            } else if (
+              node.type === 'endpoint' &&
+              node.data.boundedContextId &&
+              boundedCtxIds.has(node.data.boundedContextId)
+            ) {
+              targetSet.add(node.id);
+            }
+          }
+        }
         let changed = false;
         const nextNodes = prev.nodes.map((node) => {
           if (!targetSet.has(node.id) || !isSyncTrackableNode(node)) return node;
@@ -1204,18 +1234,21 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           },
         };
       } else if (type === 'page_context') {
+        const size = { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT };
+        const nonOverlapping = findNonOverlappingNewContextPosition(
+          'page_context',
+          {
+            x: zones.browser.defaultX - 30,
+            y: 80 + countInType * 300,
+          },
+          size,
+          proj.nodes,
+        );
         newNode = {
           id,
           type: 'page_context',
-          position: clampPositionToLayer(
-            'page_context',
-            snapToCanvasGrid({
-              x: zones.browser.defaultX - 30,
-              y: 80 + countInType * 300,
-            }),
-            zones,
-          ),
-          size: { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+          position: clampPositionToLayer('page_context', nonOverlapping, zones),
+          size,
           data: {
             kind: 'page_context',
             name: `Area ${countInType + 1}`,
@@ -1226,18 +1259,21 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           },
         };
       } else if (type === 'bounded_context') {
+        const size = { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT };
+        const nonOverlapping = findNonOverlappingNewContextPosition(
+          'bounded_context',
+          {
+            x: zones.server.defaultX - 40,
+            y: 80 + countInType * 300,
+          },
+          size,
+          proj.nodes,
+        );
         newNode = {
           id,
           type: 'bounded_context',
-          position: clampPositionToLayer(
-            'bounded_context',
-            snapToCanvasGrid({
-              x: zones.server.defaultX - 40,
-              y: 80 + countInType * 300,
-            }),
-            zones,
-          ),
-          size: { width: MIN_CONTEXT_WIDTH, height: MIN_CONTEXT_HEIGHT },
+          position: clampPositionToLayer('bounded_context', nonOverlapping, zones),
+          size,
           data: {
             kind: 'bounded_context',
             name: `Bounded Context ${countInType + 1}`,
@@ -1594,6 +1630,25 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           const zones = computeZoneMetrics(prev.layout?.zoneWidths);
           const clamped = clampPositionToLayer(target.type, snapPosition, zones);
 
+          if (target.type === 'page_context' || target.type === 'bounded_context') {
+            const containerSize = target.size ?? {
+              width: MIN_CONTEXT_WIDTH,
+              height: MIN_CONTEXT_HEIGHT,
+            };
+            if (
+              isContextOverlappingOther(
+                target.id,
+                target.type,
+                clamped,
+                containerSize,
+                prev.nodes,
+                0,
+              )
+            ) {
+              return prev;
+            }
+          }
+
           const dx = clamped.x - target.position.x;
           const dy = clamped.y - target.position.y;
 
@@ -1801,10 +1856,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           }
         }
 
-        const nextSize = {
+        const proposedSize = {
           width: Math.max(minChildW, Math.round(size.width)),
           height: Math.max(minChildH, Math.round(size.height)),
         };
+        const currentSize = target.size ?? {
+          width: MIN_CONTEXT_WIDTH,
+          height: MIN_CONTEXT_HEIGHT,
+        };
+        const { size: nextSize } = clampContextResizeAgainstSiblings(
+          target.id,
+          target.type,
+          target.position,
+          proposedSize,
+          { width: minChildW, height: minChildH },
+          currentSize,
+          prev.nodes,
+        );
         const updated: VcmProject = {
           ...prev,
           nodes: prev.nodes.map((node) => {

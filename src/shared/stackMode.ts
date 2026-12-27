@@ -93,11 +93,12 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       'src/modules/<context>/ (service, validator, repository)',
       'src/components/ (reusable UI components)',
       'src/lib/prisma.ts (singleton PrismaClient) & src/lib/auth.ts',
+      'src/lib/validate.ts (centralized Zod .strict() request validator & 400 error formatter)',
       'prisma/schema.prisma & prisma/migrations/',
     ],
     routingConvention: {
-      id: 'Wajib Next.js App Router (src/app/) dan Route Handlers (src/app/api/.../route.ts) dengan validasi input Zod.',
-      en: 'Use Next.js App Router (src/app/) and Route Handlers (src/app/api/.../route.ts) with Zod input validation.',
+      id: 'Wajib Next.js App Router (src/app/) dan Route Handlers (src/app/api/.../route.ts) dengan validasi ketat Zod .strict() + .safeParse() pada params, query, dan body.',
+      en: 'Use Next.js App Router (src/app/) and Route Handlers (src/app/api/.../route.ts) with strict Zod .strict() + .safeParse() validation on params, query, and body.',
     },
     dataLayerConvention: {
       id: 'Wajib Prisma ORM (prisma/schema.prisma) dengan singleton PrismaClient di src/lib/prisma.ts; jalankan prisma generate & prisma migrate dev.',
@@ -117,6 +118,7 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       en: [
         'Do NOT use Pages Router (pages/ directory) or mix App Router with Pages Router.',
         'Do NOT replace Prisma with another ORM (Drizzle/TypeORM/Sequelize).',
+        'Do NOT pass raw unvalidated `await req.json()`, `searchParams`, or `params` directly into Prisma or use `as Type` casts instead of Zod `.safeParse()`.',
         'Do NOT read, print, or hardcode real secrets from .env.',
       ],
     },
@@ -140,12 +142,13 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       'server/src/index.ts (Express entry + CORS + error handler)',
       'server/src/modules/<context>/ (router.ts, controller.ts, service.ts, schema.ts)',
       'server/src/middleware/auth.ts (session & Role verification)',
+      'server/src/middleware/validate.ts (centralized Zod .strict() middleware for params, query, body)',
       'server/src/lib/prisma.ts (singleton PrismaClient)',
       'server/prisma/schema.prisma & server/prisma/migrations/',
     ],
     routingConvention: {
-      id: 'Frontend memakai React Router (client/src/pages/). Backend memakai Express Router di bawah prefix /api/v1/<context> dengan validasi input Zod.',
-      en: 'Frontend uses React Router (client/src/pages/). Backend uses Express Router under /api/v1/<context> with Zod request validation.',
+      id: 'Frontend memakai React Router (client/src/pages/). Backend memakai Express Router di bawah prefix /api/v1/<context> dengan validasi ketat Zod .strict() + .safeParse() pada params, query, dan body.',
+      en: 'Frontend uses React Router (client/src/pages/). Backend uses Express Router under /api/v1/<context> with strict Zod .strict() + .safeParse() validation on params, query, and body.',
     },
     dataLayerConvention: {
       id: 'Wajib Prisma ORM (server/prisma/schema.prisma) dengan singleton PrismaClient di server/src/lib/prisma.ts; jalankan prisma generate & prisma migrate dev.',
@@ -165,6 +168,7 @@ export const TECH_STACK_PROFILES: readonly TechStackProfile[] = [
       en: [
         'Do NOT swap Express.js for NestJS, Fastify, or Next.js.',
         'Do NOT replace Prisma with another ORM (Drizzle/TypeORM/Sequelize).',
+        'Do NOT pass raw unvalidated `req.body`, `req.query`, or `req.params` directly into Prisma or use `as Type` casts instead of Zod `.safeParse()`.',
         'Do NOT access the database directly from client/ or hardcode secrets from .env.',
       ],
     },
@@ -357,12 +361,30 @@ export function formatAntiHallucinationRules(options: {
   ];
 }
 
+export function formatServerZodValidationLines(): string[] {
+  return [
+    '<MANDATORY_ZOD_SERVER_VALIDATION library="zod">',
+    'Every server endpoint, Route Handler, and Express controller MUST enforce strict runtime validation using **Zod** (`zod`) before ANY business logic or Prisma query:',
+    '1. [Single Validation Library & Central Helper]: Install `zod` in the server package (check `package.json` first). Create ONE reusable helper (`src/lib/validate.ts` in Next.js or `server/src/middleware/validate.ts` in Express) that calls `.safeParse()`, rejects invalid input immediately with HTTP `400` and safe field-level errors (never stack traces, internal paths, or raw SQL details).',
+    '2. [Validate ALL Request Surfaces]: Define explicit Zod schemas for:',
+    '   - `params`: strict ID format matching `SCHEMA.md` (`z.string().uuid()`, `z.string().cuid()`, ULID regex, or `z.coerce.number().int().positive()`).',
+    '   - `query`: explicit allowlists (`z.enum(...)` for sort/status/filter), pagination clamped via `z.coerce.number().int().min(1).max(100)` with safe defaults, and optional booleans/search strings bounded with `.trim().max(200)`.',
+    '   - `body`: wrap EVERY `z.object({ ... }).strict()` so unknown/extra fields (mass-assignment attempts like `role`, `isAdmin`, `userId`, `id`, `createdAt`) return `400`. Explicitly reject prototype-pollution keys (`__proto__`, `constructor`, `prototype`).',
+    '   - `headers` / file uploads: validate allowlisted MIME types, file extensions, and max byte sizes before reading or storing bytes.',
+    '3. [Strict Bounds, Types & DoS Protection]: Enforce `.trim().min().max()` matching `SCHEMA.md` `maxLength` constraints, `.finite()` on numbers, `.nonnegative()` on unsigned columns, reject null bytes (`\\0`) in strings, and cap password lengths (`.min(8).max(128)` on signup/change, `.min(1).max(128)` on login) to prevent password-hashing DoS.',
+    '4. [Type Safety & Anti-Bypass]: Derive request/service TypeScript types using `z.infer<typeof ...Schema>`. Pass ONLY explicitly allowlisted fields from `parsed.data` into Prisma queries. FORBIDDEN: `prisma.model.create({ data: req.body })`, `await req.json()` cast with `as Type`, `z.any()`, `z.unknown()` on structured payloads, or `.passthrough()` on write schemas.',
+    '5. [Safe Response DTO]: NEVER return `password_hash` / password columns, salts, tokens, or internal fields from API handlers; always use explicit Prisma `select` or a response DTO mapper.',
+    '6. [Malformed JSON & Body Limits]: Catch JSON parse errors and return `400` cleanly, and enforce a bounded request body size limit (e.g., `1mb` JSON limit on Express; explicit size guard on Route Handlers).',
+    '</MANDATORY_ZOD_SERVER_VALIDATION>',
+  ];
+}
+
 export function formatEndpointSecurityAuditLines(_lang?: ProjectLanguage): string[] {
   return [
     '<MANDATORY_SECURITY_AUDIT standard="OWASP Top 10:2025 + Server Cybersecurity">',
     'Audit and satisfy ALL 6 server security pillars before finishing every backend module or endpoint:',
-    '1. [A01 Access Control, Anti-IDOR & A07 Auth Hardening]: Verify session and exact Role ON THE SERVER inside every handler/middleware (hiding a UI button is NOT security; never trust client-sent role or userId). For `:id` queries, scope by ownership (`where: { id, userId: session.userId }`) unless caller holds an authorized Admin role. Hash passwords with `argon2` or `bcrypt`, use `HttpOnly; Secure; SameSite=Lax` cookies, rotate session tokens on login/privilege change, and enforce rate limiting on auth, write, and destructive endpoints.',
-    '2. [Strict Validation & Anti-Mass-Assignment (A05, A06, A08)]: Parse ALL `:path`, `?query`, headers, and JSON body inputs with **Zod `.strict()`** BEFORE business logic or DB calls (strict types, trimmed strings, min/max lengths, finite numeric bounds, allowlisted enums, pagination `limit` clamped `1..100`, and request body size limits). Reject unexpected/extra keys and explicitly block prototype-pollution keys (`__proto__`, `constructor`, `prototype`). For file uploads, verify allowlisted MIME type, magic bytes, extension, and max byte size.',
+    '1. [A01 Access Control, Anti-IDOR & A07 Auth Hardening]: Verify session and exact Role ON THE SERVER inside every handler/middleware (hiding a UI button is NOT security; never trust client-sent role or userId). For `:id` queries, scope by ownership (`where: { id, userId: session.userId }`) unless caller holds an authorized Admin role. Hash passwords strictly according to `<PASSWORD_HASH_CONTRACT>` (default `argon2id` or `bcrypt` with cost >= 12), use `HttpOnly; Secure; SameSite=Lax` cookies, rotate session tokens on login/privilege change, and enforce rate limiting on auth, write, and destructive endpoints.',
+    '2. [Strict Validation & Anti-Mass-Assignment (A05, A06, A08)]: Parse ALL `:path`, `?query`, headers, and JSON body inputs with **Zod `.strict()` + `.safeParse()`** (see `<MANDATORY_ZOD_SERVER_VALIDATION>`) BEFORE business logic or DB calls, deriving types with `z.infer` and rejecting unknown keys plus `__proto__`/`constructor`/`prototype`. For file uploads, verify allowlisted MIME type, magic bytes, extension, and max byte size.',
     '3. [Anti-Injection - SQLi, NoSQLi, Command, Template, XSS (A05)]: Use parameterized Prisma queries ONLY. FORBIDDEN: string-concatenated SQL, `$queryRawUnsafe`, unvalidated spreads like `prisma.model.create({ data: req.body })`, shell interpolation (`exec`/`execSync` with user input), `eval`, or `new Function`. Escape untrusted output wherever HTML/email/markdown is rendered.',
     '4. [Anti-Path-Traversal & Anti-SSRF (A01, A05)]: NEVER pass user-supplied filenames or paths directly to filesystem APIs. Reject `..`, `/`, `\\`, null bytes (`\\0`), and encoded traversal (`%2e%2e`, `%2f`, `%5c`); prefer UUID or allowlisted basenames. Canonicalize with `path.resolve(baseDir, safeName)`, confirm `path.relative(baseDir, target)` stays inside `baseDir` (never `..` or absolute), and run `fs.lstat`/`fs.realpath` symlink-escape checks. For outbound HTTP fetches, block private/loopback/metadata IPs (`127.0.0.1`, `169.254.169.254`, `10.0.0.0/8`, `::1`) and restrict targets to explicit HTTPS allowlists.',
     '5. [Cybersecurity Headers, Secrets & Supply Chain (A02, A03, A04)]: Set `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (`frame-ancestors \'none\'`), `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (production). Restrict CORS to explicit allowed origins and enforce CSRF protection on cookie-based state-changing requests. Read credentials ONLY from `process.env` (never read/print/hardcode `.env`), never leak stack traces or SQL errors, and use only verified dependencies from `package.json` (A03).',

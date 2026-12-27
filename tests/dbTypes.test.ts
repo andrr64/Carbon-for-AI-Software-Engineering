@@ -7,13 +7,17 @@ import {
 } from '../src/shared/dbMigrations';
 import {
   DATABASE_ID_TYPE_OPTIONS,
+  createDefaultPasswordHashConfig,
+  evaluatePasswordHashStrength,
   formatColumnTypeShortLabel,
+  formatPasswordHashParamsSummary,
   getEffectiveColumnFlags,
   getPrismaColumnTypeHint,
   getPrismaIdDefinition,
   getTableTargetColumns,
   normalizeDatabaseColumn,
   sanitizeMaxLength,
+  sanitizePasswordHashConfig,
 } from '../src/shared/dbTypes';
 import { generateSchemaMarkdown } from '../src/shared/generators';
 import { diffProjectHistoryEvents } from '../src/shared/projectHistory';
@@ -167,6 +171,91 @@ describe('dbTypes helpers', () => {
       notes: '',
     });
     expect(switchedToInt.maxLength).toBeUndefined();
+  });
+
+  it('supports password_hash defaults, sanitization, strength evaluation, and formatting', () => {
+    const argon = createDefaultPasswordHashConfig('argon2id');
+    expect(argon).toMatchObject({
+      algorithm: 'argon2id',
+      useRandomSalt: true,
+      saltBytes: 16,
+      memoryCostKiB: 65536,
+      timeCost: 3,
+      parallelism: 1,
+      hashLength: 32,
+      usePepper: false,
+    });
+    expect(evaluatePasswordHashStrength(argon).level).toBe('strong');
+    expect(
+      evaluatePasswordHashStrength({ ...argon, memoryCostKiB: 16384, timeCost: 1 }).level,
+    ).toBe('moderate');
+
+    const bcryptStrong = createDefaultPasswordHashConfig('bcrypt');
+    expect(bcryptStrong.costFactor).toBe(12);
+    expect(evaluatePasswordHashStrength(bcryptStrong).level).toBe('strong');
+    expect(evaluatePasswordHashStrength({ algorithm: 'bcrypt', costFactor: 10 }).level).toBe(
+      'moderate',
+    );
+    expect(evaluatePasswordHashStrength({ algorithm: 'bcrypt', costFactor: 8 }).level).toBe('weak');
+    expect(formatColumnTypeShortLabel({ type: 'password_hash', passwordHash: bcryptStrong })).toBe(
+      'Hash·Bcrypt(12)',
+    );
+
+    expect(evaluatePasswordHashStrength({ algorithm: 'scrypt', scryptN: 32768 }).level).toBe(
+      'strong',
+    );
+    expect(evaluatePasswordHashStrength({ algorithm: 'scrypt', scryptN: 4096 }).level).toBe('weak');
+    expect(
+      evaluatePasswordHashStrength({ algorithm: 'pbkdf2_sha256', iterations: 600000 }).level,
+    ).toBe('strong');
+    expect(
+      evaluatePasswordHashStrength({ algorithm: 'pbkdf2_sha256', iterations: 50000 }).level,
+    ).toBe('weak');
+
+    expect(
+      evaluatePasswordHashStrength({ algorithm: 'sha256', useRandomSalt: true, saltBytes: 16 })
+        .level,
+    ).toBe('weak');
+    expect(evaluatePasswordHashStrength({ algorithm: 'sha256', useRandomSalt: false }).level).toBe(
+      'insecure',
+    );
+    expect(evaluatePasswordHashStrength({ algorithm: 'md5', useRandomSalt: false }).level).toBe(
+      'insecure',
+    );
+
+    // Sanitization clamps bounds, strips unrelated fields, and falls back on invalid algorithm
+    const sanitizedBcrypt = sanitizePasswordHashConfig({
+      algorithm: 'bcrypt',
+      costFactor: 99,
+      memoryCostKiB: 65536,
+      useRandomSalt: false,
+      usePepper: true,
+    });
+    expect(sanitizedBcrypt).toEqual({
+      algorithm: 'bcrypt',
+      useRandomSalt: true,
+      saltBytes: 16,
+      costFactor: 16,
+      usePepper: true,
+    });
+    expect(sanitizePasswordHashConfig({ algorithm: 'not_valid' }).algorithm).toBe('argon2id');
+    expect(
+      formatPasswordHashParamsSummary({ algorithm: 'md5', useRandomSalt: false }),
+    ).toContain('INSECURE');
+    expect(getPrismaColumnTypeHint('password_hash', 'postgresql')).toBe('String @db.VarChar(255)');
+    expect(getPrismaColumnTypeHint('password_hash', 'sqlite')).toBe('String (password hash)');
+
+    const normalizedCol = normalizeDatabaseColumn({
+      id: 'c_pw',
+      name: 'password',
+      type: 'password_hash',
+      maxLength: 64,
+      passwordHash: { algorithm: 'bcrypt', costFactor: 12 },
+      required: true,
+      notes: '',
+    });
+    expect(normalizedCol.maxLength).toBeUndefined();
+    expect(normalizedCol.passwordHash?.algorithm).toBe('bcrypt');
   });
 
   it('always lists id first as PK target column followed by unique/custom columns', () => {
@@ -384,6 +473,63 @@ describe('sanitization, SCHEMA.md, history, and migration diffs', () => {
     expect(shrinkDiff.hasChanges).toBe(true);
     expect(shrinkDiff.hasDestructiveChanges).toBe(true);
     expect(shrinkDiff.changes[0].label).toContain('text(32)');
+  });
+
+  it('persists password_hash through sanitization, SCHEMA.md, migration diff, and history', () => {
+    const base = makeBaseDbProject('postgresql');
+    const user = base.nodes[0] as VcmNode<DatabaseNodeData>;
+    user.data.columns.push({
+      id: 'c_pw',
+      name: 'password_hash',
+      type: 'password_hash',
+      passwordHash: {
+        algorithm: 'argon2id',
+        memoryCostKiB: 65536,
+        timeCost: 3,
+        parallelism: 1,
+        saltBytes: 16,
+        hashLength: 32,
+        usePepper: true,
+      },
+      required: true,
+      notes: '',
+    });
+
+    const sanitized = sanitizeLoadedProject(base)!;
+    const sanitizedPw = (sanitized.nodes[0] as VcmNode<DatabaseNodeData>).data.columns.find(
+      (c) => c.id === 'c_pw',
+    )!;
+    expect(sanitizedPw.type).toBe('password_hash');
+    expect(sanitizedPw.passwordHash).toMatchObject({
+      algorithm: 'argon2id',
+      memoryCostKiB: 65536,
+      usePepper: true,
+    });
+
+    const md = generateSchemaMarkdown(sanitized);
+    expect(md).toContain('Password Hash (argon2id)');
+    expect(md).toContain('`String @db.VarChar(255)`');
+    expect(md).toContain('PASSWORD_PEPPER');
+    expect(md).toContain('[STRONG]');
+
+    const snapBefore = captureDbSchemaSnapshot(sanitized);
+    const updated = structuredClone(sanitized);
+    const updatedPw = (updated.nodes[0] as VcmNode<DatabaseNodeData>).data.columns.find(
+      (c) => c.id === 'c_pw',
+    )!;
+    updatedPw.passwordHash = { algorithm: 'md5', useRandomSalt: false };
+
+    const mdWeak = generateSchemaMarkdown(updated);
+    expect(mdWeak).toContain('PERINGATAN [Sangat Lemah (Tidak Aman)]');
+
+    const diff = diffDbSchemas(snapBefore, captureDbSchemaSnapshot(updated), 'id', 1);
+    expect(diff.hasChanges).toBe(true);
+    expect(diff.hasDestructiveChanges).toBe(false);
+    expect(diff.changes[0].label).toContain('hash:');
+    expect(diff.changes[0].label).toContain('md5');
+
+    const events = diffProjectHistoryEvents(sanitized, updated, '2026-12-27T09:00:00Z');
+    expect(events.some((e) => e.type === 'database.columns_updated')).toBe(true);
   });
 });
 

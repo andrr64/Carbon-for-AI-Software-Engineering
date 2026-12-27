@@ -92,7 +92,12 @@ export function BoundedContextInspector({ node }: BoundedContextInspectorProps) 
       activeTab={activeTab}
       onTabChange={(id) => setActiveTab(id as BoundedContextInspectorTabId)}
       syncStatus={node.data.syncStatus ?? 'pending'}
-      onSyncStatusChange={(status) => setNodesSyncStatus([node.id], status)}
+      onSyncStatusChange={(status) => {
+        setNodesSyncStatus([node.id], status);
+        if (status === 'synced' && childEndpoints.length > 0) {
+          showToast(`Grup dan ${childEndpoints.length} proses ditandai OK`);
+        }
+      }}
       scrollResetKey={node.id}
       primaryActionLabel="Salin Prompt AI Grup"
       onPrimaryAction={() => void handleCopyServerPrompt()}
