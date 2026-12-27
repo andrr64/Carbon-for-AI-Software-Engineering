@@ -9,6 +9,7 @@ import {
   FileText,
   GitBranch,
   History,
+  Info,
   Layers,
   Loader2,
   Play,
@@ -32,7 +33,11 @@ import { ProjectHistoryModal } from '@/components/ProjectHistoryModal';
 import { StackMigrationModal } from '@/components/StackMigrationModal';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
-export function TopBar() {
+interface TopBarProps {
+  onOpenAbout?: () => void;
+}
+
+export function TopBar({ onOpenAbout }: TopBarProps) {
   const {
     folderPath,
     project,
@@ -480,6 +485,19 @@ export function TopBar() {
         >
           <History className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         </Button>
+
+        {onOpenAbout && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onOpenAbout}
+            title="Tentang Carbon"
+            aria-label="Tentang Carbon"
+            className="h-8 w-8 shrink-0"
+          >
+            <Info className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          </Button>
+        )}
 
         <ThemeToggle compact />
       </div>

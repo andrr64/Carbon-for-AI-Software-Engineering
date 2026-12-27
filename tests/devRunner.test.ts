@@ -5,9 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DevRunnerManager } from '../electron/devRunner';
 import {
   appendLogLines,
+  compareSemverDesc,
   extractLocalhostUrl,
+  extractPathFromShellOutput,
   extractPortFromUrl,
   isAllowedLocalDevUrl,
+  mergePathEntries,
+  parseLinuxSsPidsForPort,
   parsePosixLsofPids,
   parseWindowsNetstatPidsForPort,
   stripAnsiCodes,
@@ -95,6 +99,47 @@ describe('devRunnerUtils', () => {
     ].join('\r\n');
     expect(parseWindowsNetstatPidsForPort(netstatSample, 3000)).toEqual([1234]);
     expect(parsePosixLsofPids('1234\n5678\nnot-a-pid\n1234\n')).toEqual([1234, 5678]);
+  });
+
+  it('merges PATH cross-platform, extracts shell PATH, sorts semver desc, and parses Linux ss output', () => {
+    expect(
+      mergePathEntries(
+        '/usr/bin:/bin',
+        ['/opt/homebrew/bin', '/usr/bin', '/usr/local/bin'],
+        ':',
+        false,
+      ),
+    ).toBe('/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin');
+
+    expect(
+      mergePathEntries(
+        'C:\\Windows\\System32;C:\\Program Files\\nodejs',
+        ['c:\\program files\\nodejs', 'C:\\Users\\Dev\\AppData\\Roaming\\npm'],
+        ';',
+        true,
+      ),
+    ).toBe('C:\\Windows\\System32;C:\\Program Files\\nodejs;C:\\Users\\Dev\\AppData\\Roaming\\npm');
+
+    expect(
+      extractPathFromShellOutput('Welcome MOTD\n__CARBON_PATH__/opt/homebrew/bin:/usr/bin__CARBON_PATH__\n'),
+    ).toBe('/opt/homebrew/bin:/usr/bin');
+    expect(extractPathFromShellOutput('no markers here')).toBeNull();
+
+    expect(['v18.20.4', 'v22.14.0', 'v20.19.1', 'v9.0.0'].sort(compareSemverDesc)).toEqual([
+      'v22.14.0',
+      'v20.19.1',
+      'v18.20.4',
+      'v9.0.0',
+    ]);
+
+    const ssSample = [
+      'State   Recv-Q  Send-Q  Local Address:Port   Peer Address:Port  Process',
+      'LISTEN  0       511     0.0.0.0:3000         0.0.0.0:*          users:(("node",pid=4321,fd=20))',
+      'LISTEN  0       511     [::1]:3000           [::]:*             users:(("next-server",pid=4321,fd=21),("worker",pid=4322,fd=22))',
+      'LISTEN  0       511     127.0.0.1:30000      0.0.0.0:*          users:(("other",pid=9999,fd=12))',
+      'ESTAB   0       0       127.0.0.1:3000       127.0.0.1:54321    users:(("node",pid=7777,fd=25))',
+    ].join('\n');
+    expect(parseLinuxSsPidsForPort(ssSample, 3000)).toEqual([4321, 4322]);
   });
 });
 

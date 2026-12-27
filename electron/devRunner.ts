@@ -1,10 +1,15 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   appendLogLines,
+  compareSemverDesc,
   createEmptyDevRunnerSnapshot,
+  extractPathFromShellOutput,
   extractPortFromUrl,
+  mergePathEntries,
+  parseLinuxSsPidsForPort,
   parsePosixLsofPids,
   parseWindowsNetstatPidsForPort,
 } from '../src/shared/devRunnerUtils';
@@ -33,6 +38,219 @@ interface StoredTrackedProcess {
 }
 
 const MAX_REGISTRY_ENTRIES = 50;
+const SHELL_PATH_SENTINEL = '__CARBON_PATH__';
+const ALLOWED_POSIX_SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash', 'ksh']);
+let cachedLoginShellPath: string | null | undefined;
+
+function getPathEnvKey(env: NodeJS.ProcessEnv): string {
+  if (process.platform === 'win32') {
+    const existing = Object.keys(env).find((key) => key.toLowerCase() === 'path');
+    return existing ?? 'PATH';
+  }
+  return 'PATH';
+}
+
+function readLoginShellPath(): string | null {
+  if (process.platform === 'win32') return null;
+  if (cachedLoginShellPath !== undefined) return cachedLoginShellPath;
+
+  const envShell = process.env.SHELL?.trim();
+  const candidates: string[] = [];
+  if (envShell && ALLOWED_POSIX_SHELLS.has(path.basename(envShell)) && fs.existsSync(envShell)) {
+    candidates.push(envShell);
+  }
+  if (process.platform === 'darwin') {
+    for (const fallback of ['/bin/zsh', '/bin/bash', '/bin/sh']) {
+      if (!candidates.includes(fallback) && fs.existsSync(fallback)) {
+        candidates.push(fallback);
+      }
+    }
+  } else {
+    for (const fallback of ['/bin/bash', '/bin/zsh', '/bin/sh']) {
+      if (!candidates.includes(fallback) && fs.existsSync(fallback)) {
+        candidates.push(fallback);
+      }
+    }
+  }
+
+  for (const shellPath of candidates) {
+    const shellName = path.basename(shellPath);
+    const probeCmd =
+      shellName === 'fish'
+        ? `printf "${SHELL_PATH_SENTINEL}%s${SHELL_PATH_SENTINEL}" (string join : $PATH)`
+        : `printf "${SHELL_PATH_SENTINEL}%s${SHELL_PATH_SENTINEL}" "$PATH"`;
+    for (const flag of ['-ilc', '-lc']) {
+      try {
+        const out = execFileSync(shellPath, [flag, probeCmd], {
+          encoding: 'utf8',
+          timeout: 2500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const extracted = extractPathFromShellOutput(out, SHELL_PATH_SENTINEL);
+        if (extracted) {
+          cachedLoginShellPath = extracted;
+          return extracted;
+        }
+      } catch {
+        // Try next flag or fallback shell.
+      }
+    }
+  }
+
+  cachedLoginShellPath = null;
+  return null;
+}
+
+function findLatestNvmBin(nvmVersionsDir: string): string | null {
+  try {
+    if (!fs.existsSync(nvmVersionsDir)) return null;
+    const versions = fs
+      .readdirSync(nvmVersionsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort(compareSemverDesc);
+    for (const ver of versions) {
+      const binDir = path.join(nvmVersionsDir, ver, 'bin');
+      if (fs.existsSync(binDir)) return binDir;
+    }
+  } catch {
+    // Ignore unreadable nvm directory.
+  }
+  return null;
+}
+
+function collectCandidateNodeDirs(
+  platform: NodeJS.Platform,
+  arch: string,
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+): string[] {
+  const candidates: string[] = [];
+  const pushIf = (dir: string | undefined | null) => {
+    if (dir && dir.trim()) candidates.push(dir.trim());
+  };
+
+  if (platform === 'darwin') {
+    pushIf(env.NVM_BIN);
+    if (arch === 'arm64') {
+      pushIf('/opt/homebrew/bin');
+      pushIf('/opt/homebrew/sbin');
+      pushIf('/usr/local/bin');
+      pushIf('/usr/local/sbin');
+    } else {
+      pushIf('/usr/local/bin');
+      pushIf('/usr/local/sbin');
+      pushIf('/opt/homebrew/bin');
+      pushIf('/opt/homebrew/sbin');
+    }
+    pushIf(findLatestNvmBin(path.join(homeDir, '.nvm', 'versions', 'node')));
+    pushIf(path.join(homeDir, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'bin'));
+    pushIf(path.join(homeDir, '.fnm', 'aliases', 'default', 'bin'));
+    pushIf(path.join(homeDir, '.local', 'share', 'fnm', 'aliases', 'default', 'bin'));
+    pushIf(path.join(homeDir, '.volta', 'bin'));
+    pushIf(path.join(homeDir, '.asdf', 'shims'));
+    pushIf(path.join(homeDir, '.local', 'share', 'mise', 'shims'));
+    pushIf(path.join(homeDir, '.nodenv', 'shims'));
+    pushIf('/opt/local/bin');
+    pushIf(path.join(homeDir, '.local', 'bin'));
+    pushIf('/usr/bin');
+    pushIf('/bin');
+    pushIf('/usr/sbin');
+    pushIf('/sbin');
+  } else if (platform === 'linux') {
+    pushIf(env.NVM_BIN);
+    pushIf('/usr/local/bin');
+    pushIf('/usr/bin');
+    pushIf('/bin');
+    pushIf('/snap/bin');
+    pushIf('/home/linuxbrew/.linuxbrew/bin');
+    pushIf(findLatestNvmBin(path.join(homeDir, '.nvm', 'versions', 'node')));
+    pushIf(path.join(homeDir, '.local', 'share', 'fnm', 'aliases', 'default', 'bin'));
+    pushIf(path.join(homeDir, '.fnm', 'aliases', 'default', 'bin'));
+    pushIf(path.join(homeDir, '.volta', 'bin'));
+    pushIf(path.join(homeDir, '.asdf', 'shims'));
+    pushIf(path.join(homeDir, '.local', 'share', 'mise', 'shims'));
+    pushIf(path.join(homeDir, '.nodenv', 'shims'));
+    pushIf(path.join(homeDir, '.local', 'bin'));
+  } else if (platform === 'win32') {
+    pushIf(env.NVM_SYMLINK);
+    pushIf(path.join(env.ProgramFiles || 'C:\\Program Files', 'nodejs'));
+    if (env.ProgramW6432) {
+      pushIf(path.join(env.ProgramW6432, 'nodejs'));
+    }
+    if (env['ProgramFiles(x86)']) {
+      pushIf(path.join(env['ProgramFiles(x86)'], 'nodejs'));
+    }
+    if (env.APPDATA) {
+      pushIf(path.join(env.APPDATA, 'npm'));
+      pushIf(path.join(env.APPDATA, 'fnm', 'aliases', 'default'));
+    }
+    if (env.VOLTA_HOME) {
+      pushIf(path.join(env.VOLTA_HOME, 'bin'));
+    }
+    if (env.LOCALAPPDATA) {
+      pushIf(path.join(env.LOCALAPPDATA, 'Volta', 'bin'));
+    }
+    pushIf(path.join(homeDir, '.volta', 'bin'));
+    pushIf(path.join(homeDir, 'scoop', 'shims'));
+  }
+
+  return candidates.filter((dir) => {
+    try {
+      return fs.existsSync(dir);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function findNpmExecutable(mergedPath: string, delimiter: string): string | null {
+  const names = process.platform === 'win32' ? ['npm.cmd', 'npm.exe', 'npm'] : ['npm'];
+  for (const dir of mergedPath.split(delimiter)) {
+    const cleanDir = dir.trim();
+    if (!cleanDir) continue;
+    for (const name of names) {
+      const candidate = path.join(cleanDir, name);
+      try {
+        if (fs.existsSync(candidate)) {
+          if (process.platform === 'win32') return candidate;
+          fs.accessSync(candidate, fs.constants.X_OK);
+          return candidate;
+        }
+      } catch {
+        // Skip non-executable or unreadable path entries.
+      }
+    }
+  }
+  return null;
+}
+
+function resolveRuntimeEnvironment(): { env: NodeJS.ProcessEnv; npmCommand: string | null } {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FORCE_COLOR: '0',
+    NO_COLOR: '1',
+  };
+  const isWin = process.platform === 'win32';
+  const delimiter = isWin ? ';' : ':';
+  const pathKey = getPathEnvKey(env);
+  const existingPath = env[pathKey];
+  const loginShellPath = isWin ? null : readLoginShellPath();
+  const extraDirs = collectCandidateNodeDirs(
+    process.platform,
+    process.arch,
+    env,
+    os.homedir(),
+  );
+  const combinedBase = loginShellPath
+    ? mergePathEntries(loginShellPath, existingPath ? existingPath.split(delimiter) : [], delimiter, isWin)
+    : existingPath;
+  const mergedPath = mergePathEntries(combinedBase, extraDirs, delimiter, isWin);
+  env[pathKey] = mergedPath;
+
+  const npmCommand = findNpmExecutable(mergedPath, delimiter);
+  return { env, npmCommand };
+}
 
 function normalizeFolderKey(folderPath: string): string {
   const resolved = path.resolve(folderPath);
@@ -66,35 +284,54 @@ function isPidAlive(pid: number): boolean {
 
 function findListeningPidsByPortSync(port: number | null): number[] {
   if (!port || !Number.isInteger(port) || port < 1 || port > 65535) return [];
-  try {
-    if (process.platform === 'win32') {
+  if (process.platform === 'win32') {
+    try {
       const output = execFileSync('netstat', ['-ano', '-p', 'tcp'], {
         windowsHide: true,
         encoding: 'utf8',
         timeout: 2500,
       });
       return parseWindowsNetstatPidsForPort(output, port).filter(isSafeTargetPid);
+    } catch {
+      return [];
     }
+  }
+
+  try {
     const output = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], {
       encoding: 'utf8',
       timeout: 2500,
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
     return parsePosixLsofPids(output).filter(isSafeTargetPid);
   } catch {
+    if (process.platform === 'linux') {
+      try {
+        const ssOut = execFileSync('ss', ['-ltnp'], {
+          encoding: 'utf8',
+          timeout: 2500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        return parseLinuxSsPidsForPort(ssOut, port).filter(isSafeTargetPid);
+      } catch {
+        return [];
+      }
+    }
     return [];
   }
 }
 
 function killSinglePidTreeAsync(pid: number): Promise<void> {
   if (!isSafeTargetPid(pid)) return Promise.resolve();
-  return new Promise((resolve) => {
-    if (process.platform === 'win32') {
+  if (process.platform === 'win32') {
+    return new Promise((resolve) => {
       execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {
         resolve();
       });
-      return;
-    }
+    });
+  }
 
+  return new Promise((resolve) => {
     try {
       process.kill(-pid, 'SIGTERM');
     } catch {
@@ -106,20 +343,28 @@ function killSinglePidTreeAsync(pid: number): Promise<void> {
       }
     }
 
-    const forceTimer = setTimeout(() => {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {
-          // Process already exited.
-        }
+    const deadline = Date.now() + 2500;
+    const pollTimer = setInterval(() => {
+      if (!isPidAlive(pid)) {
+        clearInterval(pollTimer);
+        resolve();
+        return;
       }
-      resolve();
-    }, 2500);
-    forceTimer.unref?.();
-    resolve();
+      if (Date.now() >= deadline) {
+        clearInterval(pollTimer);
+        try {
+          process.kill(-pid, 'SIGKILL');
+        } catch {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // Process already exited.
+          }
+        }
+        setTimeout(resolve, 200);
+      }
+    }, 100);
+    pollTimer.unref?.();
   });
 }
 
@@ -530,11 +775,20 @@ export class DevRunnerManager {
     this.pushLog(`Menjalankan "npm run dev" di ${resolved}...`, 'system');
     this.emitStatus();
 
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-    };
+    const { env, npmCommand } = resolveRuntimeEnvironment();
+    if (!npmCommand) {
+      this.status = 'error';
+      this.exitCode = 1;
+      this.errorMessage =
+        'Node.js / npm tidak ditemukan di sistem. Pastikan Node.js sudah terinstal dan tersedia di PATH.';
+      this.pushLog(this.errorMessage, 'system');
+      this.emitStatus();
+      return {
+        ok: false,
+        message: this.errorMessage,
+        snapshot: this.buildActiveSnapshot(),
+      };
+    }
 
     const child =
       process.platform === 'win32'
@@ -544,7 +798,7 @@ export class DevRunnerManager {
             stdio: ['ignore', 'pipe', 'pipe'],
             env,
           })
-        : spawn('npm', ['run', 'dev'], {
+        : spawn(npmCommand, ['run', 'dev'], {
             cwd: resolved,
             detached: true,
             stdio: ['ignore', 'pipe', 'pipe'],

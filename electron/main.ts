@@ -1,7 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, clipboard, dialog, ipcMain, nativeImage, session, shell } from 'electron';
+import {
+  BrowserWindow,
+  Menu,
+  app,
+  clipboard,
+  dialog,
+  ipcMain,
+  nativeImage,
+  session,
+  shell,
+} from 'electron';
 import { isAllowedLocalDevUrl } from '../src/shared/devRunnerUtils';
 import type { DatabasePingPayload, RenameImagePair, VcmProject } from '../src/shared/types';
 import { DevRunnerManager } from './devRunner';
@@ -75,6 +85,52 @@ const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const APP_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
 const APP_INDEX_HTML_URL = pathToFileURL(APP_INDEX_HTML_PATH).href;
 const MAX_CLIPBOARD_TEXT_CHARS = 500_000;
+const CARBON_REPO_URL = 'https://github.com/andrr64/Carbon-for-AI-Software-Engineering';
+
+function sendOpenAbout(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('vcm:open-about');
+  }
+}
+
+function setupApplicationMenu(): void {
+  const isMac = process.platform === 'darwin';
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { label: 'About Carbon', click: sendOpenAbout },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const },
+            ],
+          },
+        ]
+      : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'About Carbon', click: sendOpenAbout },
+        {
+          label: 'GitHub Repository',
+          click: () => {
+            void shell.openExternal(CARBON_REPO_URL);
+          },
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 function assertIpcSender(event: Electron.IpcMainInvokeEvent): void {
   if (!isValidIpcSender(event.senderFrame?.url, DEV_SERVER_URL, APP_INDEX_HTML_URL)) {
@@ -774,6 +830,28 @@ function registerIpcHandlers(): void {
     return { ok: true };
   });
 
+  ipcMain.handle('vcm:get-app-info', async (event) => {
+    assertIpcSender(event);
+    return {
+      name: 'Carbon',
+      version: app.getVersion(),
+      description: 'Visual 3-layer software architecture & AI context studio',
+      author: 'Derza Andreas',
+      license: 'Apache-2.0',
+      repositoryUrl: CARBON_REPO_URL,
+      electronVersion: process.versions.electron,
+      nodeVersion: process.versions.node,
+      chromeVersion: process.versions.chrome,
+      platform: process.platform,
+    };
+  });
+
+  ipcMain.handle('vcm:open-repo-url', async (event) => {
+    assertIpcSender(event);
+    await shell.openExternal(CARBON_REPO_URL);
+    return { ok: true };
+  });
+
   ipcMain.handle('vcm:copy-text', async (event, text: string) => {
     assertIpcSender(event);
     if (typeof text === 'string') {
@@ -811,6 +889,7 @@ app.whenReady().then(async () => {
     });
   });
 
+  setupApplicationMenu();
   registerIpcHandlers();
   createWindow();
 

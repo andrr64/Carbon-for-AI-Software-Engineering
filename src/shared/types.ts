@@ -706,6 +706,19 @@ export interface TrackedDevProcess {
   managedByCurrentSession: boolean;
 }
 
+export interface AppInfo {
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  license: string;
+  repositoryUrl: string;
+  electronVersion: string;
+  nodeVersion: string;
+  chromeVersion: string;
+  platform: string;
+}
+
 export interface VcmApi {
   pickDirectory: () => Promise<string | null>;
   openOrInitProject: (folderPath: string) => Promise<OpenProjectResult>;
@@ -779,6 +792,9 @@ export interface VcmApi {
     listener: (payload: { folderPath: string; entries: DevLogEntry[] }) => void,
   ) => () => void;
   onDevStatus: (listener: (snapshot: DevRunnerSnapshot) => void) => () => void;
+  getAppInfo: () => Promise<AppInfo>;
+  openRepositoryUrl: () => Promise<{ ok: boolean }>;
+  onOpenAbout: (listener: () => void) => () => void;
   copyText: (text: string) => Promise<void>;
 }
 

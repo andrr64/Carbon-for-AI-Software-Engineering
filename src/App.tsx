@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useThemeStore } from '@/store/useThemeStore';
 import { Button } from '@/components/ui/button';
+import { AboutModal } from '@/components/AboutModal';
 import { CanvasWorkspace } from '@/components/CanvasWorkspace';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { DevConsolePanel } from '@/components/DevConsolePanel';
@@ -25,6 +26,7 @@ export function App() {
     flushIfPending,
     showToast,
   } = useProjectStore();
+  const [aboutOpen, setAboutOpen] = useState(false);
   // Ensure theme store initializes DOM class on mount
   useThemeStore((s) => s.theme);
 
@@ -32,6 +34,11 @@ export function App() {
     void loadRecentProjects();
     void useDevRunnerStore.getState().refreshRunningProcesses();
   }, [loadRecentProjects]);
+
+  useEffect(() => {
+    if (!window.vcmApi?.onOpenAbout) return;
+    return window.vcmApi.onOpenAbout(() => setAboutOpen(true));
+  }, []);
 
   useEffect(() => {
     const devStore = useDevRunnerStore.getState();
@@ -83,10 +90,10 @@ export function App() {
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
       {!project ? (
-        <WelcomeScreen />
+        <WelcomeScreen onOpenAbout={() => setAboutOpen(true)} />
       ) : (
         <>
-          <TopBar />
+          <TopBar onOpenAbout={() => setAboutOpen(true)} />
           {syncErrorCode === 'EXTERNAL_CHANGE' && (
             <div
               role="alert"
@@ -139,6 +146,7 @@ export function App() {
       )}
 
       <ConfirmDeleteModal />
+      <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { AlertTriangle, FolderOpen, History, Square, Trash2, X } from 'lucide-react';
+import { AlertTriangle, FolderOpen, History, Info, Square, Trash2, X } from 'lucide-react';
 import { useDevRunnerStore } from '@/store/useDevRunnerStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { Button } from '@/components/ui/button';
@@ -6,7 +6,11 @@ import { Card, CardContent } from '@/components/ui/card';
 import { CarbonLogo } from '@/components/CarbonLogo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
-export function WelcomeScreen() {
+interface WelcomeScreenProps {
+  onOpenAbout?: () => void;
+}
+
+export function WelcomeScreen({ onOpenAbout }: WelcomeScreenProps) {
   const {
     recentProjects,
     openError,
@@ -38,7 +42,23 @@ export function WelcomeScreen() {
             </div>
           </div>
 
-          <ThemeToggle />
+          <div className="flex items-center gap-2">
+            {onOpenAbout && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenAbout}
+                aria-label="Tentang Carbon"
+                title="Tentang Carbon"
+                className="h-8 gap-1.5 px-2.5 text-xs"
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>About</span>
+              </Button>
+            )}
+            <ThemeToggle />
+          </div>
         </div>
 
         {openError && (

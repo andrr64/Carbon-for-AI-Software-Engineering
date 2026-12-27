@@ -105,6 +105,17 @@ const api: VcmApi = {
       ipcRenderer.removeListener('vcm:dev-status', handler);
     };
   },
+  getAppInfo: () => ipcRenderer.invoke('vcm:get-app-info'),
+  openRepositoryUrl: () => ipcRenderer.invoke('vcm:open-repo-url'),
+  onOpenAbout: (listener) => {
+    const handler = () => {
+      listener();
+    };
+    ipcRenderer.on('vcm:open-about', handler);
+    return () => {
+      ipcRenderer.removeListener('vcm:open-about', handler);
+    };
+  },
   copyText: (text: string) => ipcRenderer.invoke('vcm:copy-text', text),
 };
 

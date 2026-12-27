@@ -157,3 +157,86 @@ export function parsePosixLsofPids(output: string): number[] {
   }
   return Array.from(pids);
 }
+
+export function mergePathEntries(
+  existingPath: string | undefined,
+  extraDirs: string[],
+  delimiter: string,
+  caseInsensitive: boolean,
+): string {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const add = (entry: string) => {
+    const trimmed = entry.trim();
+    if (!trimmed) return;
+    const key = caseInsensitive ? trimmed.toLowerCase() : trimmed;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(trimmed);
+  };
+
+  if (existingPath) {
+    for (const part of existingPath.split(delimiter)) {
+      add(part);
+    }
+  }
+  for (const dir of extraDirs) {
+    add(dir);
+  }
+  return result.join(delimiter);
+}
+
+export function extractPathFromShellOutput(
+  raw: string,
+  sentinel = '__CARBON_PATH__',
+): string | null {
+  const start = raw.indexOf(sentinel);
+  if (start === -1) return null;
+  const end = raw.indexOf(sentinel, start + sentinel.length);
+  if (end === -1) return null;
+  const extracted = raw.slice(start + sentinel.length, end).trim();
+  return extracted.length > 0 ? extracted : null;
+}
+
+export function compareSemverDesc(a: string, b: string): number {
+  const parse = (input: string) => {
+    const clean = input.trim().replace(/^v/i, '').split('-')[0];
+    return clean.split('.').map((part) => {
+      const n = Number(part);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+    });
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return b.localeCompare(a);
+}
+
+export function parseLinuxSsPidsForPort(output: string, port: number): number[] {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return [];
+  const pids = new Set<number>();
+  const portSuffix = `:${port}`;
+  const pidRegex = /pid=(\d+)/g;
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || !line.toUpperCase().startsWith('LISTEN')) continue;
+    const cols = line.split(/\s+/);
+    if (cols.length < 4) continue;
+    const localAddr = cols[3];
+    if (!localAddr.endsWith(portSuffix)) continue;
+    for (const match of line.matchAll(pidRegex)) {
+      const pid = Number(match[1]);
+      if (Number.isInteger(pid) && pid > 0) {
+        pids.add(pid);
+      }
+    }
+  }
+
+  return Array.from(pids);
+}
