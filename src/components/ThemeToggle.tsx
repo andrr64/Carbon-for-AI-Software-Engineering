@@ -34,7 +34,7 @@ export function ThemeToggle({ compact = false }: ThemeToggleProps) {
 
   return (
     <div
-      className="inline-flex items-center rounded-lg border border-border bg-background p-0.5"
+      className="inline-flex items-center rounded-[9px] bg-muted p-0.5"
       role="group"
       aria-label="Pilih tema tampilan aplikasi"
     >
@@ -43,9 +43,9 @@ export function ThemeToggle({ compact = false }: ThemeToggleProps) {
         onClick={() => setTheme('light')}
         aria-pressed={theme === 'light'}
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer',
+          'inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-xs font-medium transition',
           theme === 'light'
-            ? 'bg-card text-foreground shadow-xs'
+            ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
             : 'text-muted-foreground hover:text-foreground',
         )}
         title="Mode Terang"
@@ -58,9 +58,9 @@ export function ThemeToggle({ compact = false }: ThemeToggleProps) {
         onClick={() => setTheme('dark')}
         aria-pressed={theme === 'dark'}
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer',
+          'inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-xs font-medium transition',
           theme === 'dark'
-            ? 'bg-card text-foreground shadow-xs'
+            ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
             : 'text-muted-foreground hover:text-foreground',
         )}
         title="Mode Gelap"

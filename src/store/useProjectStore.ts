@@ -2554,9 +2554,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const nextNodes = prev.nodes.map((node) => {
           if (node.id === id && node.type === 'endpoint') {
             const nextCrud = partial.crud ?? node.data.crud;
+            const hasPaginationPatch = Object.prototype.hasOwnProperty.call(partial, 'pagination');
             const nextPagination = !nextCrud.includes('read')
               ? undefined
-              : partial.pagination !== undefined
+              : hasPaginationPatch
                 ? sanitizeEndpointPagination(partial.pagination)
                 : node.data.pagination;
             const mergedData: EndpointNodeData = {

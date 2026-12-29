@@ -15,6 +15,7 @@ import {
 } from '../src/shared/prompts';
 import { NEXTJS_PRISMA_PRESET } from '../src/shared/stackMode';
 import type { EndpointNodeData, VcmNode, VcmProject } from '../src/shared/types';
+import { useProjectStore } from '../src/store/useProjectStore';
 
 function makePaginationProject(): VcmProject {
   return {
@@ -200,5 +201,70 @@ describe('endpoint pagination', () => {
 
     const events = diffProjectHistoryEvents(proj, cursorProj, '2026-12-27T10:00:00Z');
     expect(events.some((e) => e.type === 'endpoint.params_updated')).toBe(true);
+  });
+});
+
+describe('useProjectStore endpoint pagination toggle lifecycle', () => {
+  it('enables, updates, preserves on unrelated edits, disables, and strips on read removal', () => {
+    const project = makePaginationProject();
+    const epNode = project.nodes.find((n) => n.id === 'ep1') as VcmNode<EndpointNodeData>;
+    delete epNode.data.pagination;
+
+    useProjectStore.setState({
+      folderPath: null,
+      project,
+      selectedNodeId: null,
+      selectedEdgeId: null,
+    });
+
+    const getEp = () =>
+      useProjectStore
+        .getState()
+        .project!.nodes.find((n) => n.id === 'ep1') as VcmNode<EndpointNodeData>;
+
+    // 1. Enable pagination
+    useProjectStore
+      .getState()
+      .updateEndpointData('ep1', { pagination: createDefaultEndpointPagination('offset') });
+    expect(getEp().data.pagination).toEqual({
+      enabled: true,
+      style: 'offset',
+      defaultLimit: 20,
+      maxLimit: 100,
+    });
+
+    // 2. Update pagination config & verify unrelated edit keeps it intact
+    useProjectStore.getState().updateEndpointData('ep1', {
+      pagination: { enabled: true, style: 'cursor', defaultLimit: 10, maxLimit: 40 },
+    });
+    expect(getEp().data.pagination).toEqual({
+      enabled: true,
+      style: 'cursor',
+      defaultLimit: 10,
+      maxLimit: 40,
+    });
+
+    useProjectStore.getState().updateEndpointData('ep1', { name: 'Daftar Produk v2' });
+    expect(getEp().data.name).toBe('Daftar Produk v2');
+    expect(getEp().data.pagination).toEqual({
+      enabled: true,
+      style: 'cursor',
+      defaultLimit: 10,
+      maxLimit: 40,
+    });
+
+    // 3. Disable pagination via explicit { pagination: undefined }
+    useProjectStore.getState().updateEndpointData('ep1', { pagination: undefined });
+    expect(getEp().data.pagination).toBeUndefined();
+    expect(getActiveEndpointPagination(getEp().data)).toBeNull();
+
+    // 4. Re-enable then remove 'read' CRUD -> pagination must clear
+    useProjectStore
+      .getState()
+      .updateEndpointData('ep1', { pagination: createDefaultEndpointPagination('offset') });
+    expect(getActiveEndpointPagination(getEp().data)?.style).toBe('offset');
+    useProjectStore.getState().updateEndpointData('ep1', { crud: ['create'] });
+    expect(getEp().data.pagination).toBeUndefined();
+    expect(getActiveEndpointPagination(getEp().data)).toBeNull();
   });
 });

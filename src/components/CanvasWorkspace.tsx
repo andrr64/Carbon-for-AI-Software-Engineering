@@ -18,10 +18,8 @@ import {
 } from '@xyflow/react';
 import {
   Bell,
-  Box,
   Copy,
   Database,
-  FolderKanban,
   GripVertical,
   Monitor,
   Plus,
@@ -214,28 +212,28 @@ interface ZoneVisualStyle {
 const ZONE_VISUALS: Record<ZoneKey, ZoneVisualStyle> = {
   browser: {
     laneClass:
-      'border-x border-sky-500/25 bg-sky-500/[0.09] dark:border-sky-400/20 dark:bg-sky-500/[0.09]',
+      'border-x border-sky-500/24 bg-sky-500/[0.095] dark:border-sky-400/24 dark:bg-sky-500/[0.11]',
     headerClass:
-      'border-sky-300 bg-sky-100 text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100',
-    iconClass: 'text-sky-600 dark:text-sky-400',
+      'border-[#bae6fd] bg-[#e0f2fe] text-[#0c4a6e] dark:border-[#0c4a6e] dark:bg-[#082f49] dark:text-[#e0f2fe]',
+    iconClass: 'text-[#0369a1] dark:text-[#7dd3fc]',
     resizeHoverClass: 'group-hover:bg-sky-500/70 dark:group-hover:bg-sky-400/70',
     Icon: Monitor,
   },
   server: {
     laneClass:
-      'border-x border-violet-500/25 bg-violet-500/[0.09] dark:border-violet-400/20 dark:bg-violet-500/[0.09]',
+      'border-x border-violet-500/24 bg-violet-500/[0.09] dark:border-violet-400/24 dark:bg-violet-500/[0.11]',
     headerClass:
-      'border-violet-300 bg-violet-100 text-violet-950 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-100',
-    iconClass: 'text-violet-600 dark:text-violet-400',
+      'border-[#ddd6fe] bg-[#ede9fe] text-[#3b0764] dark:border-[#4c1d95] dark:bg-[#2e1065] dark:text-[#ede9fe]',
+    iconClass: 'text-[#5b21b6] dark:text-[#d8b4fe]',
     resizeHoverClass: 'group-hover:bg-violet-500/70 dark:group-hover:bg-violet-400/70',
     Icon: Server,
   },
   database: {
     laneClass:
-      'border-x border-emerald-500/25 bg-emerald-500/[0.09] dark:border-emerald-400/20 dark:bg-emerald-500/[0.09]',
+      'border-x border-emerald-500/24 bg-emerald-500/[0.09] dark:border-emerald-400/24 dark:bg-emerald-500/[0.105]',
     headerClass:
-      'border-emerald-300 bg-emerald-100 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100',
-    iconClass: 'text-emerald-600 dark:text-emerald-400',
+      'border-[#a7f3d0] bg-[#d1fae5] text-[#064e3b] dark:border-[#065f46] dark:bg-[#022c22] dark:text-[#d1fae5]',
+    iconClass: 'text-[#047857] dark:text-[#6ee7b7]',
     resizeHoverClass: 'group-hover:bg-emerald-500/70 dark:group-hover:bg-emerald-400/70',
     Icon: Database,
   },
@@ -251,56 +249,33 @@ const ADD_NODE_BUTTON_CONFIG: Record<
   {
     label: string;
     title: string;
-    Icon: LucideIcon;
-    hoverClass: string;
-    plusBadgeClass: string;
     iconClass: string;
   }
 > = {
   page: {
     label: 'Halaman',
     title: 'Tambah halaman baru',
-    Icon: Monitor,
-    hoverClass: 'hover:border-sky-500/50 hover:bg-sky-500/[0.06]',
-    plusBadgeClass:
-      'bg-sky-500/12 text-sky-600 group-hover:bg-sky-500 group-hover:text-white dark:bg-sky-500/20 dark:text-sky-300',
-    iconClass: 'text-sky-600 dark:text-sky-400',
+    iconClass: 'text-[#0369a1] dark:text-[#7dd3fc]',
   },
   page_context: {
     label: 'Konteks Halaman',
     title: 'Tambah grup halaman beserta awalan URL (mis. /admin, /karyawan)',
-    Icon: FolderKanban,
-    hoverClass: 'hover:border-sky-500/50 hover:bg-sky-500/[0.06]',
-    plusBadgeClass:
-      'bg-sky-500/12 text-sky-700 group-hover:bg-sky-600 group-hover:text-white dark:bg-sky-500/20 dark:text-sky-300',
-    iconClass: 'text-sky-700 dark:text-sky-400',
+    iconClass: 'text-[#0369a1] dark:text-[#7dd3fc]',
   },
   endpoint: {
     label: 'Proses Server',
     title: 'Tambah proses server baru',
-    Icon: Server,
-    hoverClass: 'hover:border-violet-500/50 hover:bg-violet-500/[0.06]',
-    plusBadgeClass:
-      'bg-violet-500/12 text-violet-600 group-hover:bg-violet-500 group-hover:text-white dark:bg-violet-500/20 dark:text-violet-300',
-    iconClass: 'text-violet-600 dark:text-violet-400',
+    iconClass: 'text-[#5b21b6] dark:text-[#d8b4fe]',
   },
   bounded_context: {
     label: 'Konteks Server',
     title: 'Tambah grup proses server',
-    Icon: Box,
-    hoverClass: 'hover:border-indigo-500/50 hover:bg-indigo-500/[0.06]',
-    plusBadgeClass:
-      'bg-indigo-500/12 text-indigo-600 group-hover:bg-indigo-500 group-hover:text-white dark:bg-indigo-500/20 dark:text-indigo-300',
-    iconClass: 'text-indigo-600 dark:text-indigo-400',
+    iconClass: 'text-[#5b21b6] dark:text-[#d8b4fe]',
   },
   database: {
     label: 'Tabel Data',
     title: 'Tambah tabel database baru',
-    Icon: Database,
-    hoverClass: 'hover:border-emerald-500/50 hover:bg-emerald-500/[0.06]',
-    plusBadgeClass:
-      'bg-emerald-500/12 text-emerald-600 group-hover:bg-emerald-500 group-hover:text-white dark:bg-emerald-500/20 dark:text-emerald-300',
-    iconClass: 'text-emerald-600 dark:text-emerald-400',
+    iconClass: 'text-[#047857] dark:text-[#6ee7b7]',
   },
 };
 
@@ -311,24 +286,16 @@ function AddNodeButton({
   type: VcmNodeType;
   onClick: () => void;
 }) {
-  const { label, title, Icon, hoverClass, plusBadgeClass, iconClass } =
-    ADD_NODE_BUTTON_CONFIG[type];
+  const { label, title, iconClass } = ADD_NODE_BUTTON_CONFIG[type];
   return (
     <button
       type="button"
       onClick={onClick}
       title={title}
-      className={`group inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-card py-1 pl-1.5 pr-3 text-xs font-medium text-foreground shadow-2xs transition-all active:scale-[0.98] ${hoverClass}`}
+      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[9px] bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent active:scale-[0.98]"
     >
-      <span
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors ${plusBadgeClass}`}
-      >
-        <Plus className="h-3 w-3" strokeWidth={2.5} />
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <Icon className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
-        <span>{label}</span>
-      </span>
+      <Plus className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} strokeWidth={2.3} aria-hidden="true" />
+      <span>{label}</span>
     </button>
   );
 }
@@ -397,9 +364,9 @@ function StickyZoneHeaders({
                       onPointerDown={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       title={quickAdd.title}
-                      className="pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card/90 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-2xs transition-colors hover:bg-card"
+                      className="pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-[8px] border border-black/[0.08] bg-card px-2 py-0.5 text-[11px] font-medium text-foreground shadow-2xs transition-colors hover:bg-secondary dark:border-white/[0.12]"
                     >
-                      <Plus className="h-3 w-3" />
+                      <Plus className="h-3 w-3" aria-hidden="true" />
                       <span>{quickAdd.label}</span>
                     </button>
                   )}
@@ -408,13 +375,12 @@ function StickyZoneHeaders({
                     <div
                       role="separator"
                       aria-orientation="vertical"
-                      title="Seret untuk memperlebar atau mempersempit layer"
+                      title={`Seret untuk memperlebar atau mempersempit layer (${metric.width}px)`}
                       onPointerDown={(e) => onStartResize(item.key, e)}
                       onMouseDown={(e) => e.stopPropagation()}
-                      className="pointer-events-auto flex shrink-0 cursor-col-resize items-center gap-1 rounded px-1.5 py-1 font-mono text-[10px] opacity-75 transition hover:bg-background/40 hover:opacity-100"
+                      className="pointer-events-auto flex shrink-0 cursor-col-resize items-center rounded-md p-1 opacity-70 transition hover:bg-background/40 hover:opacity-100"
                     >
-                      <span>{metric.width}px</span>
-                      <GripVertical className="h-3 w-3" />
+                      <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                     </div>
                   )}
                 </div>
@@ -2221,20 +2187,12 @@ function CanvasInner() {
           )}
 
           {rfNodes.length > 0 && !hasSelection && (
-            <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-[11px] text-muted-foreground shadow sm:flex">
+            <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-black/[0.06] bg-card px-3.5 py-1.5 text-[11px] text-muted-foreground shadow-xs sm:flex dark:border-white/[0.09]">
               <span>
                 {isStatic
-                  ? 'Klik halaman atau garis untuk buka Panel Properti'
-                  : 'Klik elemen atau garis untuk buka Panel Properti'}
+                  ? 'Klik halaman untuk atur properti · Shift+Klik pilih banyak · Del hapus'
+                  : 'Klik kartu untuk atur properti · Shift+Klik pilih banyak · Del hapus'}
               </span>
-              <span className="opacity-40">•</span>
-              <span>Shift+Klik pilih banyak</span>
-              <span className="opacity-40">•</span>
-              <span>Klik kanan untuk menu</span>
-              <span className="opacity-40">•</span>
-              <span>Del untuk hapus</span>
-              <span className="opacity-40">•</span>
-              <span>Esc batal pilih</span>
             </div>
           )}
 
@@ -2248,24 +2206,17 @@ function CanvasInner() {
           {!isStatic && (
             <div
               aria-label="Komponen sistem wajib layer Browser"
-              className="pointer-events-none absolute top-12 left-3 z-20 flex flex-wrap items-center gap-2 select-none"
+              className="pointer-events-none absolute top-12 left-3 z-20 flex flex-wrap items-center gap-1.5 select-none"
             >
               <button
                 type="button"
                 onClick={() => setNotifierModalOpen(true)}
-                title="Klik untuk membuka preview kondisi Notifier API dan prompt AI kustom desain"
-                className="pointer-events-auto flex max-w-[205px] cursor-pointer items-center gap-2 rounded-lg border border-sky-500/35 bg-card/95 px-2.5 py-1.5 text-left shadow-sm backdrop-blur-[2px] transition-colors hover:border-sky-500/70 hover:bg-sky-500/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                title={`Notifier API (${notifierSummary}) — klik untuk atur preview dan prompt AI`}
+                className="pointer-events-auto inline-flex max-w-[205px] cursor-pointer items-center gap-1.5 rounded-full border border-black/[0.07] bg-card px-3 py-1 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-white/[0.1] dark:shadow-none"
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300">
-                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[11px] font-semibold leading-tight text-foreground">
-                    Notifier API
-                  </span>
-                  <span className="block truncate text-[10px] leading-tight text-muted-foreground">
-                    {notifierSummary}
-                  </span>
+                <Bell className="h-3.5 w-3.5 shrink-0 text-[#0369a1] dark:text-[#7dd3fc]" aria-hidden="true" />
+                <span className="truncate">
+                  Notifier: {project.browserSystem?.notifier.enabled === false ? 'Nonaktif' : 'Aktif'}
                 </span>
               </button>
 
@@ -2273,31 +2224,25 @@ function CanvasInner() {
                 type="button"
                 onClick={() => setSelectedSystemComponent('auth_gate')}
                 aria-pressed={selectedSystemComponent === 'auth_gate'}
-                title="Klik untuk mengatur halaman Gate (Login) dan auto-redirect berdasarkan Role"
-                className={`pointer-events-auto flex max-w-[215px] cursor-pointer items-center gap-2 rounded-lg border bg-card/95 px-2.5 py-1.5 text-left shadow-sm backdrop-blur-[2px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                title={`Auth Gate (${authGateSummary.label}) — klik untuk mengatur halaman Gate (Login) dan redirect Role`}
+                className={`pointer-events-auto inline-flex max-w-[225px] cursor-pointer items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs font-medium shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:shadow-none ${
                   selectedSystemComponent === 'auth_gate'
-                    ? 'border-amber-500 ring-2 ring-amber-500/30'
+                    ? 'border-primary text-foreground ring-2 ring-primary/25'
                     : authGateSummary.needsGateWarning
-                      ? 'border-amber-500/55 hover:border-amber-500'
-                      : 'border-border hover:border-amber-500/60 hover:bg-amber-500/[0.05]'
+                      ? 'border-amber-500/55 text-amber-800 dark:text-amber-200'
+                      : 'border-black/[0.07] text-foreground dark:border-white/[0.1]'
                 }`}
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[11px] font-semibold leading-tight text-foreground">
-                    Auth Gate
-                  </span>
-                  <span
-                    className={`block truncate text-[10px] leading-tight ${
-                      authGateSummary.needsGateWarning
-                        ? 'font-medium text-amber-700 dark:text-amber-300'
-                        : 'text-muted-foreground'
-                    }`}
-                  >
-                    {authGateSummary.label}
-                  </span>
+                <ShieldCheck
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    authGateSummary.needsGateWarning
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-[#0369a1] dark:text-[#7dd3fc]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  Auth Gate: {authGateSummary.label.replace(/^Gate:\s*/i, '')}
                 </span>
               </button>
             </div>

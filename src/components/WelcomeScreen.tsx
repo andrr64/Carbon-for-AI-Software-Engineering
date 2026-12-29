@@ -177,11 +177,11 @@ export function WelcomeScreen({ onOpenAbout }: WelcomeScreenProps) {
               Belum ada riwayat proyek. Pilih folder kosong di atas untuk memulai.
             </div>
           ) : (
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-[14px] border border-black/[0.06] bg-card dark:border-white/[0.09]">
               {recentProjects.map((item) => (
                 <div
                   key={item.folderPath}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/80 px-4 py-2.5 transition hover:border-ring"
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/60"
                 >
                   <button
                     type="button"

@@ -4,49 +4,49 @@
 
 /* Carbon Paper (Light Mode) */
 :root {
-  --background: #f8f8f7;
-  --foreground: #141416;
+  --background: #f2f2f7;
+  --foreground: #1c1c1e;
   --card: #ffffff;
-  --card-foreground: #141416;
+  --card-foreground: #1c1c1e;
   --popover: #ffffff;
-  --popover-foreground: #141416;
-  --primary: #141416;
-  --primary-foreground: #f8f8f7;
-  --secondary: #f1f1ef;
-  --secondary-foreground: #141416;
-  --muted: #efefe9;
-  --muted-foreground: #52525b;
-  --accent: #ecece8;
-  --accent-foreground: #141416;
+  --popover-foreground: #1c1c1e;
+  --primary: #0051d5;
+  --primary-foreground: #ffffff;
+  --secondary: #efeff4;
+  --secondary-foreground: #1c1c1e;
+  --muted: #e5e5ea;
+  --muted-foreground: #545458;
+  --accent: #e5e5ea;
+  --accent-foreground: #1c1c1e;
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
-  --border: #e5e5e3;
-  --input: #8e8e93;
-  --ring: #52525b;
-  --radius: 0.5rem;
+  --border: #e5e5ea;
+  --input: #76767b;
+  --ring: #0051d5;
+  --radius: 0.5625rem;
 }
 
 /* Raw Carbon (Dark Mode) */
 .dark {
-  --background: #0b0b0d;
-  --foreground: #f4f4f5;
-  --card: #141417;
-  --card-foreground: #f4f4f5;
-  --popover: #141417;
-  --popover-foreground: #f4f4f5;
-  --primary: #f4f4f5;
-  --primary-foreground: #0b0b0d;
-  --secondary: #1c1c20;
-  --secondary-foreground: #f4f4f5;
-  --muted: #1c1c20;
-  --muted-foreground: #a1a1aa;
-  --accent: #242429;
-  --accent-foreground: #f4f4f5;
+  --background: #09090b;
+  --foreground: #f2f2f7;
+  --card: #1c1c1e;
+  --card-foreground: #f2f2f7;
+  --popover: #1c1c1e;
+  --popover-foreground: #f2f2f7;
+  --primary: #64a8ff;
+  --primary-foreground: #001d4a;
+  --secondary: #2c2c2e;
+  --secondary-foreground: #f2f2f7;
+  --muted: #2c2c2e;
+  --muted-foreground: #aeaeb2;
+  --accent: #3a3a3c;
+  --accent-foreground: #f2f2f7;
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
-  --border: #26262a;
-  --input: #64646d;
-  --ring: #71717a;
+  --border: #38383a;
+  --input: #767680;
+  --ring: #64a8ff;
 }
 
 @theme inline {
@@ -97,6 +97,19 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  label:has(input[type="checkbox"]:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  :is(button, input, select, textarea):disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -112,16 +125,12 @@
 
 .carbon-backdrop {
   background-color: var(--background);
-  background-image:
-    radial-gradient(circle at 50% 0%, rgb(113 113 122 / 0.08), transparent 55%),
-    radial-gradient(rgb(113 113 122 / 0.16) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px;
+  background-image: radial-gradient(rgb(84 84 88 / 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .dark .carbon-backdrop {
-  background-image:
-    radial-gradient(circle at 50% 0%, rgb(255 255 255 / 0.04), transparent 55%),
-    radial-gradient(rgb(255 255 255 / 0.08) 1px, transparent 1px);
+  background-image: radial-gradient(rgb(255 255 255 / 0.10) 1px, transparent 1px);
 }
 
 .react-flow__node {
@@ -150,9 +159,9 @@
 .react-flow__controls {
   background: var(--card) !important;
   border: 1px solid var(--border) !important;
-  border-radius: 0.5rem !important;
+  border-radius: 14px !important;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
 }
 
 .react-flow__controls-button {
@@ -169,5 +178,6 @@
 .react-flow__minimap {
   background: var(--card) !important;
   border: 1px solid var(--border) !important;
-  border-radius: 0.5rem !important;
+  border-radius: 14px !important;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
 }

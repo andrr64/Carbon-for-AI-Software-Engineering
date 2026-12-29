@@ -223,8 +223,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
   };
 
   return (
-    <header className="grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-card px-3">
-      {/* Left: back + logo + project title + quiet sync state */}
+    <header className="grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-card/85 px-3 backdrop-blur-md">
       <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
@@ -284,19 +283,18 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         </div>
       </div>
 
-      {/* Center: clean single-line 2-tab switcher */}
       <nav
         aria-label="Navigasi utama"
-        className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
+        className="flex shrink-0 items-center gap-0.5 rounded-[9px] bg-muted p-0.5"
       >
         <button
           type="button"
           onClick={() => setActiveTab('prd')}
           aria-current={activeTab === 'prd' ? 'page' : undefined}
           className={cn(
-            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition',
+            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 py-1 text-xs font-medium transition',
             activeTab === 'prd'
-              ? 'bg-card text-foreground shadow-xs'
+              ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
@@ -308,9 +306,9 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
           onClick={() => setActiveTab('canvas')}
           aria-current={activeTab === 'canvas' ? 'page' : undefined}
           className={cn(
-            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition',
+            'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 py-1 text-xs font-medium transition',
             activeTab === 'canvas'
-              ? 'bg-card text-foreground shadow-xs'
+              ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
@@ -324,7 +322,6 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         </button>
       </nav>
 
-      {/* Right: primary actions + compact utility icons */}
       <div className="flex shrink-0 items-center justify-end gap-1.5">
         {migration && (
           <Button
@@ -348,7 +345,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         <div
           role="group"
           aria-label="Riwayat perubahan kanvas"
-          className="flex shrink-0 items-center rounded-lg border border-border bg-background p-0.5"
+          className="flex shrink-0 items-center rounded-[9px] bg-secondary p-0.5"
         >
           <Button
             type="button"
@@ -358,7 +355,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
             onClick={undo}
             aria-label="Urungkan perubahan"
             title="Urungkan (Ctrl+Z)"
-            className="h-7 w-7"
+            className="h-7 w-7 rounded-[7px]"
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -370,7 +367,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
             onClick={redo}
             aria-label="Ulangi perubahan"
             title="Ulangi (Ctrl+Y)"
-            className="h-7 w-7"
+            className="h-7 w-7 rounded-[7px]"
           >
             <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -379,7 +376,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         <div
           role="group"
           aria-label="Kontrol server pengembangan"
-          className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
+          className="flex shrink-0 items-center gap-0.5 rounded-[9px] bg-secondary p-0.5"
         >
           {!isDevRunningOrTransition ? (
             <Button
@@ -390,7 +387,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
               onClick={() => void handleRunDev()}
               aria-label="Jalankan npm run dev"
               title="Jalankan npm run dev"
-              className="h-7 gap-1 px-2 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200"
+              className="h-7 gap-1 rounded-[7px] px-2 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200"
             >
               <Play className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
               <span className="hidden xl:inline">Run</span>
@@ -405,7 +402,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
                 onClick={() => folderPath && void stopDev(folderPath)}
                 aria-label="Hentikan server"
                 title="Hentikan server (Stop)"
-                className="h-7 gap-1 px-2 text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                className="h-7 gap-1 rounded-[7px] px-2 text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
               >
                 <Square className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
                 <span className="hidden xl:inline">Stop</span>
@@ -418,7 +415,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
                 onClick={() => folderPath && void restartDev(folderPath)}
                 aria-label="Restart server"
                 title="Restart (npm run dev)"
-                className="h-7 w-7"
+                className="h-7 w-7 rounded-[7px]"
               >
                 <RotateCw
                   className={cn('h-3.5 w-3.5', devBusy && 'animate-spin')}
@@ -433,7 +430,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
                   onClick={() => void handleOpenLocalWebsite()}
                   aria-label={`Buka website ${devUrl}`}
                   title={`Buka website (${devUrl})`}
-                  className="h-7 gap-1 px-2 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
+                  className="h-7 gap-1 rounded-[7px] px-2 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
                 >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden xl:inline">Buka Web</span>
@@ -457,9 +454,9 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
                   : 'Tampilkan Console'
             }
             className={cn(
-              'relative h-7 w-7',
+              'relative h-7 w-7 rounded-[7px]',
               consoleOpen
-                ? 'bg-accent text-foreground'
+                ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -484,7 +481,7 @@ export function TopBar({ onOpenAbout }: TopBarProps) {
         </div>
 
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           onClick={() => void handleCopyBootstrap()}
           aria-label="Salin Prompt Bootstrap"

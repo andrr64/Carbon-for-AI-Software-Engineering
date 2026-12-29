@@ -15,6 +15,7 @@ import {
 import { formatPageSectionsPromptBlock, getPageSections } from './pageSections';
 import { PROJECT_PATHS } from './projectStructure';
 import {
+  buildPayloadTransportSecurityLines,
   buildUntrustedDataBoundaryNote,
   formatPasswordHashPromptLines,
 } from './prompts';
@@ -257,6 +258,8 @@ export function generateStackMigrationSteps(
           '',
           ...serverZodLines,
           '',
+          ...buildPayloadTransportSecurityLines(),
+          '',
           ...endpointSecurityLines,
           '',
           ...frontendSecurityLines,
@@ -462,6 +465,7 @@ export function generateStackMigrationSteps(
         ...(hasBackendConnections
           ? [...(dbMigrationLines.length > 0 ? [...dbMigrationLines, ''] : []), ...endpointSecurityLines, '']
           : []),
+        ...(!targetIsStatic ? [...buildPayloadTransportSecurityLines(), ''] : []),
         ...frontendSecurityLines,
         '',
         ...antiHallucinationLines,

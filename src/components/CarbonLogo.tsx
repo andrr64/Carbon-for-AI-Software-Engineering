@@ -15,7 +15,7 @@ export function CarbonLogo({ size = 'md', className }: CarbonLogoProps) {
   return (
     <div
       className={cn(
-        'inline-flex shrink-0 items-center justify-center border border-border bg-primary text-primary-foreground shadow-sm',
+        'inline-flex shrink-0 items-center justify-center border border-[#2e2e33] bg-[#141416] text-[#f8f8f7] shadow-sm',
         SIZE_CLASSES[size],
         className,
       )}

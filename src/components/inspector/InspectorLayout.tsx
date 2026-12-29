@@ -44,7 +44,7 @@ export function InspectorCard({
   return (
     <section
       className={cn(
-        'space-y-4 rounded-xl border border-border bg-card p-4 shadow-2xs dark:border-white/[0.09]',
+        'space-y-4 rounded-[14px] border border-black/[0.06] bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/[0.09] dark:shadow-none',
         className,
       )}
     >
@@ -138,40 +138,37 @@ export function InspectorLayout({
       </header>
 
       {tabs && tabs.length > 0 && (
-        <div
-          role="tablist"
-          className="flex shrink-0 items-center gap-5 border-b border-border bg-card px-5"
-        >
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTab;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => onTabChange?.(tab.id)}
-                className={cn(
-                  'relative -mb-px inline-flex cursor-pointer items-center gap-1.5 border-b-2 py-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                  isActive
-                    ? 'border-foreground text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {tab.icon && (
-                  <span className={cn('shrink-0', isActive ? 'text-foreground' : 'text-muted-foreground')}>
-                    {tab.icon}
-                  </span>
-                )}
-                <span>{tab.label}</span>
-                {tab.count !== undefined && tab.count > 0 && (
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="shrink-0 border-b border-border bg-card px-4 py-2">
+          <div
+            role="tablist"
+            className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-[9px] bg-muted p-0.5"
+          >
+            {tabs.map((tab) => {
+              const isActive = tab.id === activeTab;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => onTabChange?.(tab.id)}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center justify-center gap-1 rounded-[7px] px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    isActive
+                      ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <span className="truncate">{tab.label}</span>
+                  {tab.count !== undefined && tab.count > 0 && (
+                    <span className="font-mono text-[10px] opacity-75">
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -180,13 +177,13 @@ export function InspectorLayout({
           className={cn(
             'flex shrink-0 items-center justify-between gap-2 border-b px-5 py-2.5 text-xs',
             syncStatus === 'synced'
-              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-950 dark:text-amber-200',
+              ? 'border-border bg-card/60 text-muted-foreground'
+              : 'border-amber-500/25 bg-amber-500/10 text-amber-950 dark:text-amber-200',
           )}
         >
           <span className="flex min-w-0 items-center gap-1.5 font-medium">
             {syncStatus === 'synced' ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             ) : (
               <Clock className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
             )}
@@ -200,7 +197,7 @@ export function InspectorLayout({
             <button
               type="button"
               onClick={() => onSyncStatusChange('pending')}
-              className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-emerald-800 underline-offset-2 transition-colors hover:bg-emerald-500/15 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-200"
+              className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-foreground/80 underline-offset-2 transition-colors hover:bg-secondary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Tandai perlu update
             </button>
@@ -208,7 +205,7 @@ export function InspectorLayout({
             <button
               type="button"
               onClick={() => onSyncStatusChange('synced')}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-emerald-600/40 bg-card px-2.5 py-1 text-[11px] font-semibold text-emerald-800 shadow-2xs transition-colors hover:bg-emerald-500/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-emerald-400/40 dark:text-emerald-300"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[7px] border border-emerald-600/35 bg-card px-2.5 py-1 text-[11px] font-semibold text-emerald-800 shadow-2xs transition-colors hover:bg-emerald-500/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-emerald-400/40 dark:text-emerald-300"
             >
               <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>Tandai OK</span>

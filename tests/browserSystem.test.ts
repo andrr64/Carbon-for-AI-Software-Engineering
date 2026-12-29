@@ -5,11 +5,17 @@ import {
   normalizeBrowserSystemConfig,
   pruneBrowserSystemReferences,
 } from '../src/shared/browserSystem';
+import { generateAgentInstructionsMarkdown } from '../src/shared/generators';
+import { generateStackMigrationSteps } from '../src/shared/migrationPrompts';
 import {
   generateBootstrapPrompt,
   generateBrowserAuthGatePrompt,
   generateBrowserNotifierPrompt,
   generateBuildEndpointPrompt,
+  generateBuildPageContextPrompt,
+  generateBuildPagePrompt,
+  generateBuildServerContextPrompt,
+  generateFeatureSlicePrompt,
 } from '../src/shared/prompts';
 import { NEXTJS_PRISMA_PRESET } from '../src/shared/stackMode';
 import type { EndpointParam, VcmProject } from '../src/shared/types';
@@ -154,11 +160,60 @@ function makeProject(): VcmProject {
 
 describe('browserSystem & payload transport security', () => {
   it('detects sensitive fields in URL query/path and write-only query params', () => {
-    expect(isSensitiveParamName('nik')).toBe(true);
-    expect(isSensitiveParamName('password')).toBe(true);
-    expect(isSensitiveParamName('user_token')).toBe(true);
-    expect(isSensitiveParamName('cari')).toBe(false);
-    expect(isSensitiveParamName('halaman')).toBe(false);
+    const sensitiveNames = [
+      // Auth & credentials
+      'username',
+      'user_name',
+      'password',
+      'kata_sandi',
+      'kode_otp',
+      'mfa',
+      'pin',
+      'user_pin',
+      // Personal / account registration PII
+      'nik',
+      'no_nik',
+      'no_ktp',
+      'no_kk',
+      'email',
+      'no_hp',
+      'alamat',
+      'address',
+      'tanggal_lahir',
+      'dob',
+      'nama_lengkap',
+      'paspor',
+      'bpjs',
+      // Tokens, secrets & financial
+      'user_token',
+      'jwt',
+      'cookie',
+      'private_key',
+      'no_rekening',
+      'cvc',
+      'card_number',
+      'gaji',
+    ];
+    for (const name of sensitiveNames) {
+      expect(isSensitiveParamName(name), `expected ${name} to be sensitive`).toBe(true);
+    }
+
+    const safeReadNames = [
+      'cari',
+      'halaman',
+      'nama',
+      'page',
+      'limit',
+      'cursor',
+      'sort',
+      'order',
+      'status',
+      'kategori',
+      'simple',
+    ];
+    for (const name of safeReadNames) {
+      expect(isSensitiveParamName(name), `expected ${name} to be non-sensitive`).toBe(false);
+    }
 
     const params: EndpointParam[] = [
       { id: '1', name: 'nik', in: 'query', type: 'string', required: true, example: '' },
@@ -252,5 +307,124 @@ describe('browserSystem & payload transport security', () => {
     expect(prompt).toContain('`/api/me`');
     expect(prompt).toContain('single-slash internal path');
     expect(prompt).toContain('<MANDATORY_PAYLOAD_TRANSPORT_SECURITY');
+  });
+
+  it('enforces JSON body transport security across server, frontend, agents, and migration prompts without HTTP verb leakage', () => {
+    const project = makeProject();
+    // Add server context, page context, connected login endpoint (crud: read + unsafe query params)
+    project.nodes.push(
+      {
+        id: 'bc_auth',
+        type: 'bounded_context',
+        position: { x: 640, y: 40 },
+        data: { kind: 'bounded_context', name: 'Auth', description: 'Autentikasi', color: '#4f46e5' },
+      },
+      {
+        id: 'pc_auth',
+        type: 'page_context',
+        position: { x: 20, y: 40 },
+        data: { kind: 'page_context', name: 'Auth Pages', description: 'Halaman masuk', color: '#0ea5e9' },
+      },
+      {
+        id: 'ep_unsafe_login',
+        type: 'endpoint',
+        position: { x: 680, y: 500 },
+        data: {
+          kind: 'endpoint',
+          name: 'Unsafe Login Read',
+          boundedContextId: 'bc_auth',
+          crud: ['read'],
+          access: { visibility: 'public', allRoles: false, roleIds: [] },
+          description: 'Cek login',
+          validationRules: '',
+          expectedResult: 'Sesi dibuat',
+          params: [
+            { id: 'u1', name: 'username', in: 'query', type: 'string', required: true, example: '' },
+            { id: 'u2', name: 'password', in: 'query', type: 'string', required: true, example: '' },
+          ],
+        },
+      },
+      {
+        id: 'p_connected_login',
+        type: 'page',
+        position: { x: 40, y: 450 },
+        data: {
+          kind: 'page',
+          name: 'Connected Login',
+          slugCode: 'connected-login',
+          pageContextId: 'pc_auth',
+          description: 'Form masuk',
+          access: { visibility: 'public', allRoles: false, roleIds: [] },
+          images: [],
+        },
+      },
+    );
+    project.edges.push({
+      id: 'slice_login',
+      source: 'p_connected_login',
+      target: 'ep_unsafe_login',
+      kind: 'page_to_endpoint',
+      status: 'todo',
+    });
+
+    const promptsToCheck = [
+      generateBuildEndpointPrompt(project, 'ep_unsafe_login'),
+      generateBuildServerContextPrompt(project, 'bc_auth'),
+      generateFeatureSlicePrompt(project, 'slice_login'),
+      generateBuildPagePrompt(project, 'p_connected_login'),
+      generateBuildPagePrompt(project, 'p_login'), // standalone page WITHOUT backend edges
+      generateBuildPageContextPrompt(project, 'pc_auth'),
+      generateBrowserNotifierPrompt(project),
+      generateBrowserAuthGatePrompt(project),
+      generateBootstrapPrompt(project),
+    ];
+
+    for (const p of promptsToCheck) {
+      expect(p).toContain('<MANDATORY_PAYLOAD_TRANSPORT_SECURITY');
+      expect(p).toContain('application/json');
+      expect(p).toContain('username');
+      expect(p).toContain('password');
+      expect(p).toContain('email');
+      expect(p).toContain('nik');
+      expect(p).toContain('alamat');
+      expect(p).toContain('no_rekening');
+      expect(p).toContain('/api/login?username=...&password=...');
+      expect(p).toContain('e.preventDefault()');
+      expect(p).toContain('JSON.stringify');
+      expect(p).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
+    }
+
+    // AGENTS.md rule check
+    const agentsMd = generateAgentInstructionsMarkdown(project, 'AGENTS.md');
+    expect(agentsMd).toContain('Mandatory Payload Transport Security (CWE-598)');
+    expect(agentsMd).toContain('username');
+    expect(agentsMd).toContain('alamat');
+    expect(agentsMd).toContain('no_rekening');
+    expect(agentsMd).toContain('/api/login?username=...&password=...');
+    expect(agentsMd).toContain('e.preventDefault()');
+    expect(agentsMd).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
+
+    // Stack migration prompts (scaffold & convert_page)
+    const migrationSteps = generateStackMigrationSteps(project, 'React + Vite');
+    const scaffoldStep = migrationSteps.find((s) => s.id === 'scaffold')!;
+    const pageStep = migrationSteps.find((s) => s.id === 'page:p_login')!;
+    for (const step of [scaffoldStep, pageStep]) {
+      expect(step.prompt).toContain('<MANDATORY_PAYLOAD_TRANSPORT_SECURITY');
+      expect(step.prompt).toContain('/api/login?username=...&password=...');
+      expect(step.prompt).toContain('e.preventDefault()');
+      expect(step.prompt).not.toMatch(/\b(GET|POST|PUT|DELETE)\b/);
+    }
+
+    // Unsafe read-CRUD login endpoint emits explicit TRANSPORT SECURITY OVERRIDE warning
+    for (const p of [
+      generateBuildEndpointPrompt(project, 'ep_unsafe_login'),
+      generateBuildServerContextPrompt(project, 'bc_auth'),
+      generateFeatureSlicePrompt(project, 'slice_login'),
+      generateBuildPagePrompt(project, 'p_connected_login'),
+      generateBuildPageContextPrompt(project, 'pc_auth'),
+    ]) {
+      expect(p).toContain('TRANSPORT SECURITY OVERRIDE');
+      expect(p).toContain('?username, ?password');
+    }
   });
 });

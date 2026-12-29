@@ -3,11 +3,9 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   CornerDownRight,
   Globe,
   Lock,
-  Server,
 } from 'lucide-react';
 import { getActiveEndpointPagination } from '@/shared/endpointPagination';
 import type { CrudOperation, EndpointNodeData, ProjectLanguage, ProjectRole } from '@/shared/types';
@@ -26,11 +24,9 @@ export interface EndpointNodeRenderData extends Record<string, unknown> {
   highlighted?: boolean;
 }
 
-const CRUD_BADGE_COLORS: Record<CrudOperation, string> = {
-  create: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  read: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
-  update: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  delete: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+const CRUD_LABELS: Record<ProjectLanguage, Record<CrudOperation, string>> = {
+  id: { create: 'Tambah', read: 'Lihat', update: 'Ubah', delete: 'Hapus' },
+  en: { create: 'Create', read: 'Read', update: 'Update', delete: 'Delete' },
 };
 
 export const EndpointNode = memo(function EndpointNode({ data, selected, dragging }: NodeProps) {
@@ -48,19 +44,27 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
   } = data as EndpointNodeRenderData;
   const isPublic = nodeData.access.visibility === 'public';
   const accessLabel = formatAccessSummary(nodeData.access, roles, language);
+  const shortAccessLabel = isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '');
   const isSynced = nodeData.syncStatus === 'synced';
   const pagination = getActiveEndpointPagination(nodeData);
+  const crudLabels = CRUD_LABELS[language];
+  const paramCount = nodeData.params?.length ?? 0;
+
+  const operationLine =
+    nodeData.crud.length === 0
+      ? 'Belum pilih aksi'
+      : nodeData.crud.map((op) => crudLabels[op]).join(' · ');
 
   return (
     <div
-      className={`w-60 rounded-xl border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
-        dragging ? 'scale-[1.02] shadow-xl' : 'shadow-md'
+      className={`w-60 rounded-[14px] border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
+        dragging ? 'scale-[1.02] shadow-lg' : 'shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-none'
       } ${
         dimmed ? 'opacity-30' : 'opacity-100'
       } ${
         selected || highlighted
-          ? 'border-violet-500 ring-2 ring-violet-500/30'
-          : 'border-border hover:border-ring'
+          ? 'border-primary ring-2 ring-primary/25'
+          : 'border-black/[0.08] hover:border-input dark:border-white/[0.1]'
       }`}
     >
       <Handle
@@ -70,126 +74,108 @@ export const EndpointNode = memo(function EndpointNode({ data, selected, draggin
         className="!h-3 !w-3 !border-2 !border-card !bg-violet-500 dark:!bg-violet-400"
       />
 
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">
-          <Server className="h-3 w-3" aria-hidden="true" />
-          Proses
-        </span>
-        <div className="flex min-w-0 items-center gap-1">
-          <span
-            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
-              isSynced
-                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
-            }`}
-            title={isSynced ? 'Sudah di-update (OK)' : 'Perubahan belum di-update ke kode'}
-          >
-            {isSynced ? (
-              <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{isSynced ? 'OK' : 'Perlu update'}</span>
-          </span>
-          <span
-            className={`inline-flex max-w-[92px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              isPublic
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-            }`}
-            title={accessLabel}
-          >
-            {isPublic ? <Globe className="h-2.5 w-2.5 shrink-0" /> : <Lock className="h-2.5 w-2.5 shrink-0" />}
-            <span className="truncate">{isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '')}</span>
-          </span>
-        </div>
-      </div>
-
-      <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>
-
-      {resolvedPath && (
-        <div
-          className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
-          title={
-            hasDuplicatePath
-              ? `${resolvedPath} (alamat API bentrok dengan aksi yang sama)`
-              : parentEndpointName
-                ? `Anak dari ${parentEndpointName} · ${resolvedPath}`
-                : resolvedPath
-          }
-        >
-          {parentEndpointName && (
-            <CornerDownRight
-              className="h-3 w-3 shrink-0 text-violet-600 dark:text-violet-400"
-              aria-hidden="true"
-            />
-          )}
-          <span className="min-w-0 truncate">
-            {parentPrefixPath && resolvedPath.startsWith(parentPrefixPath) ? (
-              <>
-                <span className="font-medium text-violet-700 dark:text-violet-300">
-                  {parentPrefixPath}
-                </span>
-                <span className="text-muted-foreground">
-                  {resolvedPath.slice(parentPrefixPath.length)}
-                </span>
-              </>
-            ) : (
-              <span className="text-muted-foreground">{resolvedPath}</span>
-            )}
-          </span>
-          {hasDuplicatePath && (
-            <AlertTriangle
-              className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
-              aria-label="Alamat API bentrok dengan proses lain"
-            />
-          )}
-        </div>
-      )}
-
-      <div className="mt-1.5 flex flex-wrap gap-1">
-        {nodeData.crud.length === 0 ? (
-          <span className="text-[10px] italic text-muted-foreground">Belum pilih CRUD</span>
-        ) : (
-          nodeData.crud.map((op) => (
-            <span
-              key={op}
-              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${CRUD_BADGE_COLORS[op]}`}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold leading-snug text-foreground">
+            {nodeData.name}
+          </h3>
+          {resolvedPath && (
+            <div
+              className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
+              title={
+                hasDuplicatePath
+                  ? `${resolvedPath} (alamat API bentrok dengan aksi yang sama)`
+                  : parentEndpointName
+                    ? `Anak dari ${parentEndpointName} · ${resolvedPath}`
+                    : resolvedPath
+              }
             >
-              {op}
-            </span>
-          ))
-        )}
-        {pagination && (
+              {parentEndpointName && (
+                <CornerDownRight
+                  className="h-3 w-3 shrink-0 text-[#5b21b6] dark:text-[#d8b4fe]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 truncate">
+                {parentPrefixPath && resolvedPath.startsWith(parentPrefixPath) ? (
+                  <>
+                    <span className="font-medium text-[#5b21b6] dark:text-[#d8b4fe]">
+                      {parentPrefixPath}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {resolvedPath.slice(parentPrefixPath.length)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">{resolvedPath}</span>
+                )}
+              </span>
+              {hasDuplicatePath && (
+                <AlertTriangle
+                  className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-label="Alamat API bentrok dengan proses lain"
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        {isSynced ? (
           <span
-            className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-sky-300"
-            title={
-              pagination.style === 'cursor'
-                ? `Pagination Cursor (?cursor, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
-                : `Pagination Halaman (?page, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
-            }
+            className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+            title="Sudah di-update (OK)"
+            aria-label="Sudah di-update"
           >
-            {pagination.style === 'cursor'
-              ? `Cursor <=${pagination.maxLimit}`
-              : `Page <=${pagination.maxLimit}`}
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        ) : (
+          <span
+            className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200"
+            title="Perubahan belum di-update ke kode"
+          >
+            Perlu update
           </span>
         )}
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground">
-        <span className="truncate">
-          {boundedContextName ? `Kelompok: ${boundedContextName}` : 'Berdiri sendiri'}
+      <p
+        className="mt-2 text-[11px] font-medium text-muted-foreground"
+        title={
+          pagination
+            ? pagination.style === 'cursor'
+              ? `Pagination Cursor (?cursor, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
+              : `Pagination Halaman (?page, ?limit 1..${pagination.maxLimit}, default ${pagination.defaultLimit})`
+            : undefined
+        }
+      >
+        {operationLine}
+        {pagination
+          ? ` · ${pagination.style === 'cursor' ? 'Cursor' : 'Hal'} <= ${pagination.maxLimit}`
+          : ''}
+      </p>
+
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/75 pt-2 text-[10px] text-muted-foreground">
+        <span
+          className="inline-flex min-w-0 items-center gap-1 truncate"
+          title={boundedContextName ? `${accessLabel} · ${boundedContextName}` : accessLabel}
+        >
+          {isPublic ? (
+            <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="truncate">{shortAccessLabel}</span>
         </span>
-        {nodeData.params && nodeData.params.length > 0 && (
+        {paramCount > 0 && (
           <span
-            className="shrink-0 font-mono text-[10px] text-foreground/80"
-            title={nodeData.params
+            className="shrink-0 font-mono text-[10px] text-muted-foreground"
+            title={nodeData.params!
               .map((p) =>
                 p.in === 'body' ? `{${p.name}}` : `${p.in === 'path' ? ':' : '?'}${p.name}`,
               )
               .join(', ')}
           >
-            {nodeData.params.length} param
+            {paramCount} input
           </span>
         )}
       </div>

@@ -1,6 +1,5 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Database } from 'lucide-react';
 import {
   evaluatePasswordHashStrength,
   formatColumnTypeShortLabel,
@@ -23,14 +22,14 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
 
   return (
     <div
-      className={`w-64 rounded-xl border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
-        dragging ? 'scale-[1.02] shadow-xl' : 'shadow-md'
+      className={`w-64 rounded-[14px] border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
+        dragging ? 'scale-[1.02] shadow-lg' : 'shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-none'
       } ${
         dimmed ? 'opacity-30' : 'opacity-100'
       } ${
         selected || highlighted
-          ? 'border-emerald-500 ring-2 ring-emerald-500/30'
-          : 'border-border hover:border-ring'
+          ? 'border-primary ring-2 ring-primary/25'
+          : 'border-black/[0.08] hover:border-input dark:border-white/[0.1]'
       }`}
     >
       <Handle
@@ -40,22 +39,19 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
         className="!h-2.5 !w-2.5 !border-2 !border-card !bg-teal-500 dark:!bg-teal-400"
       />
 
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-          <Database className="h-3 w-3" aria-hidden="true" />
-          Tabel
-        </span>
-        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground/80">
-          PK: {idType}
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="truncate font-mono text-sm font-semibold text-foreground">
+          {nodeData.name}
+        </h3>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          {idType}
         </span>
       </div>
 
-      <h3 className="truncate font-mono text-sm font-semibold text-foreground">{nodeData.name}</h3>
-
-      <div className="mt-2 space-y-1 border-t border-border pt-2">
+      <div className="mt-2 divide-y divide-border/75 border-t border-border/75">
         {previewCols.length === 0 ? (
-          <p className="text-[11px] italic text-muted-foreground">
-            Hanya id ({idType}) & waktu otomatis
+          <p className="py-1.5 text-[11px] italic text-muted-foreground">
+            Hanya id ({idType}) &amp; waktu otomatis
           </p>
         ) : (
           previewCols.map((col) => {
@@ -72,27 +68,22 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
                   ? 'font-semibold text-amber-700 dark:text-amber-300'
                   : 'text-muted-foreground';
             return (
-              <div key={col.id} className="flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex min-w-0 items-center gap-1">
+              <div key={col.id} className="flex items-center justify-between gap-2 py-1 text-[11px]">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate font-mono text-foreground/90">{col.name}</span>
                   {flags.isPrimaryKey && (
-                    <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-800 dark:text-amber-300">
+                    <span className="shrink-0 font-mono text-[9px] font-semibold text-muted-foreground">
                       PK
                     </span>
                   )}
                   {flags.isUnique && !flags.isPrimaryKey && (
-                    <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[9px] font-semibold text-sky-800 dark:text-sky-300">
+                    <span className="shrink-0 font-mono text-[9px] font-semibold text-muted-foreground">
                       UQ
                     </span>
                   )}
                   {hasFk && (
-                    <span className="shrink-0 rounded bg-teal-500/15 px-1 text-[9px] font-semibold text-teal-800 dark:text-teal-300">
+                    <span className="shrink-0 font-mono text-[9px] font-semibold text-muted-foreground">
                       FK
-                    </span>
-                  )}
-                  {flags.isIndexed && (
-                    <span className="shrink-0 rounded bg-muted px-1 text-[9px] font-semibold text-muted-foreground">
-                      IDX
                     </span>
                   )}
                 </div>
@@ -115,7 +106,7 @@ export const DatabaseNode = memo(function DatabaseNode({ data, selected, draggin
           })
         )}
         {extraCount > 0 && (
-          <p className="text-[10px] text-muted-foreground">+{extraCount} kolom lainnya</p>
+          <p className="py-1 text-[10px] text-muted-foreground">+{extraCount} kolom lainnya</p>
         )}
       </div>
 

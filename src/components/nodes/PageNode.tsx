@@ -3,15 +3,11 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   CornerDownRight,
   Globe,
   Image as ImageIcon,
-  Layers,
-  LayoutGrid,
   LayoutPanelTop,
   Lock,
-  Monitor,
   PanelBottom,
   PanelLeft,
   PanelTop,
@@ -73,17 +69,18 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
   const ownNav =
     nodeData.navigation && nodeData.navigation.type !== 'none' ? nodeData.navigation : null;
   const OwnNavIcon = ownNav && ownNav.type !== 'none' ? PAGE_NAV_ICONS[ownNav.type] : null;
+  const shortAccessLabel = isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '');
 
   return (
     <div
-      className={`w-60 rounded-xl border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
-        dragging ? 'scale-[1.02] shadow-xl' : 'shadow-md'
+      className={`w-60 rounded-[14px] border bg-card p-3 transition-[transform,box-shadow,border-color,opacity] duration-150 ${
+        dragging ? 'scale-[1.02] shadow-lg' : 'shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-none'
       } ${
         dimmed ? 'opacity-30' : 'opacity-100'
       } ${
         selected || highlighted
-          ? 'border-sky-500 ring-2 ring-sky-500/30'
-          : 'border-border hover:border-ring'
+          ? 'border-primary ring-2 ring-primary/25'
+          : 'border-black/[0.08] hover:border-input dark:border-white/[0.1]'
       }`}
     >
       <Handle
@@ -92,123 +89,103 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
         id="page-in"
         className="!h-3 !w-3 !border-2 !border-card !bg-sky-500 dark:!bg-sky-400"
       />
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
-          <Monitor className="h-3 w-3" aria-hidden="true" />
-          Halaman
-        </span>
-        <div className="flex min-w-0 items-center gap-1">
-          <span
-            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
-              isSynced
-                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
-            }`}
-            title={isSynced ? 'Sudah di-update (OK)' : 'Perubahan belum di-update ke kode'}
-          >
-            {isSynced ? (
-              <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{isSynced ? 'OK' : 'Perlu update'}</span>
-          </span>
-          {!isStatic && (
-            <span
-              className={`inline-flex max-w-[92px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                isPublic
-                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-              }`}
-              title={accessLabel}
+
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold leading-snug text-foreground">
+            {nodeData.name}
+          </h3>
+          {resolvedUrl && (
+            <div
+              className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
+              title={
+                hasDuplicateUrl
+                  ? `${resolvedUrl} (alamat ini sudah dipakai halaman lain)`
+                  : parentPageName
+                    ? `Anak dari ${parentPageName} · ${resolvedUrl}`
+                    : resolvedUrl
+              }
             >
-              {isPublic ? <Globe className="h-2.5 w-2.5 shrink-0" /> : <Lock className="h-2.5 w-2.5 shrink-0" />}
-              <span className="truncate">{isPublic ? 'Public' : accessLabel.replace(/^Private \(|\)$/g, '')}</span>
-            </span>
+              {parentPageName && (
+                <CornerDownRight
+                  className="h-3 w-3 shrink-0 text-[#0369a1] dark:text-[#7dd3fc]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 truncate">
+                {(() => {
+                  const highlightPrefix =
+                    parentPrefixPath || (contextPrefix ? `/${contextPrefix}` : '');
+                  if (highlightPrefix && resolvedUrl.startsWith(highlightPrefix)) {
+                    return (
+                      <>
+                        <span className="font-medium text-[#0369a1] dark:text-[#7dd3fc]">
+                          {highlightPrefix}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {resolvedUrl.slice(highlightPrefix.length)}
+                        </span>
+                      </>
+                    );
+                  }
+                  return <span className="text-muted-foreground">{resolvedUrl}</span>;
+                })()}
+              </span>
+              {hasDuplicateUrl && (
+                <AlertTriangle
+                  className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-label="Alamat ini sudah dipakai halaman lain"
+                />
+              )}
+            </div>
           )}
         </div>
+
+        {isSynced ? (
+          <span
+            className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+            title="Sudah di-update (OK)"
+            aria-label="Sudah di-update"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        ) : (
+          <span
+            className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200"
+            title="Perubahan belum di-update ke kode"
+          >
+            Perlu update
+          </span>
+        )}
       </div>
 
-      <h3 className="truncate text-sm font-semibold text-foreground">{nodeData.name}</h3>
-
-      {resolvedUrl && (
-        <div
-          className="mt-0.5 flex items-center gap-1 font-mono text-[11px]"
-          title={
-            hasDuplicateUrl
-              ? `${resolvedUrl} (alamat ini sudah dipakai halaman lain)`
-              : parentPageName
-                ? `Anak dari ${parentPageName} · ${resolvedUrl}`
-                : resolvedUrl
-          }
-        >
-          {parentPageName && (
-            <CornerDownRight
-              className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400"
-              aria-hidden="true"
-            />
-          )}
-          <span className="min-w-0 truncate">
-            {(() => {
-              const highlightPrefix =
-                parentPrefixPath || (contextPrefix ? `/${contextPrefix}` : '');
-              if (highlightPrefix && resolvedUrl.startsWith(highlightPrefix)) {
-                return (
-                  <>
-                    <span className="font-medium text-sky-700 dark:text-sky-300">
-                      {highlightPrefix}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {resolvedUrl.slice(highlightPrefix.length)}
-                    </span>
-                  </>
-                );
-              }
-              return <span className="text-muted-foreground">{resolvedUrl}</span>;
-            })()}
-          </span>
-          {hasDuplicateUrl && (
-            <AlertTriangle
-              className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
-              aria-label="Alamat ini sudah dipakai halaman lain"
-            />
-          )}
-        </div>
-      )}
-
       {ownNav && OwnNavIcon && (
-        <div className="mt-1.5 flex items-center">
-          <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-tight text-sky-800 dark:border-sky-400/25 dark:bg-sky-400/15 dark:text-sky-200">
-            <OwnNavIcon className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {PAGE_CTX_NAV_TYPE_LABELS[ownNav.type].id} · {ownNav.items.length} menu
-            </span>
+        <div className="mt-1.5 flex items-center gap-1 text-[10px] font-medium text-[#0369a1] dark:text-[#7dd3fc]">
+          <OwnNavIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            {PAGE_CTX_NAV_TYPE_LABELS[ownNav.type].id} · {ownNav.items.length} menu
           </span>
         </div>
       )}
 
       {sections.length > 0 ? (
-        <div className="mt-2 space-y-1">
+        <div className="mt-2 divide-y divide-border/75 border-t border-border/75">
           {previewSections.map((sec, idx) => {
-            const label = sec.title.trim() || sec.content.trim() || `Section ${idx + 1}`;
+            const label = sec.title.trim() || sec.content.trim() || `Bagian ${idx + 1}`;
             const gridCount = sec.grid?.items.length ?? 0;
             return (
               <div
                 key={sec.id}
-                className="flex items-center justify-between gap-1.5 rounded-md border border-sky-500/20 bg-sky-500/[0.06] px-2 py-1 text-[10px]"
+                className="flex items-center justify-between gap-1.5 py-1 text-[11px]"
               >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 font-mono font-bold text-sky-700 dark:text-sky-300">
-                    S{idx + 1}
-                  </span>
-                  <span className="min-w-0 truncate text-foreground/85">{label}</span>
-                </div>
+                <span className="min-w-0 truncate text-foreground/90">
+                  {idx + 1}. {label}
+                </span>
                 {sec.grid && gridCount > 0 && (
                   <span
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-500/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-sky-300"
+                    className="shrink-0 font-mono text-[10px] text-muted-foreground"
                     title={`Grid ${sec.grid.columns} kolom · ${gridCount} item`}
                   >
-                    <LayoutGrid className="h-2.5 w-2.5" />
                     {sec.grid.columns}×{gridCount}
                   </span>
                 )}
@@ -216,42 +193,51 @@ export const PageNode = memo(function PageNode({ id, data, selected, dragging }:
             );
           })}
           {extraSections > 0 && (
-            <p className="px-0.5 text-[10px] text-muted-foreground">
-              +{extraSections} section lainnya
+            <p className="py-1 text-[10px] text-muted-foreground">
+              +{extraSections} bagian lainnya
             </p>
           )}
         </div>
       ) : (
-        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 border-t border-border/75 pt-2 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
           {nodeData.description.trim() || 'Belum ada isi halaman.'}
         </p>
       )}
 
-      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/75 pt-2 text-[11px] text-muted-foreground">
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             addPageSection(id, { selectPage: true });
           }}
-          className="nodrag nopan inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background/80 px-1.5 py-0.5 font-medium text-foreground transition hover:border-sky-500/60 hover:bg-sky-500/10 hover:text-sky-700 dark:hover:text-sky-300"
-          title="Tambah section baru"
+          className="nodrag nopan inline-flex cursor-pointer items-center gap-1 rounded font-medium text-[#0369a1] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-[#7dd3fc]"
+          title="Tambah bagian baru"
         >
-          <Plus className="h-2.5 w-2.5 text-sky-500 dark:text-sky-400" />
-          <span>Section</span>
+          <Plus className="h-3 w-3" aria-hidden="true" />
+          <span>Bagian</span>
         </button>
 
-        <div className="flex items-center gap-2.5">
-          {sections.length > 0 && (
-            <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
-              <Layers className="h-3 w-3 text-sky-500 dark:text-sky-400" />
-              {sections.length}
+        <div className="flex min-w-0 items-center gap-2">
+          {nodeData.images.length > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
+              <ImageIcon className="h-3 w-3" aria-hidden="true" />
+              <span>{nodeData.images.length}</span>
             </span>
           )}
-          <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
-            <ImageIcon className="h-3 w-3 text-sky-500 dark:text-sky-400" />
-            {nodeData.images.length} gambar
-          </span>
+          {!isStatic && (
+            <span
+              className="inline-flex max-w-[112px] items-center gap-1 truncate text-[10px] text-muted-foreground"
+              title={accessLabel}
+            >
+              {isPublic ? (
+                <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="truncate">{shortAccessLabel}</span>
+            </span>
+          )}
         </div>
       </div>
 

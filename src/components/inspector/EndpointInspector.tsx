@@ -6,7 +6,7 @@ import {
   cloneAccessControl,
   collectEndpointDescendantIds,
 } from '@/shared/accessCascade';
-import { findUnsafeUrlParams } from '@/shared/browserSystem';
+import { findUnsafeUrlParams, isSensitiveParamName } from '@/shared/browserSystem';
 import {
   MAX_PAGINATION_HARD_CAP,
   createDefaultEndpointPagination,
@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { AccessControlEditor } from './AccessControlEditor';
 import { InspectorCard, InspectorLayout, type InspectorTab } from './InspectorLayout';
@@ -283,14 +284,20 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
 
   const handleAddParamSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newParamName.trim()) return;
+    const cleanName = newParamName.trim().replace(/^[:?{}]+|[{}]+$/g, '');
+    if (!cleanName) return;
+    const isSensitive = newParamIn !== 'body' && isSensitiveParamName(cleanName);
+    const targetIn: EndpointParamLocation = isSensitive ? 'body' : newParamIn;
     addParam({
-      name: newParamName,
-      in: newParamIn,
+      name: cleanName,
+      in: targetIn,
       type: 'string',
-      required: newParamIn === 'path' || newParamIn === 'body',
+      required: targetIn === 'path' || targetIn === 'body',
       example: '',
     });
+    if (isSensitive) {
+      showToast(`Input sensitif "${cleanName}" otomatis ditempatkan di Body (JSON)`);
+    }
     setNewParamName('');
   };
 
@@ -636,26 +643,30 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
 
             {hasReadCrud && (
               <div className="space-y-3 border-t border-border/70 pt-3.5">
-                <div className="space-y-1">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(activePagination)}
-                      onChange={(e) =>
-                        updateEndpointData(node.id, {
-                          pagination: e.target.checked
-                            ? createDefaultEndpointPagination('offset')
-                            : undefined,
-                        })
-                      }
-                      className="h-4 w-4 accent-violet-700"
-                    />
-                    <span>Aktifkan Pagination (Strict)</span>
-                  </label>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Membatasi jumlah data per permintaan dengan validasi ketat Zod agar server
-                    aman dari beban berlebih.
-                  </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label
+                      htmlFor="endpoint-pagination-switch"
+                      className="cursor-pointer text-[13px] font-medium text-foreground"
+                    >
+                      Aktifkan Pagination (Strict)
+                    </Label>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      Membatasi jumlah data per permintaan dengan validasi ketat Zod agar server
+                      aman dari beban berlebih.
+                    </p>
+                  </div>
+                  <Switch
+                    id="endpoint-pagination-switch"
+                    checked={Boolean(activePagination)}
+                    onCheckedChange={(checked) =>
+                      updateEndpointData(node.id, {
+                        pagination: checked
+                          ? createDefaultEndpointPagination('offset')
+                          : undefined,
+                      })
+                    }
+                  />
                 </div>
 
                 {activePagination && (
@@ -846,9 +857,15 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
 
           <InspectorCard>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Gunakan <strong>Body (JSON)</strong> untuk login, data pribadi, dan aksi simpan.
-              Gunakan <strong>Path</strong> untuk ID data (<code className="font-mono">/produk/42</code>)
-              dan <strong>Query</strong> hanya untuk filter/pencarian non-sensitif (
+              Gunakan <strong>Body (JSON)</strong> untuk login, daftar akun, data pribadi/sensitif
+              (<code className="font-mono">username</code>, <code className="font-mono">password</code>,{' '}
+              <code className="font-mono">email</code>, <code className="font-mono">no_hp</code>,{' '}
+              <code className="font-mono">nik</code>/<code className="font-mono">ktp</code>,{' '}
+              <code className="font-mono">alamat</code>, <code className="font-mono">tanggal_lahir</code>,{' '}
+              <code className="font-mono">token</code>, <code className="font-mono">otp</code>,{' '}
+              <code className="font-mono">rekening</code>), dan semua aksi simpan. Gunakan{' '}
+              <strong>Path</strong> hanya untuk ID data (<code className="font-mono">/produk/42</code>)
+              dan <strong>Query</strong> hanya untuk filter/pencarian/pagination non-sensitif (
               <code className="font-mono">?cari=kopi</code>).
             </p>
 
@@ -856,16 +873,16 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
               <div
                 role="group"
                 aria-label="Jenis input baru"
-                className="grid grid-cols-3 rounded-md border border-border/60 bg-secondary p-0.5"
+                className="grid grid-cols-3 gap-0.5 rounded-[9px] bg-muted p-0.5"
               >
                 <button
                   type="button"
                   aria-pressed={newParamIn === 'body'}
                   onClick={() => setNewParamIn('body')}
                   className={cn(
-                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'cursor-pointer rounded-[7px] px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'body'
-                      ? 'bg-card text-emerald-700 shadow-2xs dark:text-emerald-300'
+                      ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -876,9 +893,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   aria-pressed={newParamIn === 'path'}
                   onClick={() => setNewParamIn('path')}
                   className={cn(
-                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'cursor-pointer rounded-[7px] px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'path'
-                      ? 'bg-card text-sky-700 shadow-2xs dark:text-sky-300'
+                      ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -889,9 +906,9 @@ export function EndpointInspector({ node }: EndpointInspectorProps) {
                   aria-pressed={newParamIn === 'query'}
                   onClick={() => setNewParamIn('query')}
                   className={cn(
-                    'cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'cursor-pointer rounded-[7px] px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     newParamIn === 'query'
-                      ? 'bg-card text-violet-700 shadow-2xs dark:text-violet-300'
+                      ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.10)] dark:bg-[#3a3a3c]'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
